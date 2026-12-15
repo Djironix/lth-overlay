@@ -1,4 +1,4 @@
-LTH Overlays 0.7.1
+LTH Overlays 0.7.2
 ==================
 
 In-house iRacing overlays for the LTH community. 35 widgets, all set up from one Control
@@ -7,6 +7,14 @@ Sectors, Session, Race engineer, Flags, Radar, Overtake alert, Rejoin indicator,
 Pit helper, Pit commands, Pit window, Incidents, Stint, Formation, Radio, Fuel, Dash,
 Inputs, G-force, Tyres, Car setting changes, Engine warnings, Track map, Flat track map,
 Weather, Rain Master, Garage cover, Stream chat, Connection and Performance.
+
+New in 0.7.2
+------------
+- Names saved by 0.7.0 with broken Lithuanian letters (e.g. "Å½iÅ«raitis" in the profile,
+  sessions and records) are repaired automatically.
+- Overview stats (laps this month, time on track, latest session, most driven car) are kept
+  even with "Record my laps" off - only the telemetry traces are skipped then.
+- Update check every 2 hours instead of 6 (still never while you drive).
 
 New in 0.7.1
 ------------

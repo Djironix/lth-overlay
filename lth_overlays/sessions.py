@@ -15,6 +15,7 @@ import shutil
 import time
 
 from lth_timing import telemetry as T
+from lth_timing.irsdk import repair
 
 KEEP = 50
 
@@ -54,20 +55,22 @@ class SessionStore:
             self._prune()
         return f
 
-    def observe(self, recorder, track_map=None) -> int:
-        """Įrašo naujus ratus. Grąžina, kiek įrašyta."""
+    def observe(self, recorder, track_map=None, files: bool = True) -> int:
+        """Įrašo naujus ratus. Grąžina, kiek įrašyta. files=False ("Save every session" išjungta) arba ratas be
+        telemetrijos ("Record my laps" išjungta): saugoma tik session.json santrauka (Overview statistikai)."""
         if recorder is None or recorder.version == self._ver:
             return 0
         self._ver = recorder.version
         n = 0
         touched = set()
         for lap in list(recorder.laps):
-            if id(lap) in self._saved or not lap.has_trace or lap.lap_time <= 0:
+            if id(lap) in self._saved or lap.lap_time <= 0:
                 continue
             folder = self._folder(lap)
             try:
                 os.makedirs(folder, exist_ok=True)
-                T.save_lap(os.path.join(folder, f"lap_{lap.number:03d}.lthlap"), lap, track_map)
+                if files and lap.has_trace:  # without "Record telemetry" only the lap time goes to session.json (stats)
+                    T.save_lap(os.path.join(folder, f"lap_{lap.number:03d}.lthlap"), lap, track_map)
             except OSError:
                 continue
             self._saved.add(id(lap))
@@ -85,7 +88,7 @@ class SessionStore:
         old = {}
         try:
             with open(path, encoding="utf-8") as fh:
-                old = json.load(fh)
+                old = repair(json.load(fh))
         except (OSError, ValueError):
             pass
         times = {str(x.number): [round(x.lap_time, 4), bool(x.valid), bool(x.pit)] for x in laps}
@@ -97,6 +100,10 @@ class SessionStore:
                 "updated": time.strftime("%Y-%m-%d %H:%M"), "laps": times, "best": min(valid) if valid else None,
                 "position": laps[-1].meta.get("position") or old.get("position"),
                 "driven_s": round(sum(v[0] for v in times.values()), 1)}
+        try:  # ar yra telemetrijos failų (Telemetry puslapis rodo tik tokias sesijas)
+            data["traces"] = any(n.endswith(".lthlap") for n in os.listdir(folder))
+        except OSError:
+            data["traces"] = False
         try:
             tmp = path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as fh:
@@ -129,7 +136,7 @@ class SessionStore:
             path = os.path.join(self.root, d, "session.json")
             try:
                 with open(path, encoding="utf-8") as fh:
-                    meta = json.load(fh)
+                    meta = repair(json.load(fh))
                 out.append((os.path.join(self.root, d), meta, os.path.getmtime(path)))
             except (OSError, ValueError):
                 continue

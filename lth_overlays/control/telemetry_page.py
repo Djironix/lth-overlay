@@ -586,14 +586,16 @@ class TelemetryPage(Page):
                                 "car and track is saved so you can compare later or send it to a friend.")
         t = Toggle(bool(d.get("record", True)))
         t.toggled.connect(lambda v: self._set("record", bool(v)))
-        rec.add(SettingRow("Record my laps", t))
+        rec.add(SettingRow("Record my laps", t, "Speed, pedals and steering for Telemetry. When off, lap times "
+                                                     "are still counted for your stats on Overview."))
         seg = Segmented({"30": "30 Hz", "60": "60 Hz"}, str(int(d.get("hz", 30))))
         seg.changed.connect(lambda v: self._set("hz", int(v)))
         rec.add(SettingRow("Sample rate", seg, "60 Hz is more detailed in fast corners and costs a little more CPU."))
         t_ses = Toggle(bool(d.get("save_sessions", True)))
         t_ses.toggled.connect(lambda v: self._set("save_sessions", bool(v)))
         rec.add(SettingRow("Save every session", t_ses, "Practice, qualifying and race laps are kept on this PC "
-                                                        "(last 50 sessions, about 2-3 MB per race)."))
+                                                        "(last 50 sessions, about 2-3 MB per race). Lap counts and "
+                                                        "time on track for Overview are kept either way."))
         self.content.addWidget(rec)
 
         ses = Card("Session")
@@ -705,7 +707,7 @@ class TelemetryPage(Page):
 
     def _fill_sessions(self):
         st = self._store()
-        items = st.list() if st is not None else []
+        items = [(f, m) for f, m in (st.list() if st is not None else []) if m.get("traces", True)]
         key = tuple(f for f, _ in items)
         if key == self._ses_list_key:
             return

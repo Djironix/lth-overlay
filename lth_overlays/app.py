@@ -609,8 +609,8 @@ class OverlayApp(QObject):
                         if tel.get("auto_save_best", True):
                             from .control.telemetry_page import autosave_best
                             autosave_best(rec, state, pts)
-                        if tel.get("save_sessions", True):
-                            self.sessions.observe(rec, pts)
+                        # session summary (Overview stats) is always kept; lap files only when asked for
+                        self.sessions.observe(rec, pts, files=bool(tel.get("save_sessions", True)))
                     self._bg.submit("laps", save_laps)
             self._auto_profile(snap)
             self._apply_class_colors(snap)

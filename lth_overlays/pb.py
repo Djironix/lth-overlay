@@ -15,7 +15,8 @@ class PersonalBests:
         self.new_pb_t = 0.0  # kada pagerintas (Lap timer parodo „NEW PB“)
         try:
             with open(self.path, encoding="utf-8") as f:
-                d = json.load(f)
+                from lth_timing.irsdk import repair
+                d = repair(json.load(f))
             if isinstance(d, dict):
                 self.data = d
         except (OSError, ValueError):

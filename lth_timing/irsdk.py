@@ -51,6 +51,43 @@ def fit_car_array(name: str, arr: np.ndarray) -> np.ndarray:
 
 
 
+_MOJI = ("Ã", "Ä", "Å", "Â")
+
+
+def repair_text(s: str) -> str:
+    """Pataiso vardus, išsaugotus 0.7.0 ir senesnių versijų (UTF-8, perskaitytas kaip cp1252):
+    "Å½iÅ«raitis" -> "Žiūraitis". Tikri vardai (pvz. "Åsa") nepakinta: grįžtama tik jei gaunasi teisingas UTF-8."""
+    if not isinstance(s, str) or not any(m in s for m in _MOJI):
+        return s
+    out = bytearray()
+    prev = ""
+    for ch in s:
+        if ch == "\ufffd" and prev == "Ä":  # 0x8D cp1252 neturi: tai buvo „č“ (C4 8D)
+            out.append(0x8D)
+        else:
+            try:
+                out += ch.encode("cp1252")
+            except UnicodeEncodeError:
+                return s
+        prev = ch
+    try:
+        fixed = out.decode("utf-8")
+    except UnicodeDecodeError:
+        return s
+    return fixed if fixed != s else s
+
+
+def repair(obj):
+    """repair_text visiems tekstams (ir raktams) JSON struktūroje."""
+    if isinstance(obj, str):
+        return repair_text(obj)
+    if isinstance(obj, list):
+        return [repair(x) for x in obj]
+    if isinstance(obj, dict):
+        return {repair_text(k) if isinstance(k, str) else k: repair(v) for k, v in obj.items()}
+    return obj
+
+
 def decode_session(raw: bytes) -> str:
     """Sesijos YAML tekstas. Nuo 2026 S4 iRacing jį rašo UTF-8 (lietuviškos raidės vardų laukuose);
     senesni įrašai ir senesnės versijos - Windows-1252. Bandom UTF-8, nepavykus - cp1252."""

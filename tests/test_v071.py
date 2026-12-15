@@ -308,3 +308,57 @@ def test_shaped_themes_keep_text_inside(oapp, race):
             assert w.shape_inset() == 0
     oapp.config.data["theme"] = "lth"
     oapp.theme = "lth"
+
+
+# ---------------------------------------------------------------- 0.7.2: names saved by 0.7.0
+def test_saved_mojibake_names_are_repaired(tmp_path):
+    """0.7.0 saved "Å½iÅ«raitis" (UTF-8 read as cp1252) in config / sessions; it must load as Žiūraitis."""
+    import json
+    from lth_timing.irsdk import repair, repair_text
+    names = ["Žiūraitis", "Čepulis", "Ąžuolas Ęėįšųū", "Jonas Kačinskas", "Åsa Öberg", "Müller", "José", "Juozas"]
+    for n in names:
+        broken = n.encode("utf-8").decode("cp1252", errors="replace")
+        assert repair_text(broken) == n, (broken, n)
+        assert repair_text(n) == n  # real names never change
+    assert repair({"driver_name": "Ignas Å½iÅ«raitis", "x": [1, "Å½"]}) == {"driver_name": "Ignas Žiūraitis", "x": [1, "Ž"]}
+    from lth_overlays.config import Config
+    p = tmp_path / "config.json"
+    p.write_text(json.dumps({"version": 9, "driver_name": "Ignas Å½iÅ«raitis"}), encoding="utf-8")
+    assert Config(str(p)).data["driver_name"] == "Ignas Žiūraitis"
+
+
+def test_stats_saved_with_recording_off(tmp_path):
+    """"Record my laps" off: no telemetry files, but laps and time still reach Overview stats."""
+    from lth_overlays.sessions import SessionStore, stats
+    from lth_timing.engine import TimingEngine
+    from lth_timing.sim import SimRace
+    sim = SimRace(n_cars=6, events=False, record=False)
+    eng = TimingEngine()
+    eng.recorder.enabled = False
+    eng.set_session(sim.model)
+    for _ in range(60 * 400):
+        eng.update(sim.step())
+    rec = eng.recorder
+    assert len(rec.laps) >= 3 and not any(x.has_trace for x in rec.laps)
+    assert rec.best() is None  # nothing to compare in Telemetry
+    store = SessionStore(str(tmp_path))
+    assert store.observe(rec, None, files=True) >= 3
+    items = store.list()
+    assert len(items) == 1 and items[0][1]["traces"] is False and len(items[0][1]["laps"]) >= 3
+    import os
+    assert not [n for n in os.listdir(items[0][0]) if n.endswith(".lthlap")]
+    st = stats(items)
+    assert st, st
+
+
+def test_recording_toggled_mid_lap_does_not_break():
+    from lth_timing.engine import TimingEngine
+    from lth_timing.sim import SimRace
+    sim = SimRace(n_cars=4, events=False, record=False)
+    eng = TimingEngine()
+    eng.set_session(sim.model)
+    for i in range(60 * 300):
+        if i % 1500 == 700:
+            eng.recorder.enabled = not eng.recorder.enabled
+        eng.update(sim.step())
+    assert len(eng.recorder.laps) >= 2

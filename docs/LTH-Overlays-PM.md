@@ -1,6 +1,6 @@
 # LTH Overlays — produkto ir darbų planas (handoff)
 
-Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.7.1** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
+Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.7.2** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
 
 ---
 
@@ -27,6 +27,12 @@ Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.7.1** · Toliau: Windows pati
    - Antivirusams draugiškai: jokio PyInstaller one-file, UPX, klaviatūros hook'ų, admin teisių ar kodo atsisiuntimo.
 
 ---
+
+## 0.00000 v0.7.2 — 0.7.0 išsaugotų vardų taisymas
+- `irsdk.repair_text/repair`: „Å½iÅ«raitis“ -> „Žiūraitis“ (cp1252->UTF-8 atgal, „Ä\ufffd“ = č),
+  taikoma config.json, sessions/*/session.json, pb.json, .lthlap meta įkėlimui. Atnaujinimų patikra kas 2 h.
+- Overview statistika be „Record my laps“: `LapRecorder.enabled=False` vis tiek matuoja ratus (be pėdsakų),
+  `SessionStore.observe(files=...)` visada rašo session.json (`traces` žymė; Telemetry rodo tik su pėdsakais).
 
 ## 0.0000 v0.7.1 — klaidų taisymai ir QoL (2026-12-16)
 - Sesijos YAML: `irsdk.decode_session` (UTF-8, atsarginis cp1252) — LT raidės varduose.

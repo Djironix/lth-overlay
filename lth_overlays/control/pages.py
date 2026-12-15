@@ -1350,7 +1350,7 @@ class GeneralPage(Page):
         t_up.toggled.connect(lambda v: (d.setdefault("updates", {}).__setitem__("auto", bool(v)),
                                         self.ctx.save_config_soon()))
         up.add(SettingRow("Check for updates automatically", t_up,
-                          "When the app starts and every 6 hours, never while you are driving."))
+                          "When the app starts and every 2 hours, never while you are driving."))
         self.up_state = label("", "muted", wrap=True)
         self.b_check = button("Check now", "ghost", "reset")
         self.b_check.clicked.connect(lambda: (self.ctx.updater.check(manual=True), self._up_refresh()))

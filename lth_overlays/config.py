@@ -80,7 +80,8 @@ class Config:
         self.fresh = not os.path.exists(self.path)  # pirmas paleidimas (tutorialui)
         try:
             with open(self.path, encoding="utf-8") as f:
-                raw = json.load(f)
+                from lth_timing.irsdk import repair
+                raw = repair(json.load(f))  # 0.7.0 išsaugoti vardai su sugadintomis LT raidėmis
             ver = int(raw.get("version", 1))
             if ver < 2:  # 0.1.x išdėstymai slėpė kitus automobilius
                 raw = {k: v for k, v in raw.items() if k in ("theme", "font", "hotkey", "series_themes")}

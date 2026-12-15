@@ -22,7 +22,7 @@ from lth_timing import VERSION
 
 from .config import app_dir
 
-CHECK_EVERY_S = 6 * 3600
+CHECK_EVERY_S = 2 * 3600
 FIRST_CHECK_S = 25
 
 

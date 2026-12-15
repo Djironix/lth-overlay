@@ -91,8 +91,8 @@ class LapRecorder:
         self._pending = None
 
     def sample(self, f, driving: bool):
-        if not self.enabled:
-            return
+        # enabled = False ("Record telemetry" off): laps are still timed (session stats, Overview page),
+        # only the speed / pedal traces are not kept
         v = f.values
         t = float(v.get("SessionTime", 0.0) or 0.0)
         self._check_pending(v, t)
@@ -129,7 +129,7 @@ class LapRecorder:
             return
         if on_pit:
             self._pit = True
-        self._buf.append((t, pct) + self._chan(v))
+        self._buf.append((t, pct) + self._chan(v) if self.enabled else (t, pct))
 
     @staticmethod
     def _chan(v) -> tuple:
@@ -141,10 +141,33 @@ class LapRecorder:
         buf = self._buf
         if len(buf) < 20:
             return
+        if len({len(x) for x in buf}) > 1:  # "Record telemetry" toggled mid-lap: only time + position are whole
+            buf = [x[:2] for x in buf]
         arr = np.array(buf, dtype=np.float64)
-        ts, ps = arr[:, 0], arr[:, 1]
+        ps = arr[:, 1]
         lap_time = float(tc - self._t0)
         covered = ps.min() < 0.02 and ps.max() > 0.98
+        if not self.enabled or arr.shape[1] < 2 + len(CHANNELS) - 1:
+            grid, data = None, {}
+        else:
+            grid, data = self._trace(arr, ps)
+        pl = int(_num(v.get("PlayerCarIdx"), -1))
+        cpos = v.get("CarIdxClassPosition")
+        pos = int(cpos[pl]) if cpos is not None and 0 <= pl < len(cpos) else 0
+        fuel1 = _num(v.get("FuelLevel"))
+        meta = dict(self.meta, date=time.strftime("%Y-%m-%d %H:%M"), position=pos,
+                    session_type=self.session[0], session_num=self.session[1],
+                    fuel_used=(self._fuel0 - fuel1) if self._fuel0 is not None and math.isfinite(fuel1)
+                    and self._fuel0 > fuel1 else None)
+        lap_no = int(_num(v.get("LapCompleted"), 0))
+        lap = Lap(number=lap_no, lap_time=lap_time, valid=self._valid and covered and not self._pit,
+                  pit=self._pit, meta=meta, grid=grid, data=data)
+        self.laps.append(lap)
+        del self.laps[:-MAX_LAPS]
+        self.version += 1
+        self._pending = (lap, tc + 4.0, self._last_official)
+
+    def _trace(self, arr, ps):
         n = int(min(4000, max(500, self.track_m / 2.0)))
         grid = np.linspace(0.0, 1.0, n, dtype=np.float64)
         ps_m = np.maximum.accumulate(ps)
@@ -156,21 +179,7 @@ class LapRecorder:
         data["gear"] = np.round(data["gear"])
         # ABS: bet koks veikimas tarp tinklelio taškų paliekamas matomas (ne „išvidurkinamas“)
         data["abs"] = (data["abs"] > 0.01).astype(np.float32)
-        pl = int(_num(v.get("PlayerCarIdx"), -1))
-        cpos = v.get("CarIdxClassPosition")
-        pos = int(cpos[pl]) if cpos is not None and 0 <= pl < len(cpos) else 0
-        fuel1 = _num(v.get("FuelLevel"))
-        meta = dict(self.meta, date=time.strftime("%Y-%m-%d %H:%M"), position=pos,
-                    session_type=self.session[0], session_num=self.session[1],
-                    fuel_used=(self._fuel0 - fuel1) if self._fuel0 is not None and math.isfinite(fuel1)
-                    and self._fuel0 > fuel1 else None)
-        lap_no = int(_num(v.get("LapCompleted"), 0))
-        lap = Lap(number=lap_no, lap_time=lap_time, valid=self._valid and covered and not self._pit,
-                  pit=self._pit, meta=meta, grid=grid.astype(np.float32), data=data)
-        self.laps.append(lap)
-        del self.laps[:-MAX_LAPS]
-        self.version += 1
-        self._pending = (lap, tc + 4.0, self._last_official)
+        return grid.astype(np.float32), data
 
     def _check_pending(self, v, t):
         last = v.get("LapLastLapTime")
@@ -217,7 +226,8 @@ def save_lap(path: str, lap: Lap, track_map=None):
 
 def load_lap(path: str) -> Lap:
     with zipfile.ZipFile(path) as z:
-        meta = json.loads(z.read("meta.json").decode("utf-8"))
+        from .irsdk import repair
+        meta = repair(json.loads(z.read("meta.json").decode("utf-8")))
         raw = z.read("data.npz")
     if len(raw) > 50_000_000:
         raise ValueError("file too large")
