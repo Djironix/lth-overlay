@@ -93,12 +93,18 @@ def test_old_cp1252_session_still_reads():
 
 def test_name_renders_with_lithuanian_glyphs(qapp):
     """Visi programos šriftai turi visas lietuviškas raides (be „kvadratėlių“)."""
-    from PySide6.QtGui import QFontMetrics
+    # QFontMetrics.inFont / QRawFont.supportsCharacter in PySide misread non-Latin-1 str, so glyph indexes are
+    # checked instead (0 = missing glyph). Checked on the font Qt really picks, without system fallbacks.
+    from PySide6.QtGui import QFontInfo, QRawFont
     from lth_overlays.theme import FONT_CHOICES, Fonts
-    for key in FONT_CHOICES:
-        fm = QFontMetrics(Fonts(1.0, key).base)
-        for ch in "ąčęėįšųūžĄČĘĖĮŠŲŪŽ":
-            assert fm.inFont(ch), f"{key} has no {ch}"
+    chars = "ąčęėįšųūžĄČĘĖĮŠŲŪŽ"
+    for key, (family, _, _) in FONT_CHOICES.items():
+        if key == "system":  # Bahnschrift comes with Windows, not with the app
+            continue
+        f = Fonts(1.0, key).base
+        assert QFontInfo(f).family().startswith(family), (key, QFontInfo(f).family())
+        idx = QRawFont.fromFont(f).glyphIndexesForString(chars)
+        assert len(idx) == len(chars) and all(idx), f"{key} misses {[c for c, i in zip(chars, idx) if not i]}"
 
 
 # ---------------------------------------------------------------- Relative
