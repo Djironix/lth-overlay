@@ -1,6 +1,7 @@
 """Įspėjimai: greitesnė klasė iš už nugaros (Overtake alert) ir grįžimas į trasą (Rejoin)."""
 from __future__ import annotations
 
+import math
 import time
 
 from PySide6.QtCore import QRectF, Qt
@@ -119,7 +120,12 @@ class RejoinWidget(PanelWidget):
         for r in snap.relative:
             if r.is_me or r.gap >= 0 or r.car.status in ("pit", "garage", "out"):
                 continue
-            cars.append((round(-r.gap, 1), r.car.number, short_name(r.car, "abbrev", self.pal.upper_names),
+            # po kiek s jis bus mano vietoje: jo paties praėjusio rato tempu per tą atkarpą
+            # (relative gap'as netinka - kai stoviu ar išvažiavęs, mano laiko istorija nebeatnaujinama)
+            eta = r.eta if r.eta is not None and math.isfinite(r.eta) else -r.gap
+            if eta > 60:
+                continue
+            cars.append((round(eta, 1), r.car.number, short_name(r.car, "abbrev", self.pal.upper_names),
                          r.car.class_color))
         cars.sort()
         if not cars and self.editing:

@@ -69,14 +69,14 @@ class PanelWidget(OverlayWidget):
         p.setBrush(self.pal.bg)
         p.drawRoundedRect(r, self.pal.radius, self.pal.radius)
         self._drew_bg = True
-        if self.HAS_HEADER and self.cfg.get("show_header", True) and title:
+        if self.HAS_HEADER and self.show_header() and title:
             return self.paint_header(p, title, right) + self.pad() * 0.4
         return self.pad() * 0.7
 
     def kv(self, p: QPainter, y: float, label: str, value: str, color: str = "text", font: str = "base",
            label_color: str = "dim") -> float:
         lh = self.lh()
-        x0 = self.pad() * 1.4
+        x0 = self.pad() * 1.4 + self.shape_inset()
         w = self.width() - 2 * x0
         p.setPen(getattr(self.pal, label_color))
         self.draw_text(p, QRectF(x0, y, w * 0.55, lh), label, "small")
@@ -87,7 +87,7 @@ class PanelWidget(OverlayWidget):
     def text_line(self, p: QPainter, y: float, text: str, color: str = "text", font: str = "base",
                   align: str = "l") -> float:
         lh = self.lh()
-        x0 = self.pad() * 1.4
+        x0 = self.pad() * 1.4 + self.shape_inset()
         p.setPen(getattr(self.pal, color))
         self.draw_text(p, QRectF(x0, y, self.width() - 2 * x0, lh), text, font, align)
         return y + lh

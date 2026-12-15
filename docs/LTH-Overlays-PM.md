@@ -1,6 +1,6 @@
 # LTH Overlays — produkto ir darbų planas (handoff)
 
-Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.6.0** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
+Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.7.1** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
 
 ---
 
@@ -27,6 +27,16 @@ Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.6.0** · Toliau: Windows pati
    - Antivirusams draugiškai: jokio PyInstaller one-file, UPX, klaviatūros hook'ų, admin teisių ar kodo atsisiuntimo.
 
 ---
+
+## 0.0000 v0.7.1 — klaidų taisymai ir QoL (2026-12-16)
+- Sesijos YAML: `irsdk.decode_session` (UTF-8, atsarginis cp1252) — LT raidės varduose.
+- Relative: `engine.REL_N = 15`, `RelRow.delta_lap` (delta imama kartą per ratą, `delta_mode` lap/live),
+  `RelRow.eta` (`_eta_to`: kito automobilio ankstesnio rato segmento laikai) — Rejoin indikatoriui.
+- Standings `_select`: eilučių skaičius pastovus (langas plečiamas, kai esi P1 / paskutinis). Team stulpelis.
+- Track map: `trackmap.REFINE_LAPS = 5`, ratų mediana (2 ratai - lygesnis), seni 1 rato žemėlapiai pasitaiso.
+- Skaitomumas: `theme.fit_contrast` (WCAG, tekstas >= 7), visada aštrus tekstas (full hinting, pixel snap),
+  `window.shape_inset()` nuožulnioms temoms, `minimal` nustatymas.
+- Logotipai: 11 iš Wikimedia Commons SVG (192 px), kiti be kreminio krašto; šviesiose temose tamsi plokštelė.
 
 ## 0.000 v0.7.0 — GitHub atnaujinimai, kopijos, Šymkos atsiliepimai
 - Atnaujinimai: `lth_overlays/updater.py` (GitHub Releases API, `data/update.json` -> repo), `lth_boot.py`

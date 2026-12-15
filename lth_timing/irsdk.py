@@ -50,6 +50,16 @@ def fit_car_array(name: str, arr: np.ndarray) -> np.ndarray:
     return out
 
 
+
+def decode_session(raw: bytes) -> str:
+    """Sesijos YAML tekstas. Nuo 2026 S4 iRacing jį rašo UTF-8 (lietuviškos raidės vardų laukuose);
+    senesni įrašai ir senesnės versijos - Windows-1252. Bandom UTF-8, nepavykus - cp1252."""
+    raw = raw.split(b"\0", 1)[0]
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", errors="replace")
+
 class LiveSource:
     """Teikia telemetrijos kadrus iš veikiančio iRacing."""
 
@@ -195,7 +205,7 @@ class LiveSource:
 
     def _parse_session(self, raw: bytes, update: int):
         try:
-            model = build_model(parse_yaml(raw.decode("cp1252", errors="replace")), update)
+            model = build_model(parse_yaml(decode_session(raw)), update)
             with self._lock:
                 self.session = model
         except Exception:  # sugadintas YAML - bandysim su kitu atnaujinimu
@@ -208,4 +218,4 @@ class LiveSource:
             return ""
         hdr = _HEADER.unpack_from(self._mm, 0)
         si_len, si_off = hdr[4], hdr[5]
-        return bytes(self._mm[si_off:si_off + si_len]).decode("cp1252", errors="replace").rstrip("\x00")
+        return decode_session(bytes(self._mm[si_off:si_off + si_len]))

@@ -230,8 +230,56 @@ def load_fonts():
     _loaded = True
 
 
+# ---------------------------------------------------------------- skaitomumas
+# Overlay'us žmonės mato ant labai skirtingo žaidimo vaizdo: tamsios naktinės trasos ir šviesaus dangaus.
+# Todėl kiekvienos teksto spalvos kontrastas tikrinamas su temos fonu, uždėtu ant tamsaus IR ant šviesaus
+# vaizdo (pagal tikrą fono permatomumą), ir prireikus spalva pašviesinama (ar patamsinama) išlaikant atspalvį.
+_UNDER = ((25, 25, 28), (150, 150, 150))
+CONTRAST_TARGET = {"normal": 4.5, "high": 7.0}
+
+
+def _lum(rgb) -> float:
+    def ch(v):
+        v /= 255.0
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+    return 0.2126 * ch(rgb[0]) + 0.7152 * ch(rgb[1]) + 0.0722 * ch(rgb[2])
+
+
+def contrast_ratio(a, b) -> float:
+    la, lb = sorted((_lum(a), _lum(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+def effective_bgs(bg, alpha: float) -> list:
+    """Temos fonas, uždėtas ant tamsaus ir šviesaus žaidimo vaizdo."""
+    a = max(0.0, min(1.0, alpha))
+    return [tuple(bg[i] * a + u[i] * (1 - a) for i in range(3)) for u in _UNDER]
+
+
+def fit_contrast(rgb, bgs, target: float, max_l: float = 1.0):
+    """Pašviesina (ant tamsaus fono) ar patamsina (ant šviesaus) spalvą, kol kontrastas su VISAIS fonais
+    pasiekia target. Atspalvis ir sodrumas lieka - žalia lieka žalia, tik ryškesnė."""
+    worst = min(contrast_ratio(rgb, b) for b in bgs)
+    if worst >= target:
+        return tuple(int(round(v)) for v in rgb[:3])
+    import colorsys
+    h, l, s_ = colorsys.rgb_to_hls(*(v / 255.0 for v in rgb[:3]))
+    lighten = sum(_lum(b) for b in bgs) / len(bgs) < 0.25
+    best, best_r = rgb[:3], worst
+    for _ in range(60):
+        l = min(max_l, l + 0.015) if lighten else max(1.0 - max_l, l - 0.015)
+        cand = tuple(int(round(v * 255)) for v in colorsys.hls_to_rgb(h, l, s_))
+        r = min(contrast_ratio(cand, b) for b in bgs)
+        if r > best_r:
+            best, best_r = cand, r
+        if r >= target or l in (max_l, 1.0 - max_l):
+            break
+    return tuple(best)
+
+
 class Palette:
-    def __init__(self, theme: str = "lth", opacity: float = 1.0, overrides: dict | None = None):
+    def __init__(self, theme: str = "lth", opacity: float = 1.0, overrides: dict | None = None,
+                 contrast: str = "normal"):
         t = dict(THEMES.get(theme, THEMES["lth"]))
         for k, v in (overrides or {}).items():  # vartotojo spalvos (Control Center → Appearance)
             if k in t and isinstance(v, str) and v.startswith("#") and len(v) in (7, 9):
@@ -246,15 +294,33 @@ class Palette:
         self.header_style = t.get("header_style", "marker" if t.get("lumina") else "line")
         self.recommended_font = t.get("font")
         self.row_alt = QColor(*t["row_alt"])
+        # skaitomumas: teksto spalvos su tikru (permatomu) fonu - ant tamsaus ir šviesaus žaidimo vaizdo
+        alpha = t["bg_alpha"] * opacity
+        bgs = effective_bgs(t["bg"], alpha)
+        target = CONTRAST_TARGET.get(contrast, 4.5)
+        if alpha < 0.35:  # beveik be fono: vieno kontrasto abiem vaizdams nepasieksi - padeda šešėlis
+            target = min(target, 3.0)
         for k in ("text", "dim", "accent", "good", "bad", "purple", "blue", "red", "pit", "yellow"):
-            setattr(self, k, QColor(*t[k]))
+            rgb = t[k]
+            if k == "text":
+                rgb = fit_contrast(rgb, bgs, max(target, 7.0))
+            elif k != "accent":  # spalvos neišbalinamos iki baltos - žalia lieka žalia
+                rgb = fit_contrast(rgb, bgs, target, max_l=0.86 if k != "dim" else 0.92)
+            setattr(self, k, QColor(*rgb))
+        if contrast == "high":  # papildomai: „dim“ beveik kaip tekstas, kad skaičiai gerai matytųsi
+            d, tx = self.dim, self.text
+            self.dim = QColor((d.red() + tx.red() * 2) // 3, (d.green() + tx.green() * 2) // 3,
+                              (d.blue() + tx.blue() * 2) // 3)
         self.me_bg = QColor(*t["me_bg"])
         # neutrali „tuščios juostos“ spalva (progreso juostos, segmentai) - nepriklauso nuo antraštės stiliaus
         self.track = QColor(self.text.red(), self.text.green(), self.text.blue(), 34)
         self.border = QColor(*t["border"])
         self.ink = QColor(*t.get("ink", (0, 0, 0)), 230)  # tekstas ant ryškių (klasės spalvos) fonų
-        self.shadow = bool(t.get("shadow", False))
-        self.shadow_color = QColor(0, 0, 0, 190)
+        # šešėlis: temos nustatymas, o beveik permatomam fonui - visada (tekstas matosi ant bet ko)
+        # (arba kai fonas toks permatomas, kad net tekstas nepasiekia 7:1 ant šviesaus vaizdo)
+        txt = (self.text.red(), self.text.green(), self.text.blue())
+        self.shadow = bool(t.get("shadow", False)) or alpha < 0.35 or min(contrast_ratio(txt, b) for b in bgs) < 7.0
+        self.shadow_color = QColor(0, 0, 0, 170) if _lum(t["text"]) > 0.4 else QColor(255, 255, 255, 150)
         self.row_k = float(t.get("row_k", 1.62))
         self.radius = float(t.get("radius", 6))
         self.lumina = bool(t.get("lumina", False))  # klasės spalvos linija po eilute
@@ -310,9 +376,11 @@ def font_style(config_data: dict, choice: str) -> tuple:
 
 
 class Fonts:
-    def __init__(self, scale: float = 1.0, choice: str = "saira", weight_shift: int = 0, italic: bool = False):
+    def __init__(self, scale: float = 1.0, choice: str = "saira", weight_shift: int = 0, italic: bool = False,
+                 sharp: bool = True):
         load_fonts()
         self.scale = scale
+        self.sharp = bool(sharp)
         self.weight_shift = int(weight_shift)
         self.italic = bool(italic)
         family = FONT_CHOICES.get(choice, FONT_CHOICES["saira"])[0]
@@ -363,7 +431,9 @@ class Fonts:
         f.setWeight(weight)
         if getattr(self, "italic", False):
             f.setItalic(True)  # jei šriftas neturi kursyvo, Qt jį pasvirina pats
-        f.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+        # „Sharp“: raidės pritraukiamos prie ekrano pikselių - mažas tekstas ant permatomo lango nesusilieja
+        f.setHintingPreference(QFont.HintingPreference.PreferFullHinting if getattr(self, "sharp", True)
+                               else QFont.HintingPreference.PreferNoHinting)
         f.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
         if _WGHT is not None:  # kintamo storio šriftai (VF) kitaip lieka ploniausi
             try:

@@ -982,6 +982,15 @@ class AppearancePage(Page):
         self.font_rows.setSpacing(8)
         self.font_card.add(self.font_rows)
         self.content.addWidget(self.font_card)
+        d = self.ctx.config.data
+        rd = Card("Readability", "Text is always drawn sharp on the screen's pixel grid (also at 125 % / 150 % "
+                                 "Windows scaling). Colours are checked against dark and bright game scenes and "
+                                 "brightened where needed.")
+        s_con = Segmented({"high": "High", "normal": "Normal"}, d.get("text_contrast", "high"))
+        s_con.changed.connect(lambda v: self._set_global("text_contrast", v))
+        rd.add(SettingRow("Contrast", s_con, "High = grey numbers almost as bright as names. Normal = more "
+                                             "difference between main and secondary text"))
+        self.content.addWidget(rd)
         reset = button("Reset colours", "ghost", "reset")
         reset.clicked.connect(self._reset_colors)
         self.color_card = Card("Colours", "Override single colours of the theme.", reset)
@@ -1093,6 +1102,12 @@ class AppearancePage(Page):
         st = (self.ctx.config.data.get("font_style") or {}).get(cur) or {}
         self.f_weight.set_value(st.get("weight", "normal"))
         self.f_italic.set_silent(bool(st.get("italic", False)))
+
+    def _set_global(self, key, value):
+        self.ctx.config.data[key] = value
+        self.ctx.all_widgets_changed()
+        self.center.preview.invalidate()
+        self.ctx.save_config_soon()
 
     def _set_font_style(self, key, value):
         cur = self.ctx.config.data.get("font", "montserrat")

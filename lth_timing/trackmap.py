@@ -1,9 +1,12 @@
-"""Trasos žemėlapis: vieną švarų ratą įrašome iš savo mašinos greičio ir krypties.
+"""Trasos žemėlapis iš savo mašinos greičio ir krypties.
 
 iRacing telemetrijoje trasos formos nėra, todėl ją „nubrėžiame“ patys:
-x += v·sin(kryptis)·dt, y -= v·cos(kryptis)·dt. Po pilno rato uždarymo
-paklaida tolygiai paskirstoma, žemėlapis išsaugomas
-%APPDATA%\\LTH Overlays\\maps\\<trasa>.json ir vėliau tik užkraunamas.
+x += v·sin(kryptis)·dt, y -= v·cos(kryptis)·dt. Po pilno rato uždarymo paklaida tolygiai paskirstoma.
+
+Pirmas švarus ratas iškart rodomas, bet žemėlapis tobulinamas toliau: įrašoma iki REFINE_LAPS ratų ir
+kiekvienam trasos taškui imama mediana (2 ratai - lygesnis iš jų). Taip padangų šildymo „zigzagai“,
+pace ratai ar vienas išvažiavimas nesugadina formos. Išsaugoma %APPDATA%\\LTH Overlays\\maps\\<trasa>.json
+su ratų skaičiumi; seni (0.7.0 ir anksčiau, vieno rato) žemėlapiai patobulinami automatiškai.
 """
 from __future__ import annotations
 
@@ -14,6 +17,7 @@ import os
 import numpy as np
 
 BINS = 400
+REFINE_LAPS = 5  # tiek ratų mediana = galutinis žemėlapis (atlaiku net 2 blogiems ratams)
 
 
 class TrackMap:
@@ -21,6 +25,8 @@ class TrackMap:
         self.folder = folder
         self.key = None
         self.points = None  # np.ndarray (BINS, 2), normalizuota 0..1
+        self.laps_used = 0  # iš kiek ratų sudarytas žemėlapis
+        self._laps = []  # šios sesijos švarūs ratai (BINS, 2) metrais
         self.recording = False
         self.progress = 0.0  # kiek rato surinkta (0..1)
         self._reset_lap()
@@ -43,6 +49,8 @@ class TrackMap:
             return
         self.key = key
         self.points = None
+        self.laps_used = 0
+        self._laps = []
         self._reset_lap()
         p = self._path(key)
         if p and os.path.exists(p):
@@ -52,6 +60,7 @@ class TrackMap:
                 pts = np.asarray(data["pts"], dtype=float)
                 if pts.shape == (BINS, 2):
                     self.points = pts
+                    self.laps_used = int(data.get("laps", 1))
             except (OSError, ValueError, KeyError):
                 self.points = None
 
@@ -64,14 +73,21 @@ class TrackMap:
             except OSError:
                 pass
         self.points = None
+        self.laps_used = 0
+        self._laps = []
         self._reset_lap()
+
+    @property
+    def refining(self) -> bool:
+        """Žemėlapis jau rodomas, bet dar renkami ratai, kad būtų tikslesnis (tyliai, be „Recording“)."""
+        return self.points is not None and self.laps_used < REFINE_LAPS
 
     def update(self, f, t: float):
         """Kviečiama variklio dažniu. Įrašo tik kol žemėlapio dar nėra.
 
         Atlaidu: sustojimas, lėtas važiavimas ar boksų gatvė ratų nebenutraukia (padėtis skaičiuojama toliau,
         tik boksų gatvėje taškai nerašomi). Iš naujo pradedama tik po teleporto (reset, tow) ar trūkio duomenyse."""
-        if self.points is not None or self.key is None:
+        if self.key is None or (self.points is not None and not self.refining):
             self.recording = False
             return
         pct, v, yaw = f.LapDistPct, f.Speed, f.YawNorth
@@ -80,7 +96,7 @@ class TrackMap:
             self.recording = False
             self._reset_lap()
             return
-        self.recording = True
+        self.recording = self.points is None
         if self._last_t is None:
             self._last_t, self._last_pct = t, pct
             return
@@ -144,19 +160,53 @@ class TrackMap:
         xy = xy - np.outer(idx / BINS, err)
         lo, hi = xy.min(axis=0), xy.max(axis=0)
         span = max(hi[0] - lo[0], hi[1] - lo[1])
-        if span < 50:  # per maža trasa - kažkas negerai
-            self._reset_lap()
+        closing = float(np.hypot(*err))
+        self._reset_lap()
+        self._ok = True  # kitas ratas prasideda iškart (linija ką tik kirsta)
+        self._xy[:] = np.nan
+        if span < 50 or closing > span * 0.25:  # per maža trasa / per didelė paklaida - ratas netinka
             return
+        self._laps.append(xy - xy.mean(axis=0))
+        del self._laps[:-7]
+        self._rebuild()
+
+    @staticmethod
+    def roughness(xy) -> float:
+        """Kiek kreivas kelias: vidutinis antrasis skirtumas / žingsnis. Zigzagai (padangų šildymas) jį didina."""
+        d2 = np.roll(xy, -1, axis=0) - 2 * xy + np.roll(xy, 1, axis=0)
+        step = np.linalg.norm(np.roll(xy, -1, axis=0) - xy, axis=1).mean()
+        return float(np.linalg.norm(d2, axis=1).mean() / max(step, 1e-6))
+
+    @staticmethod
+    def combine(laps: list):
+        """Keli ratai -> vienas kelias: 1 ratas - jis pats, 2 - lygesnis, 3+ - kiekvieno taško mediana.
+        Pabaigoje švelnus išlyginimas (3 taškai) - lieka visi posūkiai, dingsta smulkus triukšmas."""
+        if len(laps) == 1:
+            xy = laps[0]
+        elif len(laps) == 2:
+            xy = min(laps, key=TrackMap.roughness)
+        else:
+            xy = np.median(np.stack(laps), axis=0)
+        return (np.roll(xy, 1, axis=0) + 2 * xy + np.roll(xy, -1, axis=0)) / 4.0
+
+    def _rebuild(self):
+        n = len(self._laps)
+        if self.points is not None and n < 2 and self.laps_used >= 1:
+            return  # turim seną žemėlapį - keisim tik kai turėsim bent 2 naujus ratus
+        xy = self.combine(self._laps)
+        lo, hi = xy.min(axis=0), xy.max(axis=0)
+        span = max(hi[0] - lo[0], hi[1] - lo[1])
         pts = (xy - lo) / span
         pts += (1 - (hi - lo) / span) / 2  # centruojam
         self.points = pts
+        self.laps_used = n
         self.recording = False
         p = self._path(self.key)
         if p:
             try:
                 os.makedirs(os.path.dirname(p), exist_ok=True)
                 with open(p, "w", encoding="utf-8") as fh:
-                    json.dump({"key": self.key, "bins": BINS, "pts": np.round(pts, 5).tolist()}, fh)
+                    json.dump({"key": self.key, "bins": BINS, "laps": n, "pts": np.round(pts, 5).tolist()}, fh)
             except OSError:
                 pass
 

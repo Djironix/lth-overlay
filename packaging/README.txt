@@ -1,4 +1,4 @@
-LTH Overlays 0.7.0
+LTH Overlays 0.7.1
 ==================
 
 In-house iRacing overlays for the LTH community. 35 widgets, all set up from one Control
@@ -7,6 +7,23 @@ Sectors, Session, Race engineer, Flags, Radar, Overtake alert, Rejoin indicator,
 Pit helper, Pit commands, Pit window, Incidents, Stint, Formation, Radio, Fuel, Dash,
 Inputs, G-force, Tyres, Car setting changes, Engine warnings, Track map, Flat track map,
 Weather, Rain Master, Garage cover, Stream chat, Connection and Performance.
+
+New in 0.7.1
+------------
+- Lithuanian letters (Ž, Š, Č, Ė...) in driver and team names show correctly again.
+- Relative: up to 15 cars ahead and 15 behind. Delta now updates once per lap (at the line)
+  by default; "Live" (every corner) is still an option.
+- Rejoin indicator: the time until a car reaches your spot now uses that car's real pace
+  through that part of the track.
+- Standings and Relative: rows no longer disappear when you are on pole or last; the number
+  of rows stays as set. New optional Team column next to the driver name.
+- Track map: weaving to warm the tyres no longer leaves a zigzag. The map keeps improving
+  over the next laps (5 clean laps); old maps fix themselves.
+- Readability: sharper text and higher contrast numbers in every theme. Slanted and cut-corner
+  themes no longer clip text at the sides. New "Minimal look" switch hides background,
+  title and frame of a widget at once.
+- Car logos: new high-resolution logos with no white edges; light themes get a small dark
+  plate behind the logo so white logos stay visible.
 
 New in 0.7.0
 ------------

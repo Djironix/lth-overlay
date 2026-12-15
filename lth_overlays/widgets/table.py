@@ -66,7 +66,7 @@ class TableWidget(OverlayWidget):
     WIDTHS = {}
     NAME_MIN_EM = 6.5  # vardo stulpelis ne siauresnis (≈ "J. SURNAME")
 
-    COLLAPSIBLE = ("status", "catch", "tire", "change", "flag", "irchange", "laps")  # tušti stulpeliai neužima vietos
+    COLLAPSIBLE = ("status", "catch", "tire", "change", "flag", "irchange", "laps", "team")  # tušti stulpeliai neužima vietos
 
     def collapse_empty(self, cols: list, rows) -> list:
         """Stulpeliai, kuriuose visose eilutėse tuščia (pvz. niekas neboksuose), paslepiami."""
@@ -84,7 +84,7 @@ class TableWidget(OverlayWidget):
         if not cols:
             return 0
         em = self.fonts.em_base
-        pad = em * 0.45
+        pad = em * 0.45 + self.shape_inset()
         fixed = sum(self.WIDTHS[c] * em for c in cols if self.WIDTHS.get(c))
         n_flex = sum(1 for c in cols if not self.WIDTHS.get(c))
         return int(2 * pad + fixed + pad * 0.35 * len(cols) + n_flex * em * self.NAME_MIN_EM + 2)
@@ -105,8 +105,8 @@ class TableWidget(OverlayWidget):
     def layout(self, cols):
         """Stulpelių x pozicijos pagal plotį."""
         em = self.fonts.em_base
-        pad = em * 0.45
-        gap = pad * 0.35
+        gap = em * 0.45 * 0.35
+        pad = em * 0.45 + self.shape_inset()  # nukirsti kampai / pasvirę šonai nenukerpa teksto
         fixed = sum(self.WIDTHS[c] * em for c in cols if self.WIDTHS.get(c))
         flex_cols = [c for c in cols if not self.WIDTHS.get(c)]
         avail = self.width() - 2 * pad - fixed - gap * len(cols)
@@ -187,12 +187,25 @@ class TableWidget(OverlayWidget):
         return Cell(key, "", align=CENTER)
 
     @staticmethod
-    def delta_cell(rr, key="delta"):
-        """Gap'o pokytis per ratą (artėjam / tolstam) - tas pats Relative ir Standings."""
-        if rr is None or rr.is_me or rr.delta is None:
+    def team_cell(key, r, fg="dim"):
+        """Komandos pavadinimas - tik kai tai tikra komanda (ne lenktynėse be komandų, kur jis = vardas)."""
+        team = (r.team or "").strip()
+        if not team or team == (r.name or "").strip():
+            return Cell(key, "", align=LEFT)
+        return Cell(key, team, fg=fg, align=LEFT, font="small")
+
+    def delta_cell(self, rr, key="delta"):
+        """Gap'o pokytis per ratą (artėjam / tolstam) - tas pats Relative ir Standings.
+        „lap“ (numatyta): paimamas kartą per ratą ties linija ir laikomas visą ratą; „live“ - kinta kas kampą."""
+        if rr is None or rr.is_me:
             return Cell(key, "", align=RIGHT)
-        d = rr.delta
-        pre = "" if rr.delta_exact else "~"
+        if self.cfg.get("delta_mode", "lap") == "lap":
+            d, exact = rr.delta_lap, rr.delta_lap_exact
+        else:
+            d, exact = rr.delta, rr.delta_exact
+        if d is None:
+            return Cell(key, "", align=RIGHT)
+        pre = "" if exact else "~"
         ahead = rr.gap > 0  # priekyje: gap mažėja = tu greitesnis (gerai); už tavęs: mažėja = vejasi (blogai)
         if d < -0.05:
             return Cell(key, f"▼{pre}{-d:.1f}", fg="good" if ahead else "bad", align=RIGHT, font="small")
@@ -490,6 +503,14 @@ class TableWidget(OverlayWidget):
                     pm = STORE.pixmap(text, w - 2, rh * 0.68, self.devicePixelRatioF())
                     if pm is not None:
                         pw, ph = pm.width() / pm.devicePixelRatio(), pm.height() / pm.devicePixelRatio()
+                        bgc = self.pal.bg
+                        if bgc.alpha() > 90 and bgc.lightnessF() > 0.6:
+                            # light theme: logos are made for dark overlays (white / silver) -> small dark plate
+                            pad = rh * 0.1
+                            p.setPen(Qt.PenStyle.NoPen)
+                            p.setBrush(QColor(28, 30, 36, 235))
+                            p.drawRoundedRect(QRectF(x + (w - pw) / 2 - pad, y + (rh - ph) / 2 - pad * 0.7,
+                                                     pw + 2 * pad, ph + 1.4 * pad), 3.0, 3.0)
                         p.drawPixmap(QPointF(x + (w - pw) / 2, y + (rh - ph) / 2), pm)
                         continue
                 if bg is not None and text:
@@ -538,7 +559,7 @@ class TableWidget(OverlayWidget):
         p.setBrush(self.pal.bg)
         p.drawRoundedRect(r, self.pal.radius, self.pal.radius)
         self._drew_bg = True
-        if not self.cfg.get("show_header", True):
+        if not self.show_header():
             return 4.0
         hh = self.paint_header(p, title, "")
         if info:
@@ -549,7 +570,8 @@ class TableWidget(OverlayWidget):
             elif al == "center":
                 self._paint_info(p, QRectF(tw, 0, r.width() - 2 * tw, hh), info, CENTER)
             else:
-                self._paint_info(p, QRectF(r.width() * 0.25, 0, r.width() * 0.75 - 10, hh), info, RIGHT)
+                self._paint_info(p, QRectF(r.width() * 0.25, 0, r.width() * 0.75 - 10 - self.shape_inset(), hh),
+                                 info, RIGHT)
         return hh + 2
 
     def _paint_info(self, p, rect: QRectF, info, align=RIGHT):
@@ -584,7 +606,8 @@ class TableWidget(OverlayWidget):
         r = QRectF(0, y + 2, self.width(), fh)
         p.fillRect(r, self.pal.header)
         al = {"left": LEFT, "center": CENTER, "right": RIGHT}.get(self.cfg.get("footer_align", "left"), LEFT)
-        self._paint_info(p, r.adjusted(10, 0, -10, 0), info, al)
+        ix = self.shape_inset()
+        self._paint_info(p, r.adjusted(10 + ix, 0, -10 - ix, 0), info, al)
 
     def paint_flag_border(self, p: QPainter):
         col = getattr(self, "_border", None)

@@ -106,6 +106,10 @@ class RelRow:
     lap_rel: int  # +1 = jis ratu priekyje lenktynėse, -1 = ratu atsilikęs
     delta: float | None = None  # gap'o pokytis per ratą; < 0 = artėjam
     delta_exact: bool = False
+    # tas pats delta, bet paimtas kartą per ratą (kai kerti liniją) ir laikomas visą ratą - nešokinėja kas kampą
+    delta_lap: float | None = None
+    delta_lap_exact: bool = False
+    eta: float | None = None  # už manęs: po kiek s ši mašina pasieks mano dabartinę vietą (jos pačios tempu)
     laps_to_catch: float | None = None
     catchable: bool | None = None
     stale: bool = False
@@ -213,6 +217,7 @@ class TimingEngine:
         self.lap_pos = {}  # idx -> (lap, pos) paskutinio rato pradžioje
         self.pos_change_lap = {}
         self._rel_hist = {}  # idx -> (pusė, {mano taškas: |gap|}, delta talpykla)
+        self._lap_delta = {}  # idx -> (mano ratas, pusė, delta, tikslus) - delta kartą per ratą
         self._shown = {}  # (idx, ref) -> (value, t, was_stale, blend)
         self._race_started = False
         self._rows_cache = None
@@ -915,7 +920,9 @@ class TimingEngine:
         return None
 
     # ------------------------------------------------------------------
-    def _relative(self, f, t, me, rows, snap, n_ahead=3, n_behind=3):
+    REL_N = 15  # kiek mašinų priekyje / už nugaros paruošiama Relative valdikliams
+
+    def _relative(self, f, t, me, rows, snap, n_ahead=REL_N, n_behind=REL_N):
         if me < 0 or not self.known[me] or not np.isfinite(self.obs_prog[me]):
             return []
         by_idx = {r.idx: r for r in rows}
@@ -962,8 +969,38 @@ class TimingEngine:
                 row.delta = abs(gap) - abs(gap_ago)
                 row.delta_exact = True
             self._delta(row, my_point, my_lap_time, laps_left)
+            self._lap_sampled_delta(row, int(math.floor(self.obs_prog[me])))
+            if off <= 0:
+                row.eta = self._eta_to(c, prog_est[c], my_pct)
             out.append(row)
         return out
+
+    def _lap_sampled_delta(self, row: RelRow, my_lap: int):
+        """Delta kartą per ratą: pirmoji žinoma reikšmė po to, kai kertu liniją, laikoma iki kito kirtimo.
+        Jei mašina persikelia į kitą pusę (aplenkė / aplenkiau) - imama nauja reikšmė."""
+        side = 1 if row.gap >= 0 else -1
+        h = self._lap_delta.get(row.idx)
+        if (h is None or h[0] != my_lap or h[1] != side) and row.delta is not None:
+            h = (my_lap, side, row.delta, row.delta_exact)
+            self._lap_delta[row.idx] = h
+        if h is not None and h[1] == side:
+            row.delta_lap, row.delta_lap_exact = h[2], h[3]
+
+    def _eta_to(self, c: int, c_prog: float, target_pct: float) -> float | None:
+        """Po kiek sekundžių mašina c pasieks trasos vietą target_pct: kiek tą pačią atkarpą
+        ji važiavo praėjusį ratą (tikslu ir posūkiuose), o jei istorijos nėra - pagal jos greitį."""
+        if not np.isfinite(c_prog):
+            return None
+        d = (target_pct - (c_prog % 1.0)) % 1.0
+        a = self.time_at(c, c_prog - 1.0)
+        b = self.time_at(c, c_prog + d - 1.0)
+        if math.isfinite(a) and math.isfinite(b) and b > a:
+            return float(b - a)
+        v = float(self.speed[c])
+        if v * self.track_m > 5.0:
+            return float(d / v)
+        lap = self._typical_lap(c)
+        return float(d * lap) if lap else None
 
     def _pair_gap(self, me, c, off):
         """Gap'as sekundėmis tarp manęs ir c toje pačioje vietoje trasoje.

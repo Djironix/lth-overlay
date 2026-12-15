@@ -163,14 +163,14 @@ class TrackMapWidget(PanelWidget):
         pts, cars, rec, sectors = self._view
         r = QRectF(self.rect())
         pal = self.pal
-        y0 = float(self.header_h()) if self.cfg.get("show_header", True) else 0.0
+        y0 = float(self.header_h()) if self.show_header() else 0.0
         m = self.pad() * 1.6
         area = QRectF(m, y0 + m, r.width() - 2 * m, r.height() - y0 - 2 * m)
         sc = self._scale()
         # nejudanti dalis (fonas, antraštė, trasa) - į talpyklą; kas kadrą piešiam tik taškus
         dpr = self.devicePixelRatioF()
         skey = (id(pts) if pts is not None else None, rec, tuple(sectors), self.width(), self.height(), id(pal),
-                self.cfg.get("mirror"), self.cfg.get("rotate"), self.cfg.get("show_header", True), dpr)
+                self.cfg.get("mirror"), self.cfg.get("rotate"), self.show_header(), dpr)
         if self._static is None or self._static[0] != skey:
             from PySide6.QtGui import QPixmap
             pm = QPixmap(int(self.width() * dpr), int(self.height() * dpr))
@@ -193,7 +193,7 @@ class TrackMapWidget(PanelWidget):
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(pal.bg)
         p.drawRoundedRect(r, pal.radius, pal.radius)
-        if self.cfg.get("show_header", True):
+        if self.show_header():
             self.paint_header(p, "TRACK MAP", "" if rec is None else
                               (f"recording {rec[1] * 100:.0f}%" if rec[0] else "drive a clean lap to record"))
         if area.width() < 20 or area.height() < 20:

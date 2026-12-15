@@ -163,7 +163,7 @@ class WeatherWidget(OverlayWidget):
     def desired_height(self) -> int:
         lh = self.fonts.em_base * 1.45
         compact = self.cfg.get("mode") == "compact"
-        head = self.fonts.em_small * 1.9
+        head = self.fonts.em_small * 1.9 if self.show_header() else 4.0
         bar = lh * 2.1
         n = 0 if compact else len(self._items)
         comp = self._compass_size() + lh * 0.3 if (not compact and getattr(self, "_compass", None)) else 0
@@ -182,10 +182,10 @@ class WeatherWidget(OverlayWidget):
         p.setBrush(pal.bg)
         p.drawRoundedRect(r, pal.radius, pal.radius)
         self._drew_bg = True
-        hh = self.paint_header(p, "WEATHER")
+        hh = self.paint_header(p, "WEATHER") if self.show_header() else 4.0
         if w is None or not w.valid:
             return
-        if w.declared_wet:
+        if w.declared_wet and self.show_header():
             tw = self.text_width("WET", "tiny") + 10
             br = QRectF(r.width() - tw - 10, hh * 0.2, tw, hh * 0.6)
             p.setBrush(pal.blue)

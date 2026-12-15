@@ -112,8 +112,9 @@ def test_relative_and_delta():
     T = np.array(sim.traj_t)
     me = s.me
     rel = [r for r in s.relative if not r.is_me]
-    assert len(rel) == 6
-    assert [r.gap > 0 for r in s.relative].count(True) == 3
+    assert len(rel) == 19  # 0.7.1: up to 15 each side, so the whole 20-car field fits
+    ahead = [r.gap > 0 for r in rel].count(True)
+    assert ahead == [r.distance > 0 for r in rel].count(True) and 7 <= ahead <= 12
     for r in rel:
         d = r.distance
         if d > 0:  # jis priekyje: kada jis buvo mano vietoje
@@ -163,8 +164,12 @@ def test_stale_flag_only_for_unrendered():
     def rec(s):
         for r in s.cars:
             stale_counts[r.idx] += r.stale
-        for rr in s.relative:
-            if abs(rr.distance) < 0.01 and not rr.is_me:
+        # nearest 3 each side are always inside iRacing's Max Cars (8); further ones may really be stale
+        others = [rr for rr in s.relative if not rr.is_me]
+        ahead = sorted((rr for rr in others if rr.distance > 0), key=lambda rr: rr.distance)[:3]
+        behind = sorted((rr for rr in others if rr.distance <= 0), key=lambda rr: -rr.distance)[:3]
+        for rr in ahead + behind:
+            if abs(rr.distance) < 0.01:
                 near_stale.append(rr.stale)
 
     drive(sim, eng, 300, every=6, after=120, on_snap=rec)

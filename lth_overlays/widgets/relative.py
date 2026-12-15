@@ -15,7 +15,7 @@ class RelativeWidget(TableWidget):
     WIDTHS = {"classbar": 0.01, "pos": 1.6, "number": 2.2, "flag": 1.45, "name": None, "brand": 2.3,
               "carname": 6.5, "status": 2.4, "irating": 2.8, "irchange": 2.2, "last": 3.9, "best": 3.9, "license": 2.0, "delta": 2.9, "catch": 3.0, "gap": 3.0,
               "change": 0.9, "start": 1.9, "leadergap": 3.4, "interval": 3.2, "tire": 1.2, "pitstops": 1.6,
-              "lapsdone": 2.0, "laps": 11.5}
+              "lapsdone": 2.0, "laps": 11.5, "team": 7.5}
 
     def __init__(self, ctx):
         self._rows = []
@@ -77,6 +77,8 @@ class RelativeWidget(TableWidget):
                 cells.append(self.number_cell(k, r))
             elif k == "flag":
                 cells.append(self.flag_cell(k, r))
+            elif k == "team":
+                cells.append(self.team_cell(k, r))
             elif k == "name":
                 nm = short_name(r, self.cfg.get("name_mode", "abbrev"), self.pal.upper_names)
                 cells.append(Cell(k, nm, fg=("hex", friend) if friend and not rr.is_me else fg,

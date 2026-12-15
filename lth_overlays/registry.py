@@ -20,6 +20,7 @@ STANDINGS_COLUMNS = {
     "number": ("Car number", True),
     "flag": ("Country flag", True),
     "name": ("Name", True),
+    "team": ("Team name (team events)", False),
     "brand": ("Car (manufacturer badge)", True),
     "carname": ("Car model name", False),
     "pit": ("Pit / status (last stop: lap and time)", True),
@@ -43,6 +44,7 @@ RELATIVE_COLUMNS = {
     "number": ("Car number", True),
     "flag": ("Country flag", True),
     "name": ("Name", True),
+    "team": ("Team name (team events)", False),
     "brand": ("Car (manufacturer badge)", True),
     "carname": ("Car model name", False),
     "status": ("Pit / status (last stop: lap and time)", True),
@@ -187,6 +189,8 @@ COMMON_FIELDS = [
           spec={"practice": ("Practice", True), "qualify": ("Qualifying", True), "warmup": ("Warmup", True),
                 "race": ("Race", True)}),
     Field("scale", "Size", "percent", 1.0, 0.5, 3.0, 0.05, group="Look"),
+    Field("minimal", "Minimal look", "bool", False, group="Look",
+          help="Only the content: no background, no title bar, no frame (text gets a small shadow so it stays readable)"),
     Field("opacity", "Background opacity", "percent", 1.0, 0.0, 1.0, 0.05, group="Look",
           help="0% = no background at all (minimal look). Turn the Outline off too for a clean view"),
     Field("outline_mode", "Outline", "choice", "global", group="Look",
@@ -202,6 +206,9 @@ HEADER_FIELD = Field("show_header", "Show header", "bool", True, group="Look")
 def look_fields():
     """iRating, boksų ir vėliavų išvaizda (Standings ir Relative)."""
     return [
+        Field("delta_mode", "Delta", "choice", "lap", group="Columns",
+              options={"lap": "Once per lap (at the line)", "live": "Live (changes every corner)"},
+              help="Once per lap: how much you gained or lost over your last full lap, held until you cross the line again"),
         Field("pit_style", "Pit column shows", "choice", "stop", group="Columns",
               options={"stop": "Last stop: lap and time (L23 34s)", "since": "Laps since the stop",
                        "both": "Last stop + laps since"},
@@ -276,8 +283,8 @@ WIDGETS: list[WidgetSpec] = [
     W("relative", "Relative", "Timing", "Cars closest to you on track with gap and closing delta per lap.",
       "lth_overlays.widgets.relative", "RelativeWidget", "relative",
       {"x": -480, "y": -340, "width": 420, "height": None}, visible=True, rate=1, fields=[
-          Field("ahead", "Cars ahead", "int", 4, 1, 10, help="Drag the bottom edge to fit more rows"),
-          Field("behind", "Cars behind", "int", 4, 1, 10),
+          Field("ahead", "Cars ahead", "int", 4, 1, 15, help="If you drag the widget taller, it fits as many as the height allows"),
+          Field("behind", "Cars behind", "int", 4, 1, 15),
           Field("name_mode", "Names", "choice", "abbrev", options=NAME_MODES),
           Field("license_style", "License shows", "choice", "letter",
                 options={"letter": "Letter (A)", "full": "Letter + SR (A 4.2)"}),

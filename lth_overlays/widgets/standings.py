@@ -19,7 +19,7 @@ class StandingsWidget(TableWidget):
     HEIGHT_MODE = "rows"
     WIDTHS = {"classbar": 0.01, "pos": 1.6, "change": 0.9, "number": 2.2, "flag": 1.45, "brand": 2.3, "name": None,
               "carname": 6.5, "gap": 3.4, "interval": 3.2, "last": 4.0, "best": 4.0, "start": 1.9, "irating": 2.8, "irchange": 2.2,
-              "license": 2.0, "pit": 2.4, "tire": 1.2, "pitstops": 1.6, "lapsdone": 2.0, "laps": 11.5, "delta": 2.9}
+              "license": 2.0, "pit": 2.4, "tire": 1.2, "pitstops": 1.6, "lapsdone": 2.0, "laps": 11.5, "team": 7.5, "delta": 2.9}
 
     def __init__(self, ctx):
         self._rows = []
@@ -67,6 +67,18 @@ class StandingsWidget(TableWidget):
             keep.update(range(max(0, me_i - n_around), min(len(rows), me_i + n_around + 1)))
         elif mode != "top_around":
             keep.update(range(min(n_around * 2 + 1, len(rows))))
+        # Pastovus eilučių skaičius: kai esi P1 / paskutinis ar langas susilieja su Top N, langas
+        # pratęsiamas į kitą pusę - eilučių nemažėja ir nešokinėja keičiantis pozicijoms.
+        if me_i is not None:
+            want = min(len(rows), (n_top if mode == "top_around" else 0) + 2 * n_around + 1)
+            lo, hi = max(0, me_i - n_around), min(len(rows) - 1, me_i + n_around)
+            while len(keep) < want and (hi < len(rows) - 1 or lo > 0):
+                if hi < len(rows) - 1:
+                    hi += 1
+                    keep.add(hi)
+                if len(keep) < want and lo > 0:
+                    lo -= 1
+                    keep.add(lo)
         idx = sorted(keep)
         return [rows[i] for i in idx], idx
 
@@ -197,6 +209,8 @@ class StandingsWidget(TableWidget):
                 friend = self._friends.get(r.user_id) if r.user_id and not r.is_me else None
                 cells.append(Cell(k, short_name(r, c.get("name_mode", "abbrev"), self.pal.upper_names),
                                   fg=("hex", friend) if friend else base, font="bold" if r.is_me else "base"))
+            elif k == "team":
+                cells.append(self.team_cell(k, r))
             elif k == "gap":
                 if race:
                     t = "" if r.gap is None and not r.gap_laps else fmt_gap(r.gap, r.gap_laps, r.stale or r.approx)

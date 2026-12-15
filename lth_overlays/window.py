@@ -70,13 +70,15 @@ class OverlayWidget(QWidget):
         d = self.ctx.config.data
         choice = d.get("font", "saira")
         shift, italic = font_style(d, choice)
-        return Fonts(scale, choice, shift, italic)
+        return Fonts(scale, choice, shift, italic, sharp=True)  # visada ryškus tekstas (pikselių tinklelis)
 
     def apply_settings(self):
         c = self.cfg
         self.fonts = self._make_fonts(c.get("scale", 1.0))
         self._texts = {}
-        self.pal = Palette(self.ctx.theme, c.get("opacity", 1.0), self.ctx.config.data.get("custom_colors"))
+        self.pal = Palette(self.ctx.theme, 0.0 if c.get("minimal") else c.get("opacity", 1.0),
+                           self.ctx.config.data.get("custom_colors"),
+                           self.ctx.config.data.get("text_contrast", "high"))
         self._key = object()  # priverstinis perpiešimas
         self._place()
         if hasattr(self, "_native_ready"):
@@ -102,7 +104,7 @@ class OverlayWidget(QWidget):
 
     def header_h(self) -> int:
         """Antraštės aukštis (Standings / Relative / Weather...)."""
-        return round(self.fonts.em_small * 1.9) + 2 if self.cfg.get("show_header", True) else 4
+        return round(self.fonts.em_small * 1.9) + 2 if self.show_header() else 4
 
     def user_height(self) -> int | None:
         """Vartotojo nustatytas aukštis (px su masteliu) arba None = pagal turinį."""
@@ -215,13 +217,24 @@ class OverlayWidget(QWidget):
         else:
             x = rect.x()
         y = rect.y() + rect.height() / 2 + y_off
+        if self.fonts.sharp:  # ant ekrano pikselių tinklelio (ypač 125 % / 150 % mastelyje) - nesilieja
+            dpr = self._dpr
+            x, y = round(x * dpr) / dpr, round(y * dpr) / dpr
         p.setFont(font)
         if self.pal.shadow:  # nedidelis šešėlis - tekstas skaitomas ant bet kokio fono
             col = p.pen().color()
             p.setPen(self.pal.shadow_color)
-            p.drawStaticText(QPointF(x + 1, y + 1), st)
+            o = 1.0 / self._dpr if self.fonts.sharp else 1.0  # vienas ekrano pikselis - ryškus, ne „dvigubas“
+            p.drawStaticText(QPointF(x + o, y + o), st)
             p.setPen(col)
         p.drawStaticText(QPointF(x, y), st)
+
+    @property
+    def _dpr(self) -> float:
+        try:
+            return max(1.0, float(self.devicePixelRatioF()))
+        except RuntimeError:
+            return 1.0
 
     def text_width(self, text: str, font_key: str = "base") -> float:
         key = ("~w", font_key, text)
@@ -263,10 +276,11 @@ class OverlayWidget(QWidget):
         p.drawRoundedRect(QRectF(0, 0, r.width(), hh), rad, rad)
         p.fillRect(QRectF(0, hh - rad, r.width(), rad), pal.header)
         style = pal.header_style
+        ix = self.shape_inset()
         if style == "marker":  # modernus: akcento žymė kairėje, baltas pavadinimas
             p.fillRect(QRectF(0, hh * 0.2, 3, hh * 0.6), pal.accent)
             p.setPen(pal.text)
-            self.draw_text(p, QRectF(12, 0, r.width() - 24, hh), title, "tiny")
+            self.draw_text(p, QRectF(12 + ix, 0, r.width() - 24 - 2 * ix, hh), title, "tiny")
         elif style == "gold":  # LTH: aukso gradiento linija apačioje, auksinis pavadinimas
             from PySide6.QtGui import QLinearGradient
             g = QLinearGradient(0, 0, r.width(), 0)
@@ -275,29 +289,29 @@ class OverlayWidget(QWidget):
             p.fillRect(QRectF(0, hh - 2, r.width(), 2), g)
             p.fillRect(QRectF(0, hh * 0.22, 3, hh * 0.56), g)
             p.setPen(pal.accent)
-            self.draw_text(p, QRectF(12, 0, r.width() - 24, hh), title, "tiny")
+            self.draw_text(p, QRectF(12 + ix, 0, r.width() - 24 - 2 * ix, hh), title, "tiny")
         elif style == "tab":  # įstrižas akcento skirtukas po pavadinimu (TV transliacijų stilius)
             from PySide6.QtGui import QPolygonF
-            tw = min(r.width() * 0.7, self.text_width(title, "tiny") + hh * 1.6)
+            tw = min(r.width() * 0.7, self.text_width(title, "tiny") + hh * 1.6 + ix)
             sl = hh * 0.45
             p.setBrush(pal.accent)
             p.drawPolygon(QPolygonF([QPointF(0, 0), QPointF(tw, 0), QPointF(tw - sl, hh), QPointF(0, hh)]))
             p.fillRect(QRectF(0, hh - 2, r.width(), 2), pal.accent)
             p.setPen(pal.ink)
-            self.draw_text(p, QRectF(12, 0, tw - sl - 12, hh), title, "tiny")
+            self.draw_text(p, QRectF(12 + ix, 0, tw - sl - 12 - ix, hh), title, "tiny")
         elif style == "solid":  # TV grafika: antraštė visa akcento spalvos, baltas tekstas
             p.setPen(pal.text)
-            self.draw_text(p, QRectF(10, 0, r.width() - 20, hh), title, "tiny")
+            self.draw_text(p, QRectF(10 + ix, 0, r.width() - 20 - 2 * ix, hh), title, "tiny")
         elif style == "plain":
             p.setPen(pal.text)
-            self.draw_text(p, QRectF(10, 0, r.width() - 20, hh), title, "tiny")
+            self.draw_text(p, QRectF(10 + ix, 0, r.width() - 20 - 2 * ix, hh), title, "tiny")
         else:  # "line"
             p.fillRect(QRectF(0, hh - 2, r.width(), 2), pal.accent)
             p.setPen(pal.accent)
-            self.draw_text(p, QRectF(10, 0, r.width() - 20, hh), title, "tiny")
+            self.draw_text(p, QRectF(10 + ix, 0, r.width() - 20 - 2 * ix, hh), title, "tiny")
         if right:
             p.setPen(pal.dim)
-            self.draw_text(p, QRectF(10, 0, r.width() - 22, hh), right, right_font, "r")
+            self.draw_text(p, QRectF(10, 0, r.width() - 22 - ix, hh), right, right_font, "r")
         return hh
 
     def wants_visible(self, snap) -> bool:
@@ -456,6 +470,15 @@ class OverlayWidget(QWidget):
     def shape_cut(self) -> float:
         return max(5.0, min(14.0, self.fonts.em_small * 0.9))
 
+    def shape_inset(self) -> float:
+        """Kiek atitraukti tekstą nuo šonų, kad pasvirę šonai / nukirsti kampai jo nenukirptų."""
+        shape = getattr(self.pal, "shape", "round")
+        if shape == "slant":
+            return self.shape_cut() + 2.0
+        if shape == "chamfer":
+            return self.shape_cut() * 0.5 + 1.0
+        return 0.0
+
     def shape_path(self, r: QRectF):
         """Valdiklio kontūras pagal temą: chamfer - nukirsti viršutinis kairys ir apatinis dešinys kampai,
         slant - abu šonai pasvirę (lyg greitis)."""
@@ -476,11 +499,16 @@ class OverlayWidget(QWidget):
         return path
 
     # ---------------- kontūras (stroke) ----------------
+    def show_header(self) -> bool:
+        """Pavadinimo juosta: valdiklio „Show header“, išskyrus „Minimal look“."""
+        c = self.cfg
+        return bool(c.get("show_header", True)) and not c.get("minimal")
+
     def outline_style(self):
         """(storis, QColor) arba None. Valdiklio nustatymas arba globalus (Appearance)."""
         c = self.cfg
         mode = c.get("outline_mode", "global")
-        if mode == "off":
+        if mode == "off" or c.get("minimal"):
             return None
         if mode == "custom":
             width = float(c.get("outline_width", 1.5) or 0)
