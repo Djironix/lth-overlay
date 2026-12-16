@@ -70,8 +70,9 @@ class ReplaySource:
         self.i = 0
         self.session = None
         if self.session_yaml:
+            from .irsdk import repair
             from .sessioninfo import build_model, parse_yaml
-            self.session = build_model(parse_yaml(self.session_yaml))
+            self.session = build_model(repair(parse_yaml(self.session_yaml)))
 
     def frame(self, i: int) -> Frame:
         vals = {}

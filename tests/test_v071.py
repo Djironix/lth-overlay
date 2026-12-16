@@ -425,3 +425,21 @@ def test_bundled_wheels_and_gear_box(qapp):
         img = QImage(path)
         assert not img.isNull() and img.hasAlphaChannel(), path
         assert img.pixelColor(0, 0).alpha() == 0, path  # no white background left in the corner
+
+
+def test_double_encoded_names_from_iracing():
+    """0.7.4 on a real PC still showed "Ignas Å½iÅ«raitis": the YAML itself carried the broken text."""
+    from lth_timing.irsdk import LiveSource, decode_session, repair
+    from lth_timing.sessioninfo import build_model, parse_yaml
+    broken = YAML.replace("Ignas Žiūraitis", "Ignas Žiūraitis".encode("utf-8").decode("cp1252"))
+    raw = broken.encode("utf-8") + b"\0"
+    m = build_model(repair(parse_yaml(decode_session(raw))))
+    assert m.drivers[0].name == "Ignas Žiūraitis" and m.drivers[1].name == "Šarūnas Ėglė"
+    # the live reader uses the same path
+    sdk = LiveSource.__new__(LiveSource)
+    import threading
+    sdk._lock = threading.Lock()
+    sdk.session = None
+    sdk._session_update = 0
+    sdk._parse_session(raw, 1)
+    assert sdk.session.drivers[0].name == "Ignas Žiūraitis"

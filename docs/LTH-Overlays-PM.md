@@ -1,6 +1,6 @@
 # LTH Overlays — produkto ir darbų planas (handoff)
 
-Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.7.4** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
+Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.7.5** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
 
 ---
 
@@ -27,6 +27,8 @@ Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.7.4** · Toliau: Windows pati
    - Antivirusams draugiškai: jokio PyInstaller one-file, UPX, klaviatūros hook'ų, admin teisių ar kodo atsisiuntimo.
 
 ---
+
+## v0.7.5 — `repair()` taikomas ir gyvam sesijos YAML (iRacing siunčia dvigubai užkoduotus vardus net UTF-8 faile)
 
 ## v0.7.4 — vairų nuotraukos kartu su programa (data/wheels, 440 px, 256 sp., ~1.1 MB); `wheel_files()` = data/wheels + %APPDATA% (pirmenybė)
 

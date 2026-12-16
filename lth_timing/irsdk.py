@@ -240,7 +240,8 @@ class LiveSource:
 
     def _parse_session(self, raw: bytes, update: int):
         try:
-            model = build_model(parse_yaml(decode_session(raw)), update)
+            # iRacing kartais siunčia vardus dvigubai užkoduotus ("Å½iÅ«raitis" net UTF-8 faile) - taisom kiekvieną tekstą
+            model = build_model(repair(parse_yaml(decode_session(raw))), update)
             with self._lock:
                 self.session = model
         except Exception:  # sugadintas YAML - bandysim su kitu atnaujinimu
