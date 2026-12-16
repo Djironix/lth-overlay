@@ -249,7 +249,9 @@ class TimingEngine:
         self.recorder.set_session({"track": model.track_name, "track_key": model.track_key,
                                    "track_config": model.track_config, "car": model.car_path,
                                    "car_name": me.car_name if me else "", "driver": me.name if me else "",
-                                   "track_m": model.track_length_m, "subsession": model.subsession_id},
+                                   "track_m": model.track_length_m, "subsession": model.subsession_id,
+                                   "irating": me.irating if me else 0, "license": me.license if me else "",
+                                   "series_id": model.series_id},
                                   model.track_length_m)
 
     # ------------------------------------------------------------------
@@ -992,14 +994,15 @@ class TimingEngine:
         if not np.isfinite(c_prog):
             return None
         d = (target_pct - (c_prog % 1.0)) % 1.0
+        lap = self._typical_lap(c)
+        cap = d * lap * 1.15 if lap else math.inf  # praėjęs ratas su boksais, išvažiavimu ar geltona - netinka
         a = self.time_at(c, c_prog - 1.0)
         b = self.time_at(c, c_prog + d - 1.0)
-        if math.isfinite(a) and math.isfinite(b) and b > a:
+        if math.isfinite(a) and math.isfinite(b) and b > a and (b - a) <= cap:
             return float(b - a)
         v = float(self.speed[c])
         if v * self.track_m > 5.0:
-            return float(d / v)
-        lap = self._typical_lap(c)
+            return float(min(d / v, cap))
         return float(d * lap) if lap else None
 
     def _pair_gap(self, me, c, off):

@@ -60,16 +60,14 @@ def repair_text(s: str) -> str:
     if not isinstance(s, str) or not any(m in s for m in _MOJI):
         return s
     out = bytearray()
-    prev = ""
     for ch in s:
-        if ch == "\ufffd" and prev == "Ä":  # 0x8D cp1252 neturi: tai buvo „č“ (C4 8D)
-            out.append(0x8D)
+        if ch == "\ufffd":  # baitas prarastas (cp1252 neturi 0x81/0x8D/0x8F/0x90/0x9D): č, ā, Đ... neatspėsi
+            return s
         else:
             try:
                 out += ch.encode("cp1252")
             except UnicodeEncodeError:
                 return s
-        prev = ch
     try:
         fixed = out.decode("utf-8")
     except UnicodeDecodeError:

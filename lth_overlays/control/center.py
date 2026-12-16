@@ -26,13 +26,13 @@ from .pages import (AboutPage, AppearancePage, DiagnosticsPage, GeneralPage, Hot
 from .preview import PreviewRenderer
 from .drivers_page import DriversPage
 from .stream_page import StreamPage
-from .library_pages import RecordsPage
+from .history_page import HistoryPage
 from .telemetry_page import TelemetryPage
 from .style import T, icon, qcolor, qss, ui_font
 
 # Viršutinis meniu (GoFast stiliaus „piliulės“) ir nustatymų meniu (krumpliaratis)
 NAV_MAIN = (("overview", "Overview"), ("widgets", "Widgets"), ("layout", "Layout"), ("appearance", "Appearance"),
-            ("telemetry", "Telemetry"), ("records", "Records"), ("drivers", "Drivers"))
+            ("telemetry", "Telemetry"), ("history", "History"), ("drivers", "Drivers"))
 NAV_MORE = (("profiles", "Profiles", "layers"), ("stream", "Stream", "broadcast"),
             ("hotkeys", "Hotkeys", "keyboard"), ("general", "General", "settings"),
             ("performance", "Performance", "activity"), ("diagnostics", "Diagnostics", "bug"), ("about", "About", "info"))
@@ -42,7 +42,7 @@ PAGES = {"overview": OverviewPage, "widgets": WidgetsPage, "layout": LayoutPage,
          "appearance": AppearancePage, "hotkeys": HotkeysPage, "general": GeneralPage,
          "performance": PerformancePage, "diagnostics": DiagnosticsPage, "about": AboutPage,
          "stream": StreamPage, "drivers": DriversPage,
-         "telemetry": TelemetryPage, "records": RecordsPage}
+         "telemetry": TelemetryPage, "history": HistoryPage}
 
 
 class ControlCenter(QMainWindow):
@@ -139,7 +139,7 @@ class ControlCenter(QMainWindow):
             b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)  # niekada nesuspaudžiamas tekstas
             if key == HIGHLIGHT and not self.ctx.config.data.get("seen_" + key):
                 b.setProperty("hl", True)
-                b.setToolTip("Themes, colours and fonts for your widgets - have a look")
+                b.setToolTip("Themes, colours, fonts")
             h.addWidget(b)
             self._nav[key] = b
         h.addStretch(1)
@@ -245,12 +245,12 @@ class ControlCenter(QMainWindow):
             a.setChecked(k == self.ctx.config.profile_key)
             a.triggered.connect(lambda _=False, key=k: self._profile_selected(key))
         m.addSeparator()
-        auto = m.addAction("Switch automatically with the session")
+        auto = m.addAction("Auto switch by session")
         auto.setCheckable(True)
         auto.setChecked(bool(self.ctx.config.data.get("auto_profile", True)))
         auto.triggered.connect(lambda v: (self.ctx.config.data.__setitem__("auto_profile", bool(v)),
                                           self.ctx.save_config_soon()))
-        m.addAction("Manage profiles...").triggered.connect(lambda: self.go("profiles"))
+        m.addAction("Manage profiles…").triggered.connect(lambda: self.go("profiles"))
 
     def _fill_notes(self):
         m = self.notes_menu
@@ -261,7 +261,7 @@ class ControlCenter(QMainWindow):
         self.b_notes.setIcon(icon("bell", T["muted"]))
         notes = list(reversed(getattr(self.ctx, "notifications", [])))
         if not notes:
-            a = m.addAction("No notifications yet")
+            a = m.addAction("No notifications")
             a.setEnabled(False)
         import time as _t
         for ts, text in notes[:12]:
@@ -284,7 +284,7 @@ class ControlCenter(QMainWindow):
         self.b_edit.setObjectName("EditKeys")
         self.b_edit.setCheckable(True)
         self.b_edit.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.b_edit.setToolTip("Move and resize the widgets on screen")
+        self.b_edit.setToolTip("Edit widgets on screen")
         self.b_edit.setFixedHeight(34)
         self.b_edit.clicked.connect(lambda: self.ctx.toggle_edit())
         self._edit_row = QHBoxLayout(self.b_edit)
@@ -594,7 +594,7 @@ class ControlCenter(QMainWindow):
         if tray is not None and not self._told_tray:
             self._told_tray = True
             tray.showMessage("LTH Overlays is still running",
-                             "Overlays stay active. Click the icon next to the clock to open the Control Center.",
+                             "Click the tray icon to open the Control Center.",
                              QSystemTrayIcon.MessageIcon.Information, 4000)
 
     def sizeHint(self):

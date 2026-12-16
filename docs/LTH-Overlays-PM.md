@@ -1,6 +1,6 @@
 # LTH Overlays — produkto ir darbų planas (handoff)
 
-Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.7.2** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
+Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.7.3** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
 
 ---
 
@@ -27,6 +27,16 @@ Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.7.2** · Toliau: Windows pati
    - Antivirusams draugiškai: jokio PyInstaller one-file, UPX, klaviatūros hook'ų, admin teisių ar kodo atsisiuntimo.
 
 ---
+
+## 0.000000 v0.7.3 — History, vairai, mažiau teksto (2026-12-16)
+- `control/history_page.py` (HistoryPage vietoj Records): grynos f-jos `history_stats` ir kt., grafikai QPainter.
+  session.json: `irating`, `license`, `track_m`, `series_id` (iš `recorder.meta`).
+- Inputs: `wheel_style` (auto / file:<vardas> iš %APPDATA%\\LTH Overlays\\wheels / 4 nupiešti), `gear_pos`
+  (wheel / box po ABS / off). Nuotraukos repo nededamos (tik vartotojo PC).
+- Widgets: `registry.sort_specs` (main / az / cat), `MAIN_WIDGETS`.
+- Tekstai sutrumpinti visur (registry aprašymai, help, Control Center).
+- Peržiūros taisymai: `_eta_to` riba d*best*1.15, šešėlio spalva pagal pritaikytą tekstą, demo žemėlapis
+  `laps_used=REFINE_LAPS`, trackmap nekeičia geresnio, `repair_text` nespėja prarasto baito, sessions `_counted`.
 
 ## 0.00000 v0.7.2 — 0.7.0 išsaugotų vardų taisymas
 - `irsdk.repair_text/repair`: „Å½iÅ«raitis“ -> „Žiūraitis“ (cp1252->UTF-8 atgal, „Ä\ufffd“ = č),

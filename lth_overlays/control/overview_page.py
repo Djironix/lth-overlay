@@ -372,7 +372,7 @@ class StatTile(QWidget):
 
 class OverviewPage(Page):
     TITLE = "Overview"
-    SUBTITLE = "Everything at a glance"
+    SUBTITLE = ""
     MAX_W = 1500
 
     def __init__(self, center):
@@ -395,7 +395,7 @@ class OverviewPage(Page):
         self.status = label("Waiting for iRacing", "muted", wrap=True)
         left.addWidget(self.status)
         left.addSpacing(10)
-        b_edit = button("Edit layout on screen", "primary", "move")
+        b_edit = button("Edit on screen", "primary", "move")
         b_edit.clicked.connect(lambda: self.ctx.toggle_edit())
         b_tel = button("Open telemetry", None, "delta")
         b_tel.clicked.connect(lambda: center.go("telemetry"))
@@ -440,7 +440,7 @@ class OverviewPage(Page):
         bc = QVBoxLayout()
         bc.setSpacing(2)
         self.last_head = label("No sessions yet", "h3", wrap=True)
-        self.last_sub = label("Drive some laps - every session is saved.", "faint", wrap=True)
+        self.last_sub = label("", "faint", wrap=True)
         bc.addWidget(self.last_head)
         bc.addWidget(self.last_sub)
         bh.addLayout(bc, 1)
@@ -507,7 +507,7 @@ class OverviewPage(Page):
                     return pl.lap_pct if sn.connected and sn.on_track and pl is not None else None
                 self.glow.set_live(live)
                 self.track_cap.setText(f"<b style='color:{TH['text']}'>{snap.track_name or 'Current track'}</b>"
-                                       f"&nbsp;&nbsp;·&nbsp;&nbsp;live - the dot is you")
+                                       f"&nbsp;&nbsp;·&nbsp;&nbsp;live")
             return
         pts = _track_points(last.get("track_key")) if last else None
         key = ("last", folder, last.get("best") if last else None, pts is not None)
@@ -517,8 +517,7 @@ class OverviewPage(Page):
         self.glow.set_live(None)
         if pts is None:
             self.glow.set_points(None)  # Spa
-            hint = (f"{last.get('track') or 'your last track'} shows up here once its map is recorded (one clean lap)"
-                    if last else "drive a session and your last track shows up here")
+            hint = (f"{last.get('track') or 'last track'}: no map yet" if last else "no sessions yet")
             self.track_cap.setText(f"<b style='color:{TH['text']}'>Spa-Francorchamps</b>&nbsp;&nbsp;·&nbsp;&nbsp;{hint}")
             return
         lap = _best_lap(folder, last)
@@ -531,7 +530,7 @@ class OverviewPage(Page):
         self.glow.set_points(pts, prof)
         name = last.get("track") or last.get("track_key") or "Last track"
         if lap is not None:
-            how = f"the dot runs your best lap {T.fmt(lap.lap_time)}"
+            how = f"best lap {T.fmt(lap.lap_time)}"
         else:
             how = "last driven"
         self.track_cap.setText(f"<b style='color:{TH['text']}'>{name}</b>&nbsp;&nbsp;·&nbsp;&nbsp;{how}")
@@ -554,12 +553,12 @@ class OverviewPage(Page):
         st = self._st
         key = (tuple(f for f, _ in st), tuple(m.get("updated") for _, m in st[:1]))
         on = [s.title for s in WIDGETS if self.ctx.config.widget(s.name).get("visible")]
-        self.on_screen.setText("On screen: " + (", ".join(on) if on else "nothing - open Widgets to add some"))
+        self.on_screen.setText("On screen: " + (", ".join(on) if on else "none"))
         if snap.connected:
             kind = SESSION_NAMES.get(snap.session_type, "Session")
-            self.status.setText(f"iRacing is running · {kind} · {snap.track_name or ''} · {len(on)} widgets on")
+            self.status.setText(f"Connected · {kind} · {snap.track_name or ''} · {len(on)} widgets on")
         else:
-            self.status.setText(f"Waiting for iRacing · overlays appear when you join a session · {len(on)} widgets on")
+            self.status.setText(f"Waiting for iRacing · {len(on)} widgets on")
         self._hero(snap, st[0][0] if st else None, st[0][1] if st else None)
         if key == self._key:
             return

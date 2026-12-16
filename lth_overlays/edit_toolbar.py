@@ -32,7 +32,7 @@ class EditToolbar(QWidget):
         self._native = False
         self.resize(self._width(), self.H)
 
-    HINT = "Drag to move  ·  Corners scale  ·  Edges resize  ·  Settings button for options"
+    HINT = "Drag to move  ·  Corners scale  ·  Edges resize"
 
     def _width(self):
         from PySide6.QtGui import QFontMetricsF

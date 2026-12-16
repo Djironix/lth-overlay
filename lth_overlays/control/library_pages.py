@@ -13,12 +13,11 @@ from .pages import Page
 
 class RecordsPage(Page):
     TITLE = "Records"
-    SUBTITLE = "Your all-time best laps per car and track"
+    SUBTITLE = ""
 
     def __init__(self, center):
         super().__init__(center)
-        self.card = Card("Personal bests", "Saved automatically when you beat your best (valid laps only). "
-                                           "Open one to compare it in Telemetry.")
+        self.card = Card("Personal bests", "Valid laps only")
         self.grid = QGridLayout()
         self.grid.setHorizontalSpacing(18)
         self.grid.setVerticalSpacing(6)
@@ -35,7 +34,7 @@ class RecordsPage(Page):
         self._key = key
         clear_layout(self.grid)
         if not recs:
-            self.grid.addWidget(label("No records yet - drive a valid lap.", "faint"), 0, 0)
+            self.grid.addWidget(label("No records yet", "faint"), 0, 0)
             return
         for c, h in enumerate(("Track", "Car", "Best lap", "Date", "")):
             self.grid.addWidget(label(h, "faint"), 0, c)

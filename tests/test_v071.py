@@ -315,11 +315,15 @@ def test_saved_mojibake_names_are_repaired(tmp_path):
     """0.7.0 saved "Å½iÅ«raitis" (UTF-8 read as cp1252) in config / sessions; it must load as Žiūraitis."""
     import json
     from lth_timing.irsdk import repair, repair_text
-    names = ["Žiūraitis", "Čepulis", "Ąžuolas Ęėįšųū", "Jonas Kačinskas", "Åsa Öberg", "Müller", "José", "Juozas"]
+    names = ["Žiūraitis", "Čepulis", "Ąžuolas Ęėįšųū", "Åsa Öberg", "Müller", "José", "Juozas"]
     for n in names:
         broken = n.encode("utf-8").decode("cp1252", errors="replace")
         assert repair_text(broken) == n, (broken, n)
         assert repair_text(n) == n  # real names never change
+    # lost byte (č = C4 8D, Latvian ā = C4 81, Đ = C4 90 all became "Ä\ufffd"): left as is, never guessed
+    for n in ("Jonas Kačinskas", "Jānis", "Đurić"):
+        broken = n.encode("utf-8").decode("cp1252", errors="replace")
+        assert repair_text(broken) == broken
     assert repair({"driver_name": "Ignas Å½iÅ«raitis", "x": [1, "Å½"]}) == {"driver_name": "Ignas Žiūraitis", "x": [1, "Ž"]}
     from lth_overlays.config import Config
     p = tmp_path / "config.json"
@@ -362,3 +366,50 @@ def test_recording_toggled_mid_lap_does_not_break():
             eng.recorder.enabled = not eng.recorder.enabled
         eng.update(sim.step())
     assert len(eng.recorder.laps) >= 2
+
+
+# ---------------------------------------------------------------- review fixes (0.7.3)
+def test_light_theme_minimal_has_dark_shadow(qapp):
+    from lth_overlays.theme import Palette, _lum
+    for th in ("light", "ice"):
+        pal = Palette(th, 0.0, None, "high")
+        txt = (pal.text.red(), pal.text.green(), pal.text.blue())
+        light_text = _lum(txt) > 0.4
+        assert (pal.shadow_color.red() == 0) == light_text, th
+
+
+def test_saved_better_map_is_not_downgraded(tmp_path):
+    import json
+    from tests.test_trackmap_refine import _drive, _lap_frames
+    from lth_timing.trackmap import TrackMap
+    tm = TrackMap(str(tmp_path))
+    tm.set_track("indy")
+    _drive(tm, [_lap_frames() for _ in range(4)] + [_lap_frames()[:5]])
+    assert tm.laps_used == 4
+    tm2 = TrackMap(str(tmp_path))
+    tm2.set_track("indy")
+    before = tm2.points.copy()
+    _drive(tm2, [_lap_frames(weave_m=6), _lap_frames(weave_m=6), _lap_frames()[:5]])
+    assert tm2.laps_used == 4 and (tm2.points == before).all()
+    assert json.load(open(tmp_path / "indy.json"))["laps"] == 4
+
+
+def test_session_files_written_after_saving_turned_on(tmp_path):
+    import os
+    from lth_overlays.sessions import SessionStore
+    from lth_timing.engine import TimingEngine
+    from lth_timing.sim import SimRace
+    sim = SimRace(n_cars=4, events=False, record=False)
+    eng = TimingEngine()
+    eng.set_session(sim.model)
+    for _ in range(60 * 250):
+        eng.update(sim.step())
+    st = SessionStore(str(tmp_path))
+    n = st.observe(eng.recorder, None, files=False)
+    assert n >= 2
+    folder = st.list()[0][0]
+    assert not [f for f in os.listdir(folder) if f.endswith(".lthlap")]
+    eng.recorder.version += 1
+    st.observe(eng.recorder, None, files=True)
+    assert len([f for f in os.listdir(folder) if f.endswith(".lthlap")]) >= 2
+    assert len(st.list()[0][1]["laps"]) == len([x for x in eng.recorder.laps if x.lap_time > 0])

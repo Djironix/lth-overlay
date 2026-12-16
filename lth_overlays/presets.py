@@ -29,19 +29,19 @@ _FULL = {
 PRESETS = {
     "simple": {
         "title": "Simple",
-        "subtitle": "Standings, Relative and Weather. A clean start.",
+        "subtitle": "Standings, Relative, Weather",
         "target": "primary",
         "widgets": {k: _FULL[k] for k in ("standings", "relative", "weather")},
     },
     "single": {
         "title": "Single monitor",
-        "subtitle": "A full race setup on one screen: timing, delta, fuel, flags, radar, inputs.",
+        "subtitle": "Full race setup on one screen",
         "target": "primary",
         "widgets": dict(_FULL),
     },
     "triple": {
         "title": "Triple monitor",
-        "subtitle": "The full setup on your middle screen, or the middle third of a surround display.",
+        "subtitle": "Full setup on the middle screen",
         "target": "middle",
         "widgets": dict(_FULL),
     },

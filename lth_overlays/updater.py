@@ -198,7 +198,7 @@ class Updater:
                 announce = self.state != "available"
                 self.state = "available"
                 if announce:
-                    self.ctx.notify(f"LTH Overlays {data['version']} is available - open the Control Center to update")
+                    self.ctx.notify(f"LTH Overlays {data['version']} is out")
                     tray = getattr(self.ctx, "tray", None)
                     if tray is not None:
                         from PySide6.QtWidgets import QSystemTrayIcon
@@ -221,7 +221,7 @@ class Updater:
         """Paleidžia programą iš naujo (naujas procesas palaukia, kol šis užsidarys)."""
         exe = self.ctx._launcher_exe()
         if not exe:
-            self.ctx.notify("Update ready - restart LTH Overlays to install it")
+            self.ctx.notify("Update ready, restart to install")
             return
         from PySide6.QtCore import QProcess
         QProcess.startDetached(exe, ["--restarted", "--control"])

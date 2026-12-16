@@ -63,7 +63,7 @@ class Page(QScrollArea):
 # ====================================================================== Overview
 class OverviewPage(Page):
     TITLE = "Overview"
-    SUBTITLE = "Everything at a glance"
+    SUBTITLE = ""
 
     def __init__(self, center):
         super().__init__(center)
@@ -76,11 +76,11 @@ class OverviewPage(Page):
         col = QVBoxLayout()
         col.setSpacing(3)
         self.hero_title = label("Waiting for iRacing", "h1")
-        self.hero_sub = label("Overlays appear automatically when you join a session.", "muted", wrap=True)
+        self.hero_sub = label("Not connected", "muted", wrap=True)
         col.addWidget(self.hero_title)
         col.addWidget(self.hero_sub)
         top.addLayout(col, 1)
-        b_edit = button("Edit layout on screen", "primary", "move")
+        b_edit = button("Edit on screen", "primary", "move")
         b_edit.clicked.connect(lambda: self.ctx.toggle_edit())
         b_canvas = button("Layout editor", None, "layout")
         b_canvas.clicked.connect(lambda: center.go("layout"))
@@ -92,9 +92,9 @@ class OverviewPage(Page):
         grid = QGridLayout()
         grid.setSpacing(14)
         self.k_widgets = KpiTile("Active widgets", "–", "of 26", "widgets")
-        self.k_cpu = KpiTile("CPU", "–", "LTH Overlays process", "cpu")
-        self.k_ram = KpiTile("Memory", "–", "working set", "activity")
-        self.k_fps = KpiTile("iRacing FPS", "–", "from telemetry", "gauge")
+        self.k_cpu = KpiTile("CPU", "–", "App process", "cpu")
+        self.k_ram = KpiTile("Memory", "–", "Working set", "activity")
+        self.k_fps = KpiTile("iRacing FPS", "–", "Telemetry", "gauge")
         for i, k in enumerate((self.k_widgets, self.k_cpu, self.k_ram, self.k_fps)):
             grid.addWidget(k, 0, i)
         self.content.addLayout(grid)
@@ -103,7 +103,7 @@ class OverviewPage(Page):
         row.setSpacing(16)
         manage = button("Manage widgets", "ghost", "chevron_right")
         manage.clicked.connect(lambda: center.go("widgets"))
-        self.active_card = Card("Active widgets", "Turn widgets on and off for the current profile.", manage)
+        self.active_card = Card("Active widgets", right=manage)
         self.active_list = QVBoxLayout()
         self.active_list.setSpacing(2)
         self.active_card.add(self.active_list)
@@ -111,12 +111,10 @@ class OverviewPage(Page):
         tips = Card("Quick start")
         hk = self.ctx.config.data.get("hotkeys") or {}
         for n, (t, s) in enumerate((
-                ("Pick your widgets", "Widgets page: switch on what you want to see."),
-                ("Place them", f"Press {hk.get('edit', 'Ctrl+Shift+E')} in iRacing, drag widgets, drag edges "
-                               "and corners to resize. Or use the Layout editor here."),
-                ("Fine-tune", "In edit mode every widget has a Settings button. Click it to open its settings."),
-                ("Hide everything", f"{hk.get('toggle_all', 'Ctrl+Shift+H')} hides all overlays, e.g. for a "
-                                    "screenshot.")), 1):
+                ("Pick widgets", "Widgets page"),
+                ("Place them", f"{hk.get('edit', 'Ctrl+Shift+E')} in iRacing, or Layout editor"),
+                ("Fine-tune", "Settings button in edit mode"),
+                ("Hide all", hk.get('toggle_all', 'Ctrl+Shift+H'))), 1):
             r = QHBoxLayout()
             r.setSpacing(12)
             num = QLabel(str(n))
@@ -144,7 +142,7 @@ class OverviewPage(Page):
         self._active_key = key
         clear_layout(self.active_list)
         if not on:
-            self.active_list.addWidget(label("No widgets are on. Open Widgets to add some.", "muted"))
+            self.active_list.addWidget(label("No widgets on", "muted"))
         for s in on:
             r = QHBoxLayout()
             r.setSpacing(12)
@@ -185,8 +183,7 @@ class OverviewPage(Page):
         else:
             self.hero_icon.name, self.hero_icon.color = "power", T["faint"]
             self.hero_title.setText("Waiting for iRacing")
-            self.hero_sub.setText("Overlays appear automatically when you join a session. "
-                                  "LTH Overlays uses almost no CPU while it waits.")
+            self.hero_sub.setText("Not connected")
         self.hero_icon.update()
 
 
@@ -218,7 +215,7 @@ class Thumb(QWidget):
         if self.pm is None or self.pm.isNull():
             p.setPen(qcolor("faint"))
             p.setFont(ui_font(12))
-            p.drawText(r, Qt.AlignmentFlag.AlignCenter, "Preparing preview…")
+            p.drawText(r, Qt.AlignmentFlag.AlignCenter, "Loading…")
             return
         dpr = self.pm.devicePixelRatio() or 1.0
         pw, ph = self.pm.width() / dpr, self.pm.height() / dpr
@@ -279,7 +276,7 @@ class WidgetCard(QFrame):
 
 class WidgetsPage(Page):
     TITLE = "Widgets"
-    SUBTITLE = "Choose what you see on track. Click a widget to configure it."
+    SUBTITLE = ""
 
     def __init__(self, center):
         super().__init__(center)
@@ -296,6 +293,9 @@ class WidgetsPage(Page):
         self.cat.changed.connect(lambda _: self._filter())
         bar.addWidget(self.cat)
         bar.addStretch(1)
+        self.sort = Segmented({"main": "Main first", "az": "A–Z", "cat": "Category"}, "main")
+        self.sort.changed.connect(lambda _: self._filter())
+        bar.addWidget(self.sort)
         self.show_mode = Segmented({"all": "All", "on": "On"}, "all")
         self.show_mode.changed.connect(lambda _: self._filter())
         bar.addWidget(self.show_mode)
@@ -304,7 +304,7 @@ class WidgetsPage(Page):
         self.cards = {}
         self.sync_cards()
         self.content.addWidget(self.grid)
-        self.empty = label("No widgets match.", "muted")
+        self.empty = label("No matches", "muted")
         self.empty.hide()
         self.content.addWidget(self.empty)
         self.content.addStretch(1)
@@ -335,8 +335,12 @@ class WidgetsPage(Page):
         q = self.search.text().strip().lower()
         cat = self.cat.value
         only_on = self.show_mode.value == "on"
+        from ..registry import sort_specs
+        order = sort_specs([c.spec for c in self.cards.values()], self.sort.value,
+                           lambda n: bool(self.ctx.config.widget(n).get("visible")))
         items = []
-        for name, c in self.cards.items():
+        for spec in order:
+            name, c = spec.name, self.cards[spec.name]
             s = c.spec
             ok = (cat == "all" or s.category.lower() == cat) and \
                  (not q or q in s.title.lower() or q in s.description.lower() or q in s.category.lower())
@@ -443,15 +447,14 @@ class WidgetDetailPage(Page):
         head.addLayout(vbox(label("Show", "faint"), self.vis, spacing=4))
         from ..registry import NOT_COPYABLE
         if name not in NOT_COPYABLE and (self.spec.base or name) not in NOT_COPYABLE:
-            dup = button("Duplicate", "ghost", "copy", "Add another copy of this widget with its own place and settings "
-                                                      "(e.g. two flag tiles on both sides of the screen)")
+            dup = button("Duplicate", "ghost", "copy", "Add a copy")
             dup.clicked.connect(self._duplicate)
             head.addWidget(dup, 0, Qt.AlignmentFlag.AlignVCenter)
         if self.spec.base:
             rm = button("Delete copy", "danger", "trash", "Remove this copy")
             rm.clicked.connect(self._delete_copy)
             head.addWidget(rm, 0, Qt.AlignmentFlag.AlignVCenter)
-        reset = button("Reset", "danger", "reset", "Restore this widget's default settings")
+        reset = button("Reset", "danger", "reset", "Restore defaults")
         reset.clicked.connect(self._reset)
         head.addWidget(reset, 0, Qt.AlignmentFlag.AlignVCenter)
         self.content.addLayout(head)
@@ -462,10 +465,10 @@ class WidgetDetailPage(Page):
         right = QVBoxLayout()
         right.setSpacing(14)
         self.data_badge = Badge("Demo data", "info")
-        pv = Card("Live preview", "Updates as you change settings.", self.data_badge)
+        pv = Card("Preview", right=self.data_badge)
         self.stage = PreviewStage()
         pv.add(self.stage)
-        b_show = button("Edit on screen", None, "move", "Turn on edit mode and move this widget in iRacing")
+        b_show = button("Edit on screen", None, "move")
         b_show.clicked.connect(self._edit_on_screen)
         b_layout = button("Layout editor", "ghost", "layout")
         b_layout.clicked.connect(lambda: center.go("layout", select=name))
@@ -473,7 +476,7 @@ class WidgetDetailPage(Page):
         right.addWidget(pv)
         obs = getattr(self.ctx, "obs", None)
         if obs is not None:  # OBS nuoroda tiesiai valdiklio puslapyje
-            oc = Card("OBS browser source", "Paste this URL in OBS: Sources > + > Browser.")
+            oc = Card("OBS browser source", "Sources > + > Browser")
             self.obs_url = QLineEdit(f"{obs.base_url()}/w/{name}")
             self.obs_url.setReadOnly(True)
             b_copy = button("Copy", "ghost", "copy")
@@ -486,11 +489,11 @@ class WidgetDetailPage(Page):
             right.addWidget(oc)
             self._obs_state()
         hint = Card("Tips")
-        tips = ["Drag the widget on screen in edit mode. Corners scale it, edges change width or height.",
-                "Ctrl + mouse wheel over a widget changes its size.",
-                "In edit mode, the Settings button on the widget (or a right-click) jumps back here."]
+        tips = ["Corner: scale. Edge: width or height",
+                "Ctrl + wheel: size",
+                "Right-click in edit mode: settings"]
         if self.ctx.widgets[name].HEIGHT_MODE == "rows":
-            tips.insert(1, "Drag the bottom edge to show more or fewer rows. Double-click to go back to automatic.")
+            tips.insert(1, "Bottom edge: rows. Double-click: auto")
         for t in tips:
             hint.add(label("•  " + t, "muted", wrap=True))
         right.addWidget(hint)
@@ -509,7 +512,7 @@ class WidgetDetailPage(Page):
         from PySide6.QtGui import QGuiApplication
         self.obs_url.setText(f"{self.ctx.obs.base_url()}/w/{self.name}")
         QGuiApplication.clipboard().setText(self.obs_url.text())
-        self.obs_state.setText("Copied. " + ("" if self.ctx.obs.running() else "Turn the OBS server on first."))
+        self.obs_state.setText("Copied" + ("" if self.ctx.obs.running() else ". OBS server is off"))
 
     def _obs_on(self):
         self.ctx.obs.cfg["enabled"] = True
@@ -521,7 +524,7 @@ class WidgetDetailPage(Page):
         obs = self.ctx.obs
         on = obs.running()
         self.obs_url.setText(f"{obs.base_url()}/w/{self.name}")
-        self.obs_state.setText("OBS server is on." if on else (obs.error or "OBS server is off (Stream page)."))
+        self.obs_state.setText("OBS server on" if on else (obs.error or "OBS server off"))
         self.b_obs_on.setVisible(not on)
 
     def _edit_on_screen(self):
@@ -535,7 +538,7 @@ class WidgetDetailPage(Page):
         new = self.ctx.add_copy(self.name)
         self.center.refresh_widget_list()
         self.center.open_widget(new)
-        self.center.toast(f"{BY_NAME[new].title} added - drag it where you want in edit mode")
+        self.center.toast(f"{BY_NAME[new].title} added")
 
     def _delete_copy(self):
         if QMessageBox.question(self, "Delete copy", f"Delete {self.spec.title}?") != QMessageBox.StandardButton.Yes:
@@ -547,7 +550,7 @@ class WidgetDetailPage(Page):
         self.center.refresh_widget_list()
 
     def _reset(self):
-        if QMessageBox.question(self, "Reset widget", f"Restore default settings for {self.spec.title}?") \
+        if QMessageBox.question(self, "Reset widget", f"Reset {self.spec.title} to defaults?") \
                 != QMessageBox.StandardButton.Yes:
             return
         vis = self.cfg.get("visible")
@@ -587,20 +590,19 @@ class WidgetDetailPage(Page):
 # ====================================================================== Profiles
 class ProfilesPage(Page):
     TITLE = "Profiles"
-    SUBTITLE = "Separate layouts for race, qualifying, practice or anything else"
+    SUBTITLE = ""
 
     def __init__(self, center):
         super().__init__(center)
         auto = Toggle(bool(self.ctx.config.data.get("auto_profile", True)))
         auto.toggled.connect(self._auto)
         self.auto = auto
-        c = Card("Switch automatically", "Race, Qualifying and Practice profiles follow the iRacing session type.")
-        c.add(SettingRow("Automatic profile switching", auto,
-                         "Choosing a profile by hand turns this off until you turn it on again."))
+        c = Card("Auto switch")
+        c.add(SettingRow("Switch by session type", auto, "Off after a manual pick"))
         self.content.addWidget(c)
         b_new = button("New profile", "primary", "plus")
         b_new.clicked.connect(self._new)
-        b_imp = button("Import layout", None, "upload", "Paste a share code or open a .lthlayout file")
+        b_imp = button("Import layout", None, "upload", "Share code or .lthlayout file")
         b_imp.clicked.connect(self._import)
         self.list_card = Card("Your profiles", None, None)
         self.list_card.body.insertLayout(0, hbox(None, b_imp, b_new))
@@ -611,9 +613,7 @@ class ProfilesPage(Page):
         # temos lygoms / serijoms
         b_add = button("Add rule", None, "plus")
         b_add.clicked.connect(self._add_rule)
-        self.rules_card = Card("Theme per series",
-                               "Use a different look automatically for an iRacing series or a private league session.",
-                               b_add)
+        self.rules_card = Card("Theme per series", right=b_add)
         self.rules = QVBoxLayout()
         self.rules.setSpacing(8)
         self.rules_card.add(self.rules)
@@ -653,7 +653,7 @@ class ProfilesPage(Page):
                 b = button("Activate", None)
                 b.clicked.connect(lambda _=False, k=key: self._activate(k))
                 lay.addWidget(b)
-            sh = button("Share", None, "upload", "Share code for Discord or a .lthlayout file")
+            sh = button("Share", None, "upload", "Share code or .lthlayout file")
             sh.clicked.connect(lambda _=False, k=key: self._export(k))
             lay.addWidget(sh)
             for ic, tip, fn in (("edit", "Rename", self._rename), ("copy", "Duplicate", self._dup)):
@@ -681,7 +681,7 @@ class ProfilesPage(Page):
         self._fill()
 
     def _new(self):
-        name, ok = QInputDialog.getText(self, "New profile", "Name (copies the current layout):")
+        name, ok = QInputDialog.getText(self, "New profile", "Name:")
         if ok and name.strip():
             self.ctx.config.add_profile(self._unique_key(name), name.strip())
             self.ctx.save_config()
@@ -730,7 +730,7 @@ class ProfilesPage(Page):
         clear_layout(self.rules)
         st = self.ctx.config.data.setdefault("series_themes", {})
         if not st:
-            self.rules.addWidget(label("No rules. The theme from Appearance is used everywhere.", "muted"))
+            self.rules.addWidget(label("No rules", "muted"))
         themes = {k: v["name"] for k, v in THEMES.items()}
         for rule, theme in list(st.items()):
             kind, _, ident = rule.partition(":")
@@ -937,7 +937,7 @@ COLOR_TOKENS = (("accent", "Accent", "Headers, highlights"), ("text", "Text", "M
 
 class AppearancePage(Page):
     TITLE = "Appearance"
-    SUBTITLE = "Theme, font and colours for all widgets"
+    SUBTITLE = ""
 
     def __init__(self, center):
         super().__init__(center)
@@ -945,8 +945,8 @@ class AppearancePage(Page):
         self.t_theme_font.toggled.connect(lambda v: (self.ctx.config.data.__setitem__("theme_font", bool(v)),
                                                      self.ctx.save_config_soon()))
         tf = QWidget()
-        tf.setLayout(hbox(label("Use the theme's font", "muted"), self.t_theme_font))
-        self.theme_card = Card("Theme", "The base look of every widget: colours, corners, header and font.", tf)
+        tf.setLayout(hbox(label("Theme font", "muted"), self.t_theme_font))
+        self.theme_card = Card("Theme", right=tf)
         self.theme_grid = QGridLayout()
         self.theme_grid.setSpacing(12)
         self.theme_card.add(self.theme_grid)
@@ -954,11 +954,10 @@ class AppearancePage(Page):
         # kontūras (stroke) visiems valdikliams
         from .components import SliderField
         og = self.ctx.config.data.setdefault("outline", {"width": 1.0, "color": "accent", "opacity": 0.5})
-        self.outline_card = Card("Outline", "A thin border around every widget. Single widgets can override it in "
-                                            "their Look settings.")
+        self.outline_card = Card("Outline")
         self.o_width = SliderField(float(og.get("width", 1.0)), 0.0, 6.0, 0.5, " px")
         self.o_width.changed.connect(lambda v: self._set_outline("width", float(v)))
-        self.outline_card.add(SettingRow("Width", self.o_width, "0 = no outline"))
+        self.outline_card.add(SettingRow("Width", self.o_width, "0 = off"))
         col = og.get("color", "accent")
         self.o_mode = Segmented({"accent": "Theme accent", "text": "Theme text", "custom": "Custom"},
                                 col if col in ("accent", "text") else "custom")
@@ -976,24 +975,20 @@ class AppearancePage(Page):
         self.f_italic.toggled.connect(lambda v: self._set_font_style("italic", bool(v)))
         fs = QWidget()
         fs.setLayout(hbox(self.f_weight, label("Italic", "muted"), self.f_italic))
-        self.font_card = Card("Font", "Bundled with the app, nothing is installed on Windows. Weight and italic are "
-                                      "remembered for each font.", fs)
+        self.font_card = Card("Font", right=fs)
         self.font_rows = QVBoxLayout()
         self.font_rows.setSpacing(8)
         self.font_card.add(self.font_rows)
         self.content.addWidget(self.font_card)
         d = self.ctx.config.data
-        rd = Card("Readability", "Text is always drawn sharp on the screen's pixel grid (also at 125 % / 150 % "
-                                 "Windows scaling). Colours are checked against dark and bright game scenes and "
-                                 "brightened where needed.")
+        rd = Card("Readability")
         s_con = Segmented({"high": "High", "normal": "Normal"}, d.get("text_contrast", "high"))
         s_con.changed.connect(lambda v: self._set_global("text_contrast", v))
-        rd.add(SettingRow("Contrast", s_con, "High = grey numbers almost as bright as names. Normal = more "
-                                             "difference between main and secondary text"))
+        rd.add(SettingRow("Text contrast", s_con))
         self.content.addWidget(rd)
         reset = button("Reset colours", "ghost", "reset")
         reset.clicked.connect(self._reset_colors)
-        self.color_card = Card("Colours", "Override single colours of the theme.", reset)
+        self.color_card = Card("Colours", right=reset)
         self.color_grid = QGridLayout()
         self.color_grid.setHorizontalSpacing(24)
         self.color_grid.setVerticalSpacing(10)
@@ -1001,8 +996,7 @@ class AppearancePage(Page):
         self.content.addWidget(self.color_card)
         add = button("Add class", None, "plus")
         add.clicked.connect(self._add_class)
-        self.class_card = Card("Class colours", "Colour of each car class in Standings, Relative and the track "
-                                                "map. Classes of the current session are listed automatically.", add)
+        self.class_card = Card("Class colours", right=add)
         self.class_rows = QVBoxLayout()
         self.class_rows.setSpacing(8)
         self.class_card.add(self.class_rows)
@@ -1010,10 +1004,7 @@ class AppearancePage(Page):
         # gamintojų logotipai - žmogaus PNG failai
         b_logo = button("Open logos folder", "ghost", "folder")
         b_logo.clicked.connect(self._open_logos)
-        self.logo_card = Card("Car logos", "Shown in the Car column of Standings and Relative. To replace one or add "
-                                           "a missing brand, put a PNG (transparent background works best) into the "
-                                           "logos folder, named like below. Your files win over the built-in ones.",
-                              b_logo)
+        self.logo_card = Card("Car logos", "PNG files, named as below", b_logo)
         self.logo_grid = QGridLayout()
         self.logo_grid.setHorizontalSpacing(18)
         self.logo_grid.setVerticalSpacing(4)
@@ -1035,7 +1026,7 @@ class AppearancePage(Page):
             ok = sl in have or short.lower() in have
             own = sl in mine or short.lower() in mine
             t = label(("✓  " if ok else "–  ") + f"{sl}.png" + ("  (yours)" if own else ""), "h3" if ok else "muted")
-            t.setToolTip(f"{name} ({short})" + ("" if ok else " - no logo yet, shows the badge"))
+            t.setToolTip(f"{name} ({short})" + ("" if ok else ": missing"))
             self.logo_grid.addWidget(t, i // 4, i % 4)
 
     def on_show(self):
@@ -1140,7 +1131,7 @@ class AppearancePage(Page):
             btn.changed.connect(lambda v, t=tok: self._set_color(t, v))
             cell.addWidget(btn)
             if tok in cc:
-                x = button("", "ghost", "reset", "Back to theme colour")
+                x = button("", "ghost", "reset", "Reset to theme")
                 x.setFixedWidth(34)
                 x.clicked.connect(lambda _=False, t=tok: self._set_color(t, None))
                 cell.addWidget(x)
@@ -1176,8 +1167,7 @@ class AppearancePage(Page):
         for n in cc:
             names.setdefault(n, cc[n])
         if not names:
-            self.class_rows.addWidget(label("Join a multiclass session to see its classes here, or add one by name.",
-                                            "muted"))
+            self.class_rows.addWidget(label("No classes yet", "muted"))
         for n, default in sorted(names.items()):
             row = QHBoxLayout()
             row.setSpacing(10)
@@ -1187,7 +1177,7 @@ class AppearancePage(Page):
             btn = ColorButton(cc.get(n, default))
             btn.changed.connect(lambda v, k=n: self._set_class(k, v))
             row.addWidget(btn)
-            x = button("", "ghost", "reset", "Use the iRacing colour")
+            x = button("", "ghost", "reset", "Reset to iRacing")
             x.setFixedWidth(34)
             x.setEnabled(n in cc)
             x.clicked.connect(lambda _=False, k=n: self._set_class(k, None))
@@ -1205,7 +1195,7 @@ class AppearancePage(Page):
         self._fill_classes()
 
     def _add_class(self):
-        name, ok = QInputDialog.getText(self, "Class colour", "Class name exactly as iRacing shows it (e.g. GT3):")
+        name, ok = QInputDialog.getText(self, "Class colour", "Class name, as in iRacing:")
         if ok and name.strip():
             self._set_class(name.strip(), "#ff5888")
 
@@ -1213,17 +1203,15 @@ class AppearancePage(Page):
 # ====================================================================== Hotkeys
 class HotkeysPage(Page):
     TITLE = "Hotkeys"
-    SUBTITLE = "Work from inside iRacing without alt-tabbing"
-    ACTIONS = (("edit", "Edit layout", "Turn edit mode on or off: drag, resize and right-click widgets."),
-               ("toggle_all", "Hide all overlays", "Hide or show every widget at once."),
-               ("rain_next", "Rain Master: next tip", "Show the next rain tip for the current conditions. "
-                                                      "Put it on a button box key."),
-               ("next_profile", "Next profile", "Switch to the next profile (Race, Qualifying, Practice...). "
-                                                "Turns automatic profile switching off."))
+    SUBTITLE = ""
+    ACTIONS = (("edit", "Edit layout", "Toggle edit mode"),
+               ("toggle_all", "Hide all overlays", "Show or hide everything"),
+               ("rain_next", "Rain Master: next tip", "Next rain tip"),
+               ("next_profile", "Next profile", "Turns auto switch off"))
 
     def __init__(self, center):
         super().__init__(center)
-        c = Card("Keyboard", "Use a combination with Ctrl, Alt or Shift. Click a field and press the keys.")
+        c = Card("Keyboard", "Ctrl, Alt or Shift + key")
         self.edits, self.states = {}, {}
         for key, title, sub in self.ACTIONS:
             e = QKeySequenceEdit()
@@ -1243,7 +1231,7 @@ class HotkeysPage(Page):
             row.addWidget(e)
             c.add(row)
         self.content.addWidget(c)
-        wc = Card("Show / hide a widget", "Optional. One key per widget, handy on a button box.")
+        wc = Card("Show / hide a widget")
         grid = QGridLayout()
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(6)
@@ -1272,13 +1260,13 @@ class HotkeysPage(Page):
         wc.add(grid)
         self.content.addWidget(wc)
         m = Card("Mouse in edit mode")
-        for a, b in (("Drag", "Move a widget. It snaps to screen edges and other widgets."),
-                     ("Drag a corner", "Scale the whole widget (text and all)."),
-                     ("Drag left / right edge", "Change the width."),
-                     ("Drag top / bottom edge", "Change the height: more or fewer rows in tables."),
-                     ("Double-click", "Height back to automatic."),
-                     ("Ctrl + wheel", "Scale in 5% steps."),
-                     ("Settings button / right-click", "Open the widget's settings here.")):
+        for a, b in (("Drag", "Move"),
+                     ("Drag a corner", "Scale"),
+                     ("Drag left / right edge", "Width"),
+                     ("Drag top / bottom edge", "Height / rows"),
+                     ("Double-click", "Auto height"),
+                     ("Ctrl + wheel", "Scale, 5% steps"),
+                     ("Settings button / right-click", "Widget settings")):
             m.add(hbox(label(a, "h3"), None, label(b, "muted")))
         self.content.addWidget(m)
         self.content.addStretch(1)
@@ -1300,7 +1288,7 @@ class HotkeysPage(Page):
             c = qcolor("good" if ok else "bad")
             st.setStyleSheet(f"QLabel {{ background: rgba({c.red()},{c.green()},{c.blue()},0.13); color: {c.name()};"
                              f" border-radius: 6px; padding: 2px 8px; font-size: 11px; font-weight: 600; }}")
-            st.setToolTip("" if ok else "Another program already uses this combination. Pick a different one.")
+            st.setToolTip("" if ok else "In use by another program")
 
     def _changed(self, key):
         seq = self.edits[key].keySequence().toString(QKeySequence.SequenceFormat.PortableText)
@@ -1319,7 +1307,7 @@ class HotkeysPage(Page):
 # ====================================================================== General
 class GeneralPage(Page):
     TITLE = "General"
-    SUBTITLE = "Startup, timing engine and track maps"
+    SUBTITLE = ""
 
     def __init__(self, center):
         super().__init__(center)
@@ -1327,30 +1315,26 @@ class GeneralPage(Page):
         s = Card("Startup")
         self.t_auto = Toggle(self.ctx.autostart_enabled())
         self.t_auto.toggled.connect(self._autostart)
-        s.add(SettingRow("Start with Windows", self.t_auto,
-                         "Starts quietly in the tray and waits for iRacing. Uses the standard Windows startup list."))
+        s.add(SettingRow("Start with Windows", self.t_auto, "Starts in the tray"))
         t_cc = Toggle(bool(d.get("open_control_center", True)))
         t_cc.toggled.connect(lambda v: self._set("open_control_center", bool(v)))
-        s.add(SettingRow("Open Control Center when started by hand", t_cc,
-                         "When Windows starts the app it always stays in the tray."))
+        s.add(SettingRow("Open Control Center on manual start", t_cc))
         self.content.addWidget(s)
 
         e = Card("Timing engine")
         seg = Segmented({"10": "10 Hz", "20": "20 Hz", "30": "30 Hz"}, str(int(d.get("engine_hz", 20))))
         seg.changed.connect(lambda v: self._set("engine_hz", int(v)))
-        e.add(SettingRow("Update rate", seg, "20 Hz is plenty for gaps. Higher costs more CPU. Applies after restart."))
+        e.add(SettingRow("Update rate", seg, "Applies after restart"))
         t_snap = Toggle(bool(d.get("snap", True)))
         t_snap.toggled.connect(lambda v: self._set("snap", bool(v)))
-        e.add(SettingRow("Snap widgets while dragging", t_snap, "To screen edges, other widgets and an 8 px grid."))
+        e.add(SettingRow("Snap while dragging", t_snap, "Edges, widgets, 8 px grid"))
         self.content.addWidget(e)
 
-        up = Card("Updates", "New versions come from the LTH GitHub page. Nothing is downloaded until you click "
-                             "Update, and your settings stay as they are.")
+        up = Card("Updates")
         t_up = Toggle(bool((d.get("updates") or {}).get("auto", True)))
         t_up.toggled.connect(lambda v: (d.setdefault("updates", {}).__setitem__("auto", bool(v)),
                                         self.ctx.save_config_soon()))
-        up.add(SettingRow("Check for updates automatically", t_up,
-                          "When the app starts and every 2 hours, never while you are driving."))
+        up.add(SettingRow("Check automatically", t_up, "Every 2 hours, never while driving"))
         self.up_state = label("", "muted", wrap=True)
         self.b_check = button("Check now", "ghost", "reset")
         self.b_check.clicked.connect(lambda: (self.ctx.updater.check(manual=True), self._up_refresh()))
@@ -1365,7 +1349,7 @@ class GeneralPage(Page):
         self._up_timer.setInterval(500)
         self._up_timer.timeout.connect(self._up_refresh)
 
-        tm = Card("Track maps", "Recorded from your first clean lap on each track and saved for next time.")
+        tm = Card("Track maps", "Recorded on first clean lap")
         b1 = button("Re-record current track", None, "record")
         b1.clicked.connect(self._forget_map)
         b2 = button("Open maps folder", "ghost", "folder")
@@ -1400,26 +1384,25 @@ class GeneralPage(Page):
         self.b_page.setVisible(bool(u.info))
         self.b_check.setEnabled(bool(u.repo) and u.state not in ("checking", "downloading"))
         if win32.is_packaged():
-            self.up_state.setText("Microsoft Store version: updates come through the Store.")
+            self.up_state.setText("Microsoft Store version")
         elif not u.repo:
-            self.up_state.setText(f"Version {VERSION}. Update checks are not set up in this build.")
+            self.up_state.setText(f"Version {VERSION}. Updates off in this build")
         elif u.state == "checking":
-            self.up_state.setText("Checking...")
+            self.up_state.setText("Checking…")
         elif u.state == "downloading":
-            self.up_state.setText(f"Downloading {u.info['version']}...  {u.progress * 100:.0f}%")
+            self.up_state.setText(f"Downloading {u.info['version']}…  {u.progress * 100:.0f}%")
         elif u.state == "ready":
-            self.up_state.setText("Downloaded - restarting...")
+            self.up_state.setText("Restarting…")
         elif u.newer():
             if u.needs_full():
-                self.up_state.setText(f"Version {u.info['version']} is out. It needs the full download this time "
-                                      "(click Release notes).")
+                self.up_state.setText(f"Version {u.info['version']} available. Full download required")
             else:
-                self.up_state.setText(f"Version {u.info['version']} is ready to install (you have {VERSION}).")
+                self.up_state.setText(f"Version {u.info['version']} available. Installed: {VERSION}")
                 self.b_update.setVisible(True)
         elif u.state == "error":
-            self.up_state.setText(f"Could not check: {u.error[:120]}")
+            self.up_state.setText(f"Check failed: {u.error[:120]}")
         else:
-            self.up_state.setText(f"Version {VERSION} - up to date." if u.last_check else f"Version {VERSION}.")
+            self.up_state.setText(f"Version {VERSION}. Up to date" if u.last_check else f"Version {VERSION}")
 
     def _do_update(self):
         if self.ctx.editing:
@@ -1436,14 +1419,14 @@ class GeneralPage(Page):
         if not ok:
             self.t_auto.set_silent(self.ctx.autostart_enabled())
             if sys.platform == "win32":
-                QMessageBox.warning(self, "Start with Windows", "Could not change the Windows startup setting.")
+                QMessageBox.warning(self, "Start with Windows", "Could not change startup setting")
 
     def _forget_map(self):
         self.ctx.engine.forget_map = True
-        self.map_state.setText("Drive a clean lap to record it again.")
+        self.map_state.setText("Recording on next clean lap")
 
     def _reset_all(self):
-        if QMessageBox.question(self, "Reset all settings", "Reset every widget, profile and setting to defaults?") \
+        if QMessageBox.question(self, "Reset all settings", "Reset all widgets, profiles and settings?") \
                 != QMessageBox.StandardButton.Yes:
             return
         import copy
@@ -1459,16 +1442,16 @@ class GeneralPage(Page):
 # ====================================================================== Performance
 class PerformancePage(Page):
     TITLE = "Performance"
-    SUBTITLE = "What LTH Overlays costs your PC"
+    SUBTITLE = ""
 
     def __init__(self, center):
         super().__init__(center)
         grid = QGridLayout()
         grid.setSpacing(14)
-        self.k_cpu = KpiTile("CPU", "–", "of one core", "cpu")
-        self.k_ram = KpiTile("Memory", "–", "working set", "activity")
+        self.k_cpu = KpiTile("CPU", "–", "One core", "cpu")
+        self.k_ram = KpiTile("Memory", "–", "Working set", "activity")
         self.k_fps = KpiTile("iRacing FPS", "–", "", "gauge")
-        self.k_eng = KpiTile("Engine update", "–", "per frame", "timer")
+        self.k_eng = KpiTile("Engine update", "–", "Per frame", "timer")
         for i, k in enumerate((self.k_cpu, self.k_ram, self.k_fps, self.k_eng)):
             grid.addWidget(k, 0, i)
         self.content.addLayout(grid)
@@ -1483,13 +1466,11 @@ class PerformancePage(Page):
         row.addWidget(c1)
         row.addWidget(c2)
         self.content.addLayout(row)
-        eco = Card("Eco mode", "Caps how often the smooth widgets (Inputs, track maps, Dash, Delta bar, Lap timer) "
-                               "redraw. Lower = less CPU and less work for Windows while iRacing runs.")
+        eco = Card("Eco mode")
         seg = Segmented({"0": "Off", "30": "30 fps", "20": "20 fps"},
                         str(int(self.ctx.config.data.get("fps_cap", 0) or 0)))
         seg.changed.connect(self._fps_cap)
-        eco.add(SettingRow("Smooth widgets max", seg, "Standing still (garage, pits, after the finish) they "
-                                                      "always slow down to 12 fps."))
+        eco.add(SettingRow("Smooth widgets max", seg, "12 fps when stationary"))
         t_low = Toggle(bool(self.ctx.config.data.get("low_priority", True)))
 
         def low(v):
@@ -1498,15 +1479,12 @@ class PerformancePage(Page):
             win32.set_low_priority(bool(v))
             self.ctx.save_config_soon()
         t_low.toggled.connect(low)
-        eco.add(SettingRow("Low priority (recommended)", t_low,
-                           "Windows always gives iRacing the CPU first, so short spikes of LTH Overlays never "
-                           "cost you frames."))
+        eco.add(SettingRow("Low priority", t_low, "Recommended"))
         b_sp = button("Open CPU spike log", "ghost", "activity")
         b_sp.clicked.connect(self._open_spikes)
-        eco.add(SettingRow("CPU spikes", b_sp, "When CPU jumps, the app notes what was working at that moment "
-                                               "(perf_spikes.log). Send it to us if spikes bother you."))
+        eco.add(SettingRow("CPU spikes", b_sp, "perf_spikes.log"))
         self.content.addWidget(eco)
-        wc = Card("Per widget", "CPU used by each visible widget for drawing (share of one core).")
+        wc = Card("Per widget", "% of one core")
         self.w_grid = QGridLayout()
         self.w_grid.setHorizontalSpacing(16)
         self.w_grid.setVerticalSpacing(4)
@@ -1514,15 +1492,6 @@ class PerformancePage(Page):
         self.content.addWidget(wc)
         self._wcost = {}
         self._wcost_t = None
-        tips = Card("How it stays light")
-        for t in ("Widgets are redrawn only when a number they show actually changes.",
-                  "Each widget has its own refresh rate: Relative 10× per second, Standings 2×, Weather once.",
-                  "Text layouts are cached, so a redraw is mostly copying pixels.",
-                  "The timing engine runs at below-normal priority and sleeps while iRacing is not running.",
-                  "Inputs (and Dash or Delta bar with Smooth on) draw straight from telemetry at up to 60 fps. "
-                  "They cost a little more: turn Smooth off or use 30 fps on slower PCs."):
-            tips.add(label("•  " + t, "muted", wrap=True))
-        self.content.addWidget(tips)
         self.content.addStretch(1)
 
     def on_show(self):
@@ -1533,7 +1502,7 @@ class PerformancePage(Page):
         cpu, ram, fps, us = p.get("cpu"), p.get("ram"), p.get("fps"), p.get("engine_us")
         self.k_cpu.set("–" if cpu is None else f"{cpu:.1f}%")
         self.k_ram.set("–" if ram is None else f"{ram:.0f} MB")
-        self.k_fps.set("–" if not fps else f"{fps:.0f}", "" if fps else "iRacing not running")
+        self.k_fps.set("–" if not fps else f"{fps:.0f}", "" if fps else "Not running")
         self.k_eng.set("–" if not us else f"{us:.0f} µs")
         h = self.ctx.perf_hist
         self.ch_cpu.set_values([x[0] for x in h])
@@ -1545,7 +1514,7 @@ class PerformancePage(Page):
         if not os.path.exists(path):
             try:
                 with open(path, "w", encoding="utf-8") as fh:
-                    fh.write("No CPU spikes noticed yet.\n")
+                    fh.write("No CPU spikes yet.\n")
             except OSError:
                 return
         QDesktopServices.openUrl(QUrl.fromLocalFile(path))
@@ -1570,7 +1539,7 @@ class PerformancePage(Page):
         rows.sort(reverse=True)
         clear_layout(self.w_grid)
         if not rows:
-            self.w_grid.addWidget(label("No widgets on screen right now.", "faint"), 0, 0)
+            self.w_grid.addWidget(label("No widgets on screen", "faint"), 0, 0)
             return
         for i, (pct, n) in enumerate(rows[:12]):
             self.w_grid.addWidget(label(BY_NAME[n].title), i, 0)
@@ -1583,18 +1552,17 @@ class PerformancePage(Page):
 # ====================================================================== Diagnostics
 class DiagnosticsPage(Page):
     TITLE = "Diagnostics"
-    SUBTITLE = "Help us fix problems"
+    SUBTITLE = ""
 
     def __init__(self, center):
         super().__init__(center)
-        r = Card("Record a session", "If gaps look wrong or a widget misbehaves, record a few minutes with LTH "
-                                     "Diagnostics and send the file in Discord.")
+        r = Card("Record a session", "Send the file in Discord")
         b = button("Open LTH Diagnostics", "primary", "record")
         b.clicked.connect(self._diag)
         self.diag_state = label("", "faint")
         r.add(hbox(b, self.diag_state, None))
         self.content.addWidget(r)
-        pv = Card("Preview image", "A picture of all your widgets with demo data. Handy for sharing a layout.")
+        pv = Card("Preview image", "All widgets, demo data")
         b2 = button("Save preview image", None, "image")
         b2.clicked.connect(self._preview)
         self.pv_state = label("", "faint")
@@ -1604,7 +1572,7 @@ class DiagnosticsPage(Page):
         refresh.clicked.connect(self._load_logs)
         folder = button("Open folder", "ghost", "folder")
         folder.clicked.connect(lambda: open_folder(app_dir()))
-        lg = Card("Logs", "engine.log, ui.log and visibility.log in your settings folder.", hbox(refresh, folder))
+        lg = Card("Logs", right=hbox(refresh, folder))
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setMinimumHeight(320)
@@ -1634,16 +1602,16 @@ class DiagnosticsPage(Page):
         if os.path.exists(exe):
             from PySide6.QtCore import QProcess
             QProcess.startDetached(exe, [], root)
-            self.diag_state.setText("Started. Follow the window that opened.")
+            self.diag_state.setText("Started")
         else:
-            self.diag_state.setText("LTH Diagnostics.exe is next to LTH Overlays.exe in the app folder.")
+            self.diag_state.setText("LTH Diagnostics.exe not found")
 
     def _preview(self):
         from ..app import render_screenshot
         path = os.path.join(app_dir(), "preview.png")
         try:
             render_screenshot(self.ctx, path, sim_seconds=200)
-            self.pv_state.setText("Saved: preview.png in the settings folder")
+            self.pv_state.setText("Saved: preview.png")
             QDesktopServices.openUrl(QUrl.fromLocalFile(path))
         except Exception as e:  # noqa: BLE001
             self.pv_state.setText(f"Failed: {e}")
@@ -1666,9 +1634,7 @@ class AboutPage(Page):
         top.addSpacing(8)
         top.addLayout(vbox(label("LTH Overlays", "h1"), label(f"Version {VERSION}", "muted"), spacing=2), 1)
         c.add(top)
-        c.add(label("In-house iRacing overlays for the LTH community. Accurate gaps that do not jump, "
-                    "multiclass done right, and nothing you do not need running in the background.", "muted",
-                    wrap=True))
+        c.add(label("iRacing overlays for the LTH community", "muted", wrap=True))
         tut = button("Show tutorial", None, "play")
         tut.clicked.connect(center.show_onboarding)
         c.add(hbox(tut, None))
@@ -1681,8 +1647,7 @@ class AboutPage(Page):
                      ("FlairID to country table based on irDashies", "MIT")):
             lic.add(hbox(label(a), None, label(b, "faint")))
         self.content.addWidget(lic)
-        self.content.addWidget(label("Not affiliated with iRacing.com Motorsport Simulations. iRacing data is read "
-                                     "from the official telemetry interface on your own PC.", "faint", wrap=True))
+        self.content.addWidget(label("Not affiliated with iRacing.com Motorsport Simulations.", "faint", wrap=True))
         self.content.addStretch(1)
 
 

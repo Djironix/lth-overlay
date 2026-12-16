@@ -320,7 +320,7 @@ class Palette:
         # (arba kai fonas toks permatomas, kad net tekstas nepasiekia 7:1 ant šviesaus vaizdo)
         txt = (self.text.red(), self.text.green(), self.text.blue())
         self.shadow = bool(t.get("shadow", False)) or alpha < 0.35 or min(contrast_ratio(txt, b) for b in bgs) < 7.0
-        self.shadow_color = QColor(0, 0, 0, 170) if _lum(t["text"]) > 0.4 else QColor(255, 255, 255, 150)
+        self.shadow_color = QColor(0, 0, 0, 170) if _lum(txt) > 0.4 else QColor(255, 255, 255, 150)
         self.row_k = float(t.get("row_k", 1.62))
         self.radius = float(t.get("radius", 6))
         self.lumina = bool(t.get("lumina", False))  # klasės spalvos linija po eilute

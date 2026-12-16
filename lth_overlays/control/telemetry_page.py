@@ -54,7 +54,7 @@ class LapTimesChart(QWidget):
         p.setFont(ui_font(10))
         if not laps:
             p.setPen(qcolor("faint"))
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Lap times appear here after your first lap")
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "No laps yet")
             return
         valid = [x.lap_time for x in laps if x.valid] or [x.lap_time for x in laps]
         best = min(valid)
@@ -211,7 +211,7 @@ class TraceView(QWidget):
             if key == "delta":
                 if b is None:
                     p.setPen(qcolor("faint"))
-                    p.drawText(rect, Qt.AlignmentFlag.AlignCenter, "Pick a second lap to see where time is won or lost")
+                    p.drawText(rect, Qt.AlignmentFlag.AlignCenter, "Pick lap B to compare")
                     continue
                 d = T.delta_trace(a, b)
                 m = float(max(0.3, np.nanmax(np.abs(d)) * 1.1))
@@ -251,7 +251,7 @@ class TraceView(QWidget):
                     p.setPen(qcolor("faint"))
                     if v is None:
                         p.drawText(QRectF(rect.left() + 24, yy, rect.width(), rh), Qt.AlignmentFlag.AlignVCenter,
-                                   "no ABS data (lap recorded before v0.6.2)")
+                                   "no ABS data")
                         continue
                     bar = QRectF(rect.left() + 22, yy + rh * 0.15, rect.width() - 22, rh * 0.70)
                     p.fillRect(bar, QColor(255, 255, 255, 10))
@@ -387,7 +387,7 @@ class TrackMini(QWidget):
         self._cache = None
         self.setFixedSize(280, 280)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip("Click a corner to zoom the graphs there")
+        self.setToolTip("Click to zoom")
 
     def set_range(self, x0, x1):
         self.range = (x0, x1)
@@ -479,7 +479,7 @@ class TrackMini(QWidget):
         p.setPen(qcolor("faint"))
         p.setFont(ui_font(10))
         note = "green: B faster   red: B slower" if cols is not None else ("" if self.points is not None
-                                                                          else "track outline not recorded yet")
+                                                                          else "no track map yet")
         p.drawText(QRectF(10, self.height() - 22, self.width() - 20, 16), Qt.AlignmentFlag.AlignCenter, note)
         p.end()
         return pm
@@ -573,7 +573,7 @@ class TrackMini(QWidget):
 # ====================================================================== puslapis
 class TelemetryPage(Page):
     TITLE = "Telemetry"
-    SUBTITLE = "Your laps this session, and lap against lap: your own or a friend's"
+    SUBTITLE = ""
     MAX_W = 1400
 
     def __init__(self, center):
@@ -582,20 +582,16 @@ class TelemetryPage(Page):
         self._ver = None
         d = self.ctx.config.data.setdefault("telemetry", {"record": True, "hz": 30, "auto_save_best": True})
 
-        rec = Card("Recording", "Only your own car, only while you drive. Laps stay in memory; your best lap per "
-                                "car and track is saved so you can compare later or send it to a friend.")
+        rec = Card("Recording")
         t = Toggle(bool(d.get("record", True)))
         t.toggled.connect(lambda v: self._set("record", bool(v)))
-        rec.add(SettingRow("Record my laps", t, "Speed, pedals and steering for Telemetry. When off, lap times "
-                                                     "are still counted for your stats on Overview."))
+        rec.add(SettingRow("Record my laps", t))
         seg = Segmented({"30": "30 Hz", "60": "60 Hz"}, str(int(d.get("hz", 30))))
         seg.changed.connect(lambda v: self._set("hz", int(v)))
-        rec.add(SettingRow("Sample rate", seg, "60 Hz is more detailed in fast corners and costs a little more CPU."))
+        rec.add(SettingRow("Sample rate", seg))
         t_ses = Toggle(bool(d.get("save_sessions", True)))
         t_ses.toggled.connect(lambda v: self._set("save_sessions", bool(v)))
-        rec.add(SettingRow("Save every session", t_ses, "Practice, qualifying and race laps are kept on this PC "
-                                                        "(last 50 sessions, about 2-3 MB per race). Lap counts and "
-                                                        "time on track for Overview are kept either way."))
+        rec.add(SettingRow("Save sessions", t_ses, "Last 50, about 2-3 MB per race"))
         self.content.addWidget(rec)
 
         ses = Card("Session")
@@ -626,8 +622,7 @@ class TelemetryPage(Page):
         rep.add(self.table)
         self.content.addWidget(rep)
 
-        cmp_ = Card("Compare laps", "Drag across the graphs to zoom into that part of the lap (or click a corner on "
-                                    "the map). Mouse wheel zooms, right-drag moves, double-click shows the whole lap.")
+        cmp_ = Card("Compare laps", "Drag to zoom, double-click to reset")
         row = QHBoxLayout()
         row.setSpacing(10)
         self.c_a = Combo({}, None, 300)
@@ -645,9 +640,9 @@ class TelemetryPage(Page):
         row.addStretch(1)
         cmp_.add(row)
         btns = QHBoxLayout()
-        b_imp = button("Import lap...", None, "download")
+        b_imp = button("Import lap…", None, "download")
         b_imp.clicked.connect(self._import)
-        b_exp = button("Export lap A...", "ghost", "upload")
+        b_exp = button("Export lap A…", "ghost", "upload")
         b_exp.clicked.connect(self._export)
         b_csv = button("Export A as CSV", "ghost", "list")
         b_csv.clicked.connect(self._export_csv)
@@ -898,13 +893,13 @@ class TelemetryPage(Page):
         try:
             lap = T.load_lap(path)
         except (OSError, ValueError, KeyError) as e:
-            QMessageBox.warning(self, "Import lap", f"Could not read this file.\n\n{e}")
+            QMessageBox.warning(self, "Import lap", f"Could not read file.\n\n{e}")
             return
         r = self.recorder()
         mine = r.meta.get("track_key") if r is not None else None
         if mine and lap.meta.get("track_key") and lap.meta.get("track_key") != mine:
-            QMessageBox.information(self, "Import lap", f"This lap is from {lap.meta.get('track', 'another track')}. "
-                                                        "It is compared by lap distance, so corners may not line up.")
+            QMessageBox.information(self, "Import lap", f"Different track: {lap.meta.get('track', 'unknown')}. "
+                                                        "Corners may not line up.")
         self.imported.append(lap)
         self._refresh(force=True)
         key = f"i{len(self.imported) - 1}"

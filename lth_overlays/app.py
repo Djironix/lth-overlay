@@ -919,7 +919,9 @@ def _demo_map(eng):
     from lth_timing.trackmap import bundled
     pts = bundled("spa")
     if pts is not None:
+        from lth_timing.trackmap import REFINE_LAPS
         eng.trackmap.points = pts
+        eng.trackmap.laps_used = REFINE_LAPS  # demo lap must not "refine" Spa into a circle
 
 
 def make_icon() -> QIcon:

@@ -13,34 +13,31 @@ from .style import qcolor
 
 class StreamPage(Page):
     TITLE = "Stream"
-    SUBTITLE = "Show your overlays in OBS, Streamlabs or any streaming app"
+    SUBTITLE = ""
 
     def __init__(self, center):
         super().__init__(center)
         obs = self.ctx.obs
-        c = Card("OBS browser source",
-                 "Each widget becomes a web page on this PC only (127.0.0.1). Nothing is sent to the internet. "
-                 "Widgets are drawn only while OBS asks for them.")
+        c = Card("OBS browser source", "Local only, 127.0.0.1")
         self.t_on = Toggle(bool(obs.cfg.get("enabled")))
         self.t_on.toggled.connect(self._enable)
         self.state = Badge("", "muted")
         box = QWidget()
         box.setLayout(hbox(self.state, self.t_on))
-        c.add(SettingRow("Enable", box, "Starts a small local web server for OBS."))
+        c.add(SettingRow("Enable", box))
         self.port = NumberField(obs.port(), 1024, 65535, 0, "", 90)
         self.port.editingFinished.connect(self._port)
-        c.add(SettingRow("Port", self.port, "Change only if another program already uses 8399."))
+        c.add(SettingRow("Port", self.port, "Default 8399"))
         seg = Segmented({"15": "15", "30": "30", "60": "60"}, str(obs.fps()))
         seg.changed.connect(self._fps)
-        c.add(SettingRow("Frames per second", seg, "30 is smooth for tables. 60 for Inputs and the track map."))
+        c.add(SettingRow("FPS", seg))
         self.content.addWidget(c)
 
-        how = Card("How to add it in OBS")
-        for i, t in enumerate(("Sources  >  +  >  Browser.",
-                               "Paste a URL from below. Leave \"Shutdown source when not visible\" on.",
-                               "Whole layout: set Width / Height to your monitor resolution (e.g. 1920 x 1080). "
-                               "Single widget: any size, the widget sits in the top-left corner.",
-                               "Add ?demo=1 to the URL to see sample data while iRacing is closed."), 1):
+        how = Card("OBS setup")
+        for i, t in enumerate(("Sources  >  +  >  Browser",
+                               "Paste a URL. Keep \"Shutdown source when not visible\" on",
+                               "Whole layout: monitor resolution. Single widget: any size",
+                               "?demo=1 for sample data"), 1):
             num = label(f"{i}.", "h3")
             num.setFixedWidth(22)
             row = hbox(num, label(t, "muted", wrap=True))
@@ -66,7 +63,7 @@ class StreamPage(Page):
             if it.widget() is not None:
                 it.widget().deleteLater()
         obs = self.ctx.obs
-        rows = [(f"Whole layout - {n} ({r.width()}x{r.height()})", f"{obs.base_url()}/layout?screen={i}")
+        rows = [(f"Whole layout · {n} · {r.width()}x{r.height()}", f"{obs.base_url()}/layout?screen={i}")
                 for i, (n, r) in enumerate(self.ctx.screens())]
         rows += [(s.title, f"{obs.base_url()}/w/{s.name}") for s in WIDGETS]
         for r, (title, url) in enumerate(rows):

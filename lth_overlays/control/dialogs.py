@@ -119,8 +119,7 @@ class PresetDialog(_Dialog):
         super().__init__(center, "Layout presets", 820)
         self.center = center
         self.ctx = center.ctx
-        self.lay.addWidget(label("Start from a ready layout. Your widget settings (columns, filters, colours) stay; "
-                                 "only which widgets are on and where they sit changes.", "muted", wrap=True))
+        self.lay.addWidget(label("Positions and visibility only", "muted", wrap=True))
         self.picker = PresetPicker("simple")
         self.lay.addWidget(self.picker)
         self.target = Segmented({"current": "This profile", "all": "All profiles", "new": "New profile"}, "current")
@@ -147,7 +146,7 @@ class PresetDialog(_Dialog):
             profiles = [pkey]
         elif mode == "all":
             if QMessageBox.question(self, "Apply to all profiles",
-                                    "Replace the layout of every profile with this preset?") \
+                                    "Replace the layout of every profile?") \
                     != QMessageBox.StandardButton.Yes:
                 return
             profiles = list(cfg.data["profiles"])
@@ -167,18 +166,14 @@ class ShareDialog(_Dialog):
         self.data = share.export_layout(self.ctx, profile_key)
         self.code = share.encode(self.data)
         n = len(self.data["widgets"])
-        self.lay.addWidget(label(f"“{self.data['name']}” · {n} widgets · theme and positions included. "
-                                 "The receiver imports it as a new profile, scaled to their screen.", "muted",
-                                 wrap=True))
+        self.lay.addWidget(label(f"“{self.data['name']}” · {n} widgets", "muted", wrap=True))
         self.lay.addWidget(label("SHARE CODE", "eyebrow"))
         box = QPlainTextEdit(self.code)
         box.setReadOnly(True)
         box.setFixedHeight(110)
         self.lay.addWidget(box)
         fits = len(self.code) <= share.DISCORD_LIMIT - 40
-        self.state = label(f"{len(self.code)} characters. " + ("Paste it straight into a Discord message."
-                                                                if fits else "Too long for one Discord message - "
-                                                                             "send the file instead."),
+        self.state = label(f"{len(self.code)} characters" + ("" if fits else ". Too long for Discord, use the file"),
                            "faint" if fits else "muted", wrap=True)
         self.lay.addWidget(self.state)
         copy_b = button("Copy code", "primary", "copy")
@@ -192,7 +187,7 @@ class ShareDialog(_Dialog):
 
     def _copy(self):
         QGuiApplication.clipboard().setText(self.code)
-        self.state.setText("Copied. Paste it in Discord. Others use Profiles → Import layout.")
+        self.state.setText("Copied")
 
     def _save(self):
         name = (self.data["name"] or "layout").replace(" ", "_")
@@ -200,7 +195,7 @@ class ShareDialog(_Dialog):
         if path:
             try:
                 share.write_file(path, self.data)
-                self.state.setText("Saved. Drop the file into Discord. Others can drag it onto the Control Center.")
+                self.state.setText("Saved")
             except OSError as e:
                 QMessageBox.warning(self, "Save failed", str(e))
 
@@ -211,9 +206,7 @@ class ImportDialog(_Dialog):
         self.center = center
         self.ctx = center.ctx
         self.data = data
-        self.lay.addWidget(label("Paste a share code from Discord, or open a .lthlayout file. "
-                                 "It is added as a new profile; your current layouts stay untouched.", "muted",
-                                 wrap=True))
+        self.lay.addWidget(label("Share code or .lthlayout file", "muted", wrap=True))
         self.text = QPlainTextEdit()
         self.text.setPlaceholderText("LTH1:…")
         self.text.setFixedHeight(100)
@@ -272,7 +265,7 @@ class ImportDialog(_Dialog):
             return
         key = share.import_layout(self.ctx, self.data, self.name.text().strip() or None)
         self.ctx.save_config()
-        if QMessageBox.question(self, "Layout imported", "Switch to the imported profile now?") \
+        if QMessageBox.question(self, "Layout imported", "Switch to it now?") \
                 == QMessageBox.StandardButton.Yes:
             self.ctx.set_profile(key)
         self.center.profile_changed()

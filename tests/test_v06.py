@@ -352,7 +352,7 @@ def test_gt3_wheel_turns_the_right_way(qapp):
         img = QImage(200, 200, QImage.Format.Format_ARGB32_Premultiplied)
         img.fill(0)
         p = QPainter(img)
-        GT3Wheel().draw(p, QPointF(100, 100), 160, steer, 1.0)
+        GT3Wheel("round").draw(p, QPointF(100, 100), 160, steer, 1.0)  # tik žymė raudona
         p.end()
         xs = [x for y in range(0, 100) for x in range(200)
               if (lambda c: c.red() > 180 and c.green() < 80 and c.blue() < 80)(img.pixelColor(x, y))]
@@ -423,7 +423,7 @@ def test_new_control_center_pages(oapp, qapp, engine):
     oapp.sessions.observe(engine.recorder)
     oapp.open_control_center()
     cc = oapp.control
-    for page in ("overview", "records", "telemetry", "drivers"):
+    for page in ("overview", "history", "telemetry", "drivers"):
         cc.go(page)
         qapp.processEvents()
         assert not cc.grab().isNull()

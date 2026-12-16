@@ -337,16 +337,28 @@ class InputsWidget(PanelWidget):
         wheel = "wheel" in parts
         speed = wheel and c.get("show_speed", True)
         show_abs = "abs" in parts
+        gear_box = c.get("gear_pos", "wheel") == "box"
+        if gear_box and "abs" not in parts:  # pavara atskirai: savas stulpelis prieš vairą (ar gale)
+            parts = list(parts)
+            parts.insert(parts.index("wheel") if "wheel" in parts else len(parts), "abs")
         nbars = 3 if c.get("show_clutch") else 2
         inner_h = r.height() - 2 * pad
         bw = inner_h * 0.13 if bars else 0
         if pct:
             bw = max(bw, self.text_width("100", "tiny") + 2)
-        asz = max(self.text_width("ABS", "tiny") + 8, inner_h * 0.42) if show_abs else 0
+        asz = max(self.text_width("ABS", "tiny") + 8, inner_h * 0.42) if (show_abs or gear_box) else 0
         wsz = inner_h * (0.60 if speed else 1.0) if wheel else 0  # 60 % vairas, 40 % greitis po juo
         sp_px = inner_h * 0.40 * 0.86
         sp_w = QFontMetricsF(self._font(sp_px)).horizontalAdvance("888") + 4 if speed else 0
-        col_w = max(wsz, sp_w) if wheel else 0
+        aspect = 1.0
+        if wheel:
+            img, _ = self._wheel_choice()
+            if img:
+                from .wheel import ImageWheel
+                aspect = ImageWheel(img).aspect if getattr(self, "_aspect_for", (None,))[0] != img else \
+                    self._aspect_for[1]
+                self._aspect_for = (img, aspect)
+        col_w = max(wsz * aspect, sp_w) if wheel else 0
         widths = {"bars": bw * nbars + pad * (nbars - 1), "abs": asz, "wheel": col_w}
         fixed = sum(widths[k] for k in parts if k != "graph") + pad * max(0, len(parts) - 1)
         gw = max(10.0, r.width() - 2 * pad - fixed) if "graph" in parts else 0.0
@@ -358,6 +370,7 @@ class InputsWidget(PanelWidget):
             x += w + pad
         graph = rects.get("graph", QRectF(pad, pad, 0, inner_h))
         return dict(pad=pad, bars=bars, pct=pct, wheel=wheel, speed=speed, show_abs=show_abs, nbars=nbars, bw=bw,
+                    gear_box=gear_box,
                     asz=asz, wsz=wsz, sp_px=sp_px, col_w=col_w, graph=graph, rects=rects, has_graph="graph" in parts,
                     lab_h=self.lh() * 0.75 if pct else 0)
 
@@ -368,7 +381,7 @@ class InputsWidget(PanelWidget):
         r = QRectF(self.rect())
         pal = self.pal
         lkey = (self.width(), self.height(), id(self.fonts), tuple(sorted((k, repr(v)) for k, v in self.cfg.items()
-                                                                          if k.startswith(("show", "parts")))))
+                                                                          if k.startswith(("show", "parts", "wheel", "gear")))))
         if getattr(self, "_lay", (None,))[0] != lkey:
             self._lay = (lkey, self._layout(r))
         L = self._lay[1]
@@ -422,15 +435,27 @@ class InputsWidget(PanelWidget):
                     self.draw_text(p, QRectF(x - 4, graph.top(), bw + 8, L["lab_h"]), f"{v * 100:.0f}", "tiny", "c")
                     p.setPen(Qt.PenStyle.NoPen)
                 x += bw + pad
-        if L["show_abs"]:  # ABS lemputė: dega, kol ABS mažina stabdymo jėgą (BrakeABSactive)
+        if L["show_abs"] or L["gear_box"]:
             asz = L["asz"]
             ra = rects["abs"]
-            ar = QRectF(ra.left(), ra.center().y() - asz / 2, asz, asz)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(pal.yellow if abs_on else pal.track)
-            p.drawRoundedRect(ar, 3, 3)
-            p.setPen(QColor(20, 20, 20) if abs_on else pal.dim)
-            self.draw_text(p, ar, "ABS", "tiny", "c")
+            both = L["show_abs"] and L["gear_box"]
+            bh = min(asz, (ra.height() - pad * 0.6) / 2) if both else asz
+            top = ra.center().y() - (bh * 2 + pad * 0.6) / 2 if both else ra.center().y() - bh / 2
+            if L["show_abs"]:  # ABS lemputė: dega, kol ABS mažina stabdymo jėgą (BrakeABSactive)
+                ar = QRectF(ra.left(), top, asz, bh)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(pal.yellow if abs_on else pal.track)
+                p.drawRoundedRect(ar, 3, 3)
+                p.setPen(QColor(20, 20, 20) if abs_on else pal.dim)
+                self.draw_text(p, ar, "ABS", "tiny", "c")
+            if L["gear_box"]:  # pavara po ABS
+                gr = QRectF(ra.left(), top + (bh + pad * 0.6 if both else 0), asz, bh)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(pal.track)
+                p.drawRoundedRect(gr, 3, 3)
+                p.setPen(pal.text)
+                p.setFont(self._font(bh * 0.72))
+                p.drawText(gr, Qt.AlignmentFlag.AlignCenter, "R" if gear < 0 else "N" if gear == 0 else str(gear))
         if L["wheel"]:
             self._paint_wheel(p, rects["wheel"], L, steer, gear, speed)
 
@@ -476,18 +501,39 @@ class InputsWidget(PanelWidget):
                 p.drawPolyline(to_poly(idx, np.asarray(brake)[idx], n, False, 1.0))
         trace(tr.get("throttle"), pal.good)
 
+    def _wheel_choice(self):
+        """(paveikslėlio kelias arba "", nupiešto stiliaus raktas). Savas PNG > pasirinkta nuotrauka > stilius."""
+        own = self.cfg.get("wheel_image") or ""
+        if own:
+            return own, "gt3"
+        v = self.cfg.get("wheel_style", "auto") or "auto"
+        from ..registry import WHEEL_AUTO, WHEEL_STYLES, wheel_files
+        if v.startswith("file:") or v == "auto":
+            files = getattr(self, "_wheel_files", None)
+            if files is None:
+                files = self._wheel_files = wheel_files()
+            if v == "auto":
+                name = next((n for n in WHEEL_AUTO if n in files), next(iter(files), None))
+            else:
+                name = v[5:]
+            if name in files:
+                return files[name], "gt3"
+            return "", "gt3"
+        return "", v if v in WHEEL_STYLES else "gt3"
+
     def _paint_wheel(self, p: QPainter, col: QRectF, L: dict, steer: float, gear: int, speed: float):
         """GT3 D formos vairas (sukasi kartu su tavo vairu), pavara centre, greitis po vairu."""
-        img = self.cfg.get("wheel_image") or ""
-        if self._wheel is None or getattr(self._wheel, "path", "") != img:
-            self._wheel = ImageWheel(img) if img else GT3Wheel()
+        img, style = self._wheel_choice()
+        if self._wheel is None or getattr(self._wheel, "path", "") != img or self._wheel.style != style:
+            self._wheel = ImageWheel(img, style) if img else GT3Wheel(style)
         wsz = L["wsz"]
         c = QPointF(col.center().x(), col.top() + wsz / 2)
         self._wheel.draw(p, c, wsz, steer, self.devicePixelRatioF())
-        g = "R" if gear < 0 else "N" if gear == 0 else str(gear)
-        p.setPen(self.pal.text)
-        p.setFont(self._font(wsz * 0.30))
-        p.drawText(QRectF(c.x() - wsz / 2, c.y() - wsz * 0.24, wsz, wsz * 0.36), Qt.AlignmentFlag.AlignCenter, g)
+        if self.cfg.get("gear_pos", "wheel") == "wheel":
+            g = "R" if gear < 0 else "N" if gear == 0 else str(gear)
+            p.setPen(self.pal.text)
+            p.setFont(self._font(wsz * 0.30))
+            p.drawText(QRectF(c.x() - wsz / 2, c.y() - wsz * 0.24, wsz, wsz * 0.36), Qt.AlignmentFlag.AlignCenter, g)
         if L["speed"]:
             mph = self.cfg.get("unit", "kmh") == "mph"
             spd = f"{speed * (2.23694 if mph else 3.6):.0f}"

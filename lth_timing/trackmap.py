@@ -191,8 +191,8 @@ class TrackMap:
 
     def _rebuild(self):
         n = len(self._laps)
-        if self.points is not None and n < 2 and self.laps_used >= 1:
-            return  # turim seną žemėlapį - keisim tik kai turėsim bent 2 naujus ratus
+        if self.points is not None and n <= max(1, self.laps_used):
+            return  # išsaugotas žemėlapis iš tiek pat ar daugiau ratų - geresnis arba toks pat, nekeičiam
         xy = self.combine(self._laps)
         lo, hi = xy.min(axis=0), xy.max(axis=0)
         span = max(hi[0] - lo[0], hi[1] - lo[1])

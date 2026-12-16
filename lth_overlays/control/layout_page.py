@@ -318,7 +318,7 @@ class LayoutCanvas(QWidget):
 
 class LayoutPage(QWidget):
     TITLE = "Layout"
-    SUBTITLE = "Drag widgets to place them. Drag the corner or edges to resize. Double-click to configure."
+    SUBTITLE = ""
 
     def __init__(self, center):
         super().__init__()
@@ -333,10 +333,10 @@ class LayoutPage(QWidget):
         left.setSpacing(12)
         bar = QHBoxLayout()
         bar.setSpacing(10)
-        self.b_edit = button("Edit on screen", "primary", "move", "Show the real widgets with handles in iRacing")
+        self.b_edit = button("Edit on screen", "primary", "move")
         self.b_edit.clicked.connect(lambda: self.ctx.toggle_edit())
         bar.addWidget(self.b_edit)
-        self.b_presets = button("Presets", None, "layout", "Ready layouts: Simple, Single monitor, Triple monitor")
+        self.b_presets = button("Presets", None, "layout", "Simple, single or triple monitor")
         self.b_presets.clicked.connect(self._presets)
         bar.addWidget(self.b_presets)
         self.t_snap = Toggle(bool(self.ctx.config.data.get("snap", True)))
@@ -358,8 +358,8 @@ class LayoutPage(QWidget):
         self.canvas.selected.connect(self._select)
         self.canvas.geometry_edited.connect(self._geo_edited)
         left.addWidget(self.canvas, 1)
-        left.addWidget(label("Drag to move · corner and edges resize · double-click opens settings · "
-                             "arrow keys nudge 1 px (Shift 10 px) · Delete hides", "faint"))
+        left.addWidget(label("Arrows: 1 px · Shift + arrows: 10 px · Double-click: settings · Delete: hide",
+                             "faint"))
         root.addLayout(left, 1)
         # inspektorius
         side = QWidget()
@@ -429,7 +429,7 @@ class LayoutPage(QWidget):
         pass
 
     def editing_changed(self, on):
-        self.b_edit.setText("Done editing on screen" if on else "Edit on screen")
+        self.b_edit.setText("Done" if on else "Edit on screen")
 
     def geometry_changed(self, name):
         self.thumbs.pop(name, None)
@@ -507,7 +507,7 @@ class LayoutPage(QWidget):
         clear_layout(self.insp_body)
         self._fields = None
         if not name:
-            self.insp_body.addWidget(label("Click a widget on the canvas to move it, resize it or change its size.", "muted", wrap=True))
+            self.insp_body.addWidget(label("No widget selected", "muted", wrap=True))
             return
         spec = BY_NAME[name]
         w = self.ctx.widgets[name]
@@ -523,7 +523,7 @@ class LayoutPage(QWidget):
         self.insp_body.addLayout(grid)
         fh.setEnabled(w.HEIGHT_MODE != "auto")
         if w.HEIGHT_MODE == "auto":
-            fh.setToolTip("Height follows the content")
+            fh.setToolTip("Auto height")
         sc = SliderField(float(w.cfg.get("scale", 1.0) or 1.0), 0.5, 3.0, 0.05, percent=True, width=280)
         self.insp_body.addWidget(label("Size", "faint"))
         self.insp_body.addWidget(sc)
@@ -536,7 +536,7 @@ class LayoutPage(QWidget):
         b1.clicked.connect(lambda: self.center.open_widget(name))
         b2 = button("Center", "ghost", "align_center")
         b2.clicked.connect(lambda: self._center(name))
-        b3 = button("", "danger", "eye_off", "Hide this widget")
+        b3 = button("", "danger", "eye_off", "Hide")
         b3.setFixedWidth(36)
         b3.clicked.connect(lambda: (self._toggle(name, False), self._select("")))
         self.insp_body.addLayout(hbox(b1, b2, None, b3))

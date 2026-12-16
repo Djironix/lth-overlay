@@ -28,6 +28,7 @@ class SessionStore:
     def __init__(self, root: str):
         self.root = root
         self._saved = set()  # id(lap) jau įrašytų
+        self._counted = set()  # id(lap) jau įtrauktų į session.json
         self._folders = {}  # sesijos raktas -> aplankas
         self._ver = None
 
@@ -66,14 +67,19 @@ class SessionStore:
         for lap in list(recorder.laps):
             if id(lap) in self._saved or lap.lap_time <= 0:
                 continue
+            want_file = files and lap.has_trace  # be telemetrijos - tik laikas į session.json (statistikai)
+            if not want_file and id(lap) in self._counted:
+                continue
             folder = self._folder(lap)
             try:
                 os.makedirs(folder, exist_ok=True)
-                if files and lap.has_trace:  # without "Record telemetry" only the lap time goes to session.json (stats)
+                if want_file:
                     T.save_lap(os.path.join(folder, f"lap_{lap.number:03d}.lthlap"), lap, track_map)
             except OSError:
                 continue
-            self._saved.add(id(lap))
+            if want_file or not lap.has_trace:  # ratas su telemetrija dar gali būti įrašytas, jei įjungs
+                self._saved.add(id(lap))
+            self._counted.add(id(lap))
             touched.add(folder)
             n += 1
         for folder in touched:
@@ -99,7 +105,11 @@ class SessionStore:
                 "subsession": m.get("subsession"), "started": old.get("started") or m.get("date"),
                 "updated": time.strftime("%Y-%m-%d %H:%M"), "laps": times, "best": min(valid) if valid else None,
                 "position": laps[-1].meta.get("position") or old.get("position"),
-                "driven_s": round(sum(v[0] for v in times.values()), 1)}
+                "driven_s": round(sum(v[0] for v in times.values()), 1),
+                # History page: iRating / licence at the start of the session (iRacing gives the new value
+                # only in the next session), track length for distance
+                "irating": old.get("irating") or m.get("irating") or 0, "license": old.get("license") or m.get("license") or "",
+                "track_m": m.get("track_m") or old.get("track_m") or 0, "series_id": m.get("series_id") or 0}
         try:  # ar yra telemetrijos failų (Telemetry puslapis rodo tik tokias sesijas)
             data["traces"] = any(n.endswith(".lthlap") for n in os.listdir(folder))
         except OSError:

@@ -159,23 +159,20 @@ class Onboarding(QWidget):
                            f"rgba(236,190,88,0.45); border-radius: 12px; }}")
         wl = QVBoxLayout(warn)
         wl.setContentsMargins(18, 14, 18, 14)
-        wl.addWidget(_Bullet("alert", "Run iRacing in Borderless window or Windowed mode",
-                             "In exclusive fullscreen no overlay program can draw on top of iRacing. "
-                             "Set it in iRacing: Options → Graphics → Window mode."))
+        wl.addWidget(_Bullet("alert", "Borderless or Windowed mode required",
+                             "iRacing: Options → Graphics → Window mode"))
         self._page(logo, _title("Welcome to LTH Overlays"),
-                   _body("Timing, relative, weather and 20+ more widgets for iRacing, made by and for the LTH "
-                         "community. This short setup takes under a minute."), warn)
+                   _body("iRacing overlays for the LTH community"), warn)
         # 2. Išdėstymas
         fresh = getattr(self.ctx.config, "fresh", True)
-        self.layout_mode = Segmented({"preset": "Start from a preset", "keep": "Keep my current layout"},
+        self.layout_mode = Segmented({"preset": "Preset", "keep": "Keep current layout"},
                                      "preset" if fresh else "keep")
         self.picker = PresetPicker("simple")
         self.layout_mode.changed.connect(lambda v: self.picker.setEnabled(v == "preset"))
         self.picker.setEnabled(self.layout_mode.value == "preset")
         self.picker.changed.connect(lambda _: self.layout_mode.set_value("preset") or self.picker.setEnabled(True))
-        self._page(_title("Pick a starting layout"),
-                   _body("You can change everything later. The preset is applied to the Race, Qualifying and "
-                         "Practice profiles."), self.layout_mode, self.picker)
+        self._page(_title("Starting layout"),
+                   _body("Applies to Race, Qualifying and Practice"), self.layout_mode, self.picker)
         # 3. Valdikliai
         demo = QFrame()
         demo.setObjectName("Demo")
@@ -191,25 +188,19 @@ class Onboarding(QWidget):
             t.setEnabled(False)
             r.addWidget(t)
             dl.addLayout(r)
-        self._page(_title("Turn widgets on and off"),
-                   _body("The Widgets page lists every widget. Switch on what you need. Click a widget to change "
-                         "its columns, size, colours and when it shows. Everything applies instantly, "
-                         "with a live preview."), demo,
-                   _Bullet("layers", "Profiles", "Race, Qualifying and Practice have their own layouts and switch "
-                                                 "automatically with the session."))
+        self._page(_title("Widgets"),
+                   _body("Toggle on the Widgets page. Click one for settings"), demo,
+                   _Bullet("layers", "Profiles", "Race, Qualifying and Practice switch automatically"))
         # 4. Vieta ekrane
         self._page(_title("Place them on screen"),
-                   _body("In iRacing press this to edit the layout (press it again when you are done):"),
+                   _body("Edit mode in iRacing:"),
                    KeyCaps(self.hk_edit),
-                   _Bullet("move", "Move and resize", "Drag a widget to move it. Drag a corner to scale it, an edge "
-                                                     "to change width or height."),
-                   _Bullet("settings", "Settings button", "Every widget shows a Settings button while editing. "
-                                                         "Click it (or right-click the widget) to open its settings."),
-                   _Bullet("layout", "Several monitors", "The Layout page shows all your screens. Drag widgets "
-                                                        "between them, or use a preset."),
-                   _Bullet("eye_off", f"{self.hk_hide} hides everything", "Handy for screenshots and streams."))
+                   _Bullet("move", "Move and resize", "Drag to move. Corners scale, edges resize"),
+                   _Bullet("settings", "Settings", "Settings button or right-click"),
+                   _Bullet("layout", "Several monitors", "Layout page"),
+                   _Bullet("eye_off", self.hk_hide, "Hide everything"))
         # 5. Pabaiga
-        self.try_edit = button("Try edit mode now", None, "move")
+        self.try_edit = button("Try edit mode", None, "move")
         self.try_edit.clicked.connect(lambda: (self._finish(), self.ctx.editing or self.ctx.toggle_edit()))
         auto = QFrame()
         auto.setObjectName("Demo")
@@ -217,15 +208,14 @@ class Onboarding(QWidget):
                            f" border-radius: 12px; }}")
         al = QHBoxLayout(auto)
         al.setContentsMargins(18, 12, 18, 12)
-        al.addWidget(label("Start with Windows (waits quietly for iRacing)", "h3"))
+        al.addWidget(label("Start with Windows", "h3"))
         al.addStretch(1)
         self.t_autostart = Toggle(bool(self.ctx.config.data.get("autostart", True)))
         al.addWidget(self.t_autostart)
-        self._page(_title("You are set"),
-                   _body("LTH Overlays lives next to the clock (the LTH icon). Closing this window keeps the "
-                         "overlays running."),
+        self._page(_title("All set"),
+                   _body("Runs in the tray. Closing this window keeps overlays on"),
                    auto,
-                   _Bullet("info", "Tutorial again", "About page → Show tutorial."),
+                   _Bullet("info", "Tutorial again", "About → Show tutorial"),
                    self.try_edit)
 
     # ---------------------------------------------------------------- navigacija

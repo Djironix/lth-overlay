@@ -10,12 +10,9 @@ from .components import (Card, ColumnList, Combo, NumberField, Segmented, Settin
 
 GROUP_ORDER = ("Visibility", "Position & size", "Look", "Content", "Columns", "Header & footer")
 GROUP_SUB = {
-    "Visibility": "When this widget is on screen.",
-    "Position & size": "Exact pixels on your main screen. You can also drag it on screen or on the Layout page.",
-    "Look": "Size, background and header.",
-    "Content": "What the widget shows.",
-    "Columns": "Turn columns on or off. Drag the handle to change the order.",
-    "Header & footer": "Extra information next to the title and in a bar under the table. Drag to reorder.",
+    "Position & size": "Main screen, px",
+    "Columns": "Drag to reorder",
+    "Header & footer": "Drag to reorder",
 }
 
 
@@ -124,8 +121,8 @@ class WidgetForm(QWidget):
         from PySide6.QtWidgets import QFileDialog
         from ..config import app_dir
         name = label(os.path.basename(val) if val else "Built-in", "muted")
-        pick = button("Choose image...", "ghost", "image")
-        clear = button("", "ghost", "reset", "Back to the built-in one")
+        pick = button("Choose image…", "ghost", "image")
+        clear = button("", "ghost", "reset", "Use built-in")
         clear.setFixedWidth(34)
 
         def choose():
@@ -185,15 +182,12 @@ class WidgetForm(QWidget):
         mode = w.HEIGHT_MODE
         if mode == "auto":
             self.fh.setEnabled(False)
-            self.fh.setToolTip("Height follows the content. Use Size to make the whole widget bigger.")
+            self.fh.setToolTip("Auto height")
             self.auto_h = None
-            card.add(label("Height follows the content. Drag a corner or change Size to scale the whole widget.",
-                           "faint", wrap=True))
         else:
             self.auto_h = Toggle(not self.cfg.get("height"))
-            txt = ("Automatic height (fit the rows)" if mode == "rows" else "Automatic height")
-            card.add(SettingRow(txt, self.auto_h, "Off: drag the bottom edge or type a height to show more or "
-                                                  "fewer rows." if mode == "rows" else ""))
+            txt = "Auto height, fit rows" if mode == "rows" else "Auto height"
+            card.add(SettingRow(txt, self.auto_h))
             self.auto_h.toggled.connect(self._auto_height)
             self.fh.setEnabled(bool(self.cfg.get("height")))
         btns = QHBoxLayout()

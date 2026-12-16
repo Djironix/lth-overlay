@@ -28,7 +28,7 @@ def suggested_drivers() -> list:
 
 class DriversPage(Page):
     TITLE = "Drivers"
-    SUBTITLE = "Tag friends, teammates and drivers to watch. Their names get your colour in Standings and Relative."
+    SUBTITLE = ""
 
     def __init__(self, center):
         super().__init__(center)
@@ -51,15 +51,14 @@ class DriversPage(Page):
         self.tagged.add(add)
         self.content.addWidget(self.tagged)
 
-        self.sugg = Card("Suggested lists", "Optional. Mark everyone from the LTH team or the whole Lithuanian "
-                                            "iRacing Hub at once. Drivers you tagged yourself keep your tag.")
+        self.sugg = Card("Suggested lists")
         self.sugg_grid = QGridLayout()
         self.sugg_grid.setHorizontalSpacing(12)
         self.sugg_grid.setVerticalSpacing(8)
         self.sugg.add(self.sugg_grid)
         self.content.addWidget(self.sugg)
 
-        self.session = Card("In this session", "Click Tag to add a driver from the current session.")
+        self.session = Card("In this session")
         self.sess_grid = QGridLayout()
         self.sess_grid.setHorizontalSpacing(10)
         self.sess_grid.setVerticalSpacing(4)
@@ -157,7 +156,7 @@ class DriversPage(Page):
         items = sorted(((u, v) for u, v in self.friends.items() if not (isinstance(v, dict) and v.get("src"))),
                        key=lambda kv: str((kv[1] or {}).get("name", "")).lower() if isinstance(kv[1], dict) else "")
         if not items:
-            self.tag_grid.addWidget(label("Nobody tagged yet.", "faint"), 0, 0)
+            self.tag_grid.addWidget(label("No tagged drivers", "faint"), 0, 0)
             return
         for r, (uid, d) in enumerate(items):
             d = d if isinstance(d, dict) else {"name": uid, "color": str(d), "tag": "friend"}
@@ -186,7 +185,7 @@ class DriversPage(Page):
         self._sess_key = key
         clear_layout(self.sess_grid)
         if not live:
-            self.sess_grid.addWidget(label("Sample drivers - join a session in iRacing to tag real ones.", "faint"),
+            self.sess_grid.addWidget(label("Sample drivers", "faint"),
                                      0, 0, 1, 4)
         for i, r in enumerate(sorted(cars, key=lambda x: x.name.lower())):
             row = i + 1
