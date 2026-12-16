@@ -89,13 +89,18 @@ def wheel_folder() -> str:
 
 
 def wheel_files() -> dict:
+    """Vairų nuotraukos: kartu su programa (data/wheels) + žmogaus savos (%APPDATA%, turi pirmenybę)."""
     import os
-    try:
-        d = wheel_folder()
-        return {os.path.splitext(f)[0]: os.path.join(d, f) for f in sorted(os.listdir(d), key=str.lower)
-                if f.lower().endswith((".png", ".webp"))}
-    except OSError:
-        return {}
+    out = {}
+    for d in (os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "wheels"), wheel_folder()):
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for f in names:
+            if f.lower().endswith((".png", ".webp")):
+                out[os.path.splitext(f)[0]] = os.path.join(d, f)
+    return dict(sorted(out.items(), key=lambda kv: kv[0].lower()))
 
 
 def _wheel_options() -> dict:

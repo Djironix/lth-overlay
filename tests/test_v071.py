@@ -413,3 +413,15 @@ def test_session_files_written_after_saving_turned_on(tmp_path):
     st.observe(eng.recorder, None, files=True)
     assert len([f for f in os.listdir(folder) if f.endswith(".lthlap")]) >= 2
     assert len(st.list()[0][1]["laps"]) == len([x for x in eng.recorder.laps if x.lap_time > 0])
+
+
+def test_bundled_wheels_and_gear_box(qapp):
+    from PySide6.QtGui import QImage
+    from lth_overlays.registry import WHEEL_OPTIONS, wheel_files
+    files = wheel_files()
+    assert len(files) >= 39 and "Fanatec CSL GT3" in files
+    assert "file:Fanatec CSL GT3" in WHEEL_OPTIONS and WHEEL_OPTIONS["auto"] == "Auto"
+    for path in files.values():
+        img = QImage(path)
+        assert not img.isNull() and img.hasAlphaChannel(), path
+        assert img.pixelColor(0, 0).alpha() == 0, path  # no white background left in the corner
