@@ -234,7 +234,7 @@ COMMON_FIELDS = [
                 "race": ("Race", True)}),
     Field("scale", "Size", "percent", 1.0, 0.5, 3.0, 0.05, group="Look"),
     Field("minimal", "Minimal look", "bool", False, group="Look",
-          help="No background, title or frame"),
+          help="No title or frame"),
     Field("opacity", "Background opacity", "percent", 1.0, 0.0, 1.0, 0.05, group="Look"),
     Field("outline_mode", "Outline", "choice", "global", group="Look",
           options={"global": "Global", "off": "Off", "custom": "Custom"}),

@@ -1,4 +1,4 @@
-LTH Overlays 0.7.5
+LTH Overlays 0.7.6
 ==================
 
 In-house iRacing overlays for the LTH community. 35 widgets, all set up from one Control
@@ -7,6 +7,14 @@ Sectors, Session, Race engineer, Flags, Radar, Overtake alert, Rejoin indicator,
 Pit helper, Pit commands, Pit window, Incidents, Stint, Formation, Radio, Fuel, Dash,
 Inputs, G-force, Tyres, Car setting changes, Engine warnings, Track map, Flat track map,
 Weather, Rain Master, Garage cover, Stream chat, Connection and Performance.
+
+New in 0.7.6
+------------
+- Relative and Standings no longer jump around when someone has packet loss.
+- Before the start (lining up on the grid) positions follow the qualifying grid.
+- Blind spot / radar moves smoothly at full frame rate.
+- Minimal look keeps the background (only title and frame go). Use Background opacity for more.
+- Wheel photos fit at any steering angle (no more cut-off wheels).
 
 New in 0.7.5
 ------------

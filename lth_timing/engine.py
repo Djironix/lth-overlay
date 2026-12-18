@@ -47,6 +47,12 @@ POINT_SPACING_M = 50.0
 HISTORY_LAPS = 4
 STALE_AFTER_S = 0.25
 MAX_EXTRAPOLATE_S = 3.0
+# Packet loss / lag: iRacing pozicija sustingsta, po to šoka pirmyn arba atgal („rubber band“). Rodoma pozicija
+# nešokinėja: skirtumas tarp spėtos ir naujos pozicijos išlyginamas per ~SMOOTH_TAU_S. Didesni šuoliai
+# (tow, resetas, boksai) - iš karto.
+SMOOTH_MAX_M = 120.0
+SMOOTH_TAU_S = 0.6
+LAG_BACK_M = 60.0  # mažas šuolis atgal = vėlavimas, ne sustojimas: greičio nenuliname
 SLEW_S_PER_S = 3.0  # rodomo gap'o greičiausias pokytis po „pasenusių“ duomenų
 SLEW_HOLD_S = 2.0
 
@@ -201,6 +207,8 @@ class TimingEngine:
         self.obs_prog = np.full(n, np.nan)  # paskutinis tikras pokytis
         self.obs_t = np.full(n, np.nan)
         self.speed = np.zeros(n)  # ratai per sekundę (EMA)
+        self.ofs = np.zeros(n)  # rodomos pozicijos išlyginimas (ratais), nyksta per SMOOTH_TAU_S
+        self.ofs_t = np.zeros(n)
         self.in_world = np.zeros(n, dtype=bool)
         self.on_pit = np.zeros(n, dtype=bool)
         self.surface = np.full(n, SURF_NOT_IN_WORLD, dtype=np.int64)
@@ -331,6 +339,7 @@ class TimingEngine:
             self.lap_ctr[new] = lap
             self.obs_prog[new] = lap + pct[new]
             self.obs_t[new] = t
+            self.ofs[new] = 0.0
             self.last_pct[new] = pct[new]
             self.known[new] = True
 
@@ -352,6 +361,13 @@ class TimingEngine:
         t0 = self.obs_t[idx]
         dt = t - t0
         dprog = prog - p0
+        # kur mašiną rodėm iki šio kadro -> kad naujas stebėjimas jos neperšoktų (packet loss)
+        shown = p0 + np.where(self.on_pit[idx], 0.0, self.speed[idx] * np.clip(dt, 0, MAX_EXTRAPOLATE_S)) + \
+            self.ofs[idx] * np.exp(-np.maximum(t - self.ofs_t[idx], 0) / SMOOTH_TAU_S)
+        err = shown - prog
+        smooth = np.isfinite(err) & (np.abs(err) * self.track_m < SMOOTH_MAX_M) & ~self.on_pit[idx]
+        self.ofs[idx] = np.where(smooth, err, 0.0)
+        self.ofs_t[idx] = t
         # Pagrįstas judėjimas pirmyn: ne greičiau nei ~120 m/s ir ne atgal
         max_jump = np.maximum(dt, 1 / 60) * (120.0 / self.track_m) + 0.002
         ok = (dprog > 0) & (dprog <= max_jump)
@@ -361,7 +377,8 @@ class TimingEngine:
             v = dprog[good] / dt[good]
             a = np.clip(dt[good] / 0.5, 0.05, 1.0)
             self.speed[idx[good]] = self.speed[idx[good]] * (1 - a) + v * a
-        bad = ~ok & (np.abs(dprog) > 0.002)
+        lag = (dprog < 0) & (-dprog * self.track_m < LAG_BACK_M)  # rubber band dėl lag'o: mašina vis dar važiuoja
+        bad = ~ok & (np.abs(dprog) > 0.002) & ~lag
         if bad.any():  # teleportas / atgal: istorijos nepildom
             self.speed[idx[bad]] = 0.0
         # Timing taškų kirtimai
@@ -431,7 +448,8 @@ class TimingEngine:
     # ------------------------------------------------------------------
     def est_progress(self, t: float) -> np.ndarray:
         age = np.clip(t - self.obs_t, 0, MAX_EXTRAPOLATE_S)
-        return self.obs_prog + np.where(self.on_pit, 0.0, self.speed * age)
+        smooth = self.ofs * np.exp(-np.maximum(t - self.ofs_t, 0) / SMOOTH_TAU_S)
+        return self.obs_prog + np.where(self.on_pit, 0.0, self.speed * age + smooth)
 
     def base_time(self, t: float) -> np.ndarray:
         """Laikas, kuriam galioja paskutinė žinoma pozicija.
@@ -774,8 +792,13 @@ class TimingEngine:
                 r.status = "track"
         # --- Tvarka ---
         if stype == "race":
+            grid = m.grid if m else {}
+
             def key(c):
                 r = rows[c]
+                if state < STATE_RACING and grid:  # rikiuojantis į gridą iRacing pozicijos dar netikros
+                    p = grid.get(c, 0)
+                    return (0, p, 0.0) if p > 0 else (1, 999, float(r.number or 0) if str(r.number).isdigit() else 0.0)
                 if state < STATE_RACING or state >= STATE_CHECKERED:
                     p = int(ipos[c]) if ipos is not None and ipos[c] > 0 else 0
                     if p == 0 and c in results:

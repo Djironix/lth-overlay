@@ -281,7 +281,7 @@ def test_minimal_look_hides_everything_around(oapp, race):
             continue
         w.cfg["minimal"] = True
         w.apply_settings()
-        assert w.pal.bg.alpha() == 0 and w.pal.header.alpha() == 0
+        assert w.pal.bg.alpha() > 0  # 0.7.6: background stays (weather was unreadable without it)
         assert not w.show_header() and w.outline_style() is None
         w.push(snaps[-1], force=True)
         assert not w.grab().isNull()

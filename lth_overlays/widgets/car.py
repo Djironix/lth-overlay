@@ -350,15 +350,7 @@ class InputsWidget(PanelWidget):
         wsz = inner_h * (0.60 if speed else 1.0) if wheel else 0  # 60 % vairas, 40 % greitis po juo
         sp_px = inner_h * 0.40 * 0.86
         sp_w = QFontMetricsF(self._font(sp_px)).horizontalAdvance("888") + 4 if speed else 0
-        aspect = 1.0
-        if wheel:
-            img, _ = self._wheel_choice()
-            if img:
-                from .wheel import ImageWheel
-                aspect = ImageWheel(img).aspect if getattr(self, "_aspect_for", (None,))[0] != img else \
-                    self._aspect_for[1]
-                self._aspect_for = (img, aspect)
-        col_w = max(wsz * aspect, sp_w) if wheel else 0
+        col_w = max(wsz, sp_w) if wheel else 0  # nuotrauka telpa į wsz x wsz bet kokiu kampu
         widths = {"bars": bw * nbars + pad * (nbars - 1), "abs": asz, "wheel": col_w}
         fixed = sum(widths[k] for k in parts if k != "graph") + pad * max(0, len(parts) - 1)
         gw = max(10.0, r.width() - 2 * pad - fixed) if "graph" in parts else 0.0

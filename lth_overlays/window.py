@@ -76,7 +76,8 @@ class OverlayWidget(QWidget):
         c = self.cfg
         self.fonts = self._make_fonts(c.get("scale", 1.0))
         self._texts = {}
-        self.pal = Palette(self.ctx.theme, 0.0 if c.get("minimal") else c.get("opacity", 1.0),
+        # Minimal look: be pavadinimo ir rėmelio; fonas lieka (permatomumą valdo Background opacity)
+        self.pal = Palette(self.ctx.theme, c.get("opacity", 1.0),
                            self.ctx.config.data.get("custom_colors"),
                            self.ctx.config.data.get("text_contrast", "high"))
         self._key = object()  # priverstinis perpiešimas

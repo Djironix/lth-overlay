@@ -104,22 +104,16 @@ class ImageWheel(GT3Wheel):
         img = QImage(path)
         self._src = None if img.isNull() else img
 
-    MAX_ASPECT = 1.6  # platūs (formula / GT) vairai gali būti iki 1.6 karto platesni už aukštį
-
-    @property
-    def aspect(self) -> float:
-        if self._src is None or self._src.height() <= 0:
-            return 1.0
-        return max(1.0, min(self.MAX_ASPECT, self._src.width() / self._src.height()))
-
     def pixmap(self, size: float, dpr: float) -> QPixmap:
         if self._src is None:
             return super().pixmap(size, dpr)
         key = (round(size, 1), dpr, "img")
         if key == self._key and self._pm is not None:
             return self._pm
-        h = int(math.ceil(size * dpr)) + 2
-        w = int(math.ceil(size * self.aspect * dpr)) + 2
+        # telpa sukant bet kokiu kampu: įstrižainė ne didesnė už vairo vietą (kitaip platūs vairai nusikerpa)
+        sw, sh = max(1, self._src.width()), max(1, self._src.height())
+        k = size * 1.04 / math.hypot(sw, sh)
+        w, h = max(1, int(sw * k * dpr)), max(1, int(sh * k * dpr))
         img = self._src.scaled(w, h, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
         img.setDevicePixelRatio(dpr)
         pm = QPixmap.fromImage(img)

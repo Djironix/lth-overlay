@@ -141,6 +141,7 @@ class SessionModel:
     incident_limit: int = 0  # 0 = neribota / nežinoma
     subsession_id: int = 0
     car_path: str = ""  # mano mašina (asmeniniam rekordui)
+    grid: dict = field(default_factory=dict)  # CarIdx -> starto pozicija (1..), iš QualifyResultsInfo
 
     @property
     def multiclass(self) -> bool:
@@ -257,6 +258,21 @@ def build_model(data: dict, update: int = -1) -> SessionModel:
             results=list(s.get("ResultsPositions") or []),
             rubber=str(s.get("SessionTrackRubberState") or "").strip(),
         )
+    # Starto tvarka: QualifyResultsInfo (iRacing Position čia nuo 0); jei nėra - paskutinės kvalifikacijos rezultatai
+    for res in ((data.get("QualifyResultsInfo") or {}).get("Results") or []):
+        try:
+            m.grid[int(res.get("CarIdx"))] = int(res.get("Position")) + 1
+        except (TypeError, ValueError):
+            pass
+    if not m.grid:
+        for desc in sorted(m.sessions.values(), key=lambda d: d.num, reverse=True):
+            if desc.type == "qualify" and desc.results:
+                for res in desc.results:
+                    try:
+                        m.grid[int(res.get("CarIdx"))] = int(res.get("Position"))
+                    except (TypeError, ValueError):
+                        pass
+                break
     me = m.drivers.get(m.driver_car_idx)
     m.car_path = me.car_path if me else ""
     return m

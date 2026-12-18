@@ -273,26 +273,79 @@ class RadarWidget(PanelWidget):
     MIN_WIDTH = 70
     MIN_HEIGHT = 80
     SIDES = {2: (1, 0), 3: (0, 1), 4: (1, 1), 5: (2, 0), 6: (0, 2)}  # (kairėje, dešinėje)
+    FAST_CAPABLE = True  # 60 fps iš gyvų iRacing pozicijų (kitaip šoninė mašina „tamposi“ 10 kartų per s.)
+    SMOOTH_S = 0.10  # likęs drebėjimas išlyginamas
 
-    def content_key(self, snap):
+    def __init__(self, ctx):
+        self._near_idx = ()  # artimos mašinos (iš relative), kurias greitas kelias seka
+        self._me = -1
+        self._L = 0.0
+        self._sm = {}  # idx -> (išlygintas atstumas m, laikas)
+        super().__init__(ctx)
+
+    def _live(self, pct, now: float) -> list:
+        """Atstumai (m) iki artimų mašinų iš šio kadro rato dalių, išlyginti. + priekyje, - gale."""
         rng = float(self.cfg.get("range", 20))
-        L = snap.track_length_m or 0.0
-        cars = []
-        if L > 0:
-            for r in snap.relative:
-                if r.is_me or r.car.status != "track":
-                    continue
-                d = r.distance * L
-                if abs(d) <= rng + CAR_LEN_M:
-                    cars.append(round(d, 1))
-        p = snap.player
-        lr = p.car_left_right if p is not None else 0
+        L, me = self._L, self._me
+        if pct is None or L <= 0 or not (0 <= me < len(pct)) or not (0.0 <= float(pct[me]) <= 1.0):
+            return []
+        out, sm = [], {}
+        for c in self._near_idx:
+            if not (0 <= c < len(pct)) or not (0.0 <= float(pct[c]) <= 1.0):
+                continue
+            d = ((float(pct[c]) - float(pct[me]) + 0.5) % 1.0 - 0.5) * L
+            prev = self._sm.get(c)
+            if prev is not None and abs(prev[0] - d) < 15.0:
+                a = 1.0 - math.exp(-max(now - prev[1], 0.0) / self.SMOOTH_S)
+                d = prev[0] + (d - prev[0]) * a
+            sm[c] = (d, now)
+            if abs(d) <= rng + CAR_LEN_M:
+                out.append(round(d, 2))
+        self._sm = sm
+        return out
+
+    def fast_tick(self, timing) -> bool:
+        if not self._near_idx and self._view is None:
+            return False
+        f = timing.frame
+        import time as _t
+        cars = self._live(f.CarIdxLapDistPct, _t.perf_counter())
+        lr = int(f.CarLeftRight or 0)
+        view = self._make_view(cars, lr)
+        if view == self._view:
+            return False
+        self._view = view
+        return True
+
+    def _make_view(self, cars, lr):
+        rng = float(self.cfg.get("range", 20))
         left, right = self.SIDES.get(lr, (0, 0))
         busy = bool(cars) or left or right
         if self.cfg.get("style", "radar") in ("bars", "arrows"):
             side = self.cfg.get("side", "both")
             busy = bool((left and side != "right") or (right and side != "left"))
-        self._view = (tuple(sorted(cars)), left, right, rng) if (busy or self.cfg.get("always")) else None
+        return (tuple(sorted(cars)), left, right, rng) if (busy or self.cfg.get("always")) else None
+
+    def content_key(self, snap):
+        rng = float(self.cfg.get("range", 20))
+        L = snap.track_length_m or 0.0
+        self._L = L
+        near, me = [], -1
+        for r in snap.relative:
+            if r.is_me:
+                me = r.idx
+            elif r.car.status == "track" and L > 0 and abs(r.distance * L) <= rng + CAR_LEN_M + 60.0:
+                near.append(r.idx)  # su atsarga: greitas kelias pagauna artėjančią mašiną
+        self._near_idx, self._me = tuple(near), me
+        if self.fast_active():
+            return (self._view, self.width(), self.height())
+        import time as _t
+        cars = self._live(snap.car_pct, _t.perf_counter())
+        if not cars and L > 0:  # be gyvų pozicijų (peržiūra) - iš relative
+            cars = [round(r.distance * L, 1) for r in snap.relative
+                    if not r.is_me and r.car.status == "track" and abs(r.distance * L) <= rng + CAR_LEN_M]
+        p = snap.player
+        self._view = self._make_view(cars, p.car_left_right if p is not None else 0)
         return (self._view, self.width(), self.height())
 
     def desired_height(self) -> int:
