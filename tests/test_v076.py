@@ -109,3 +109,20 @@ def test_radar_side_car_is_smooth(qapp):
     shown, true = np.array(shown), np.array(true)
     assert np.abs(np.diff(shown)).max() < 0.35  # no jumps between frames
     assert np.abs(shown[30:] - true[30:]).max() < 1.0  # still where the car is
+
+
+def test_profile_name_is_mine_not_the_camera_car():
+    """Watching another car (garage / replay): the profile chip kept showing that driver's name."""
+    sim = SimRace(n_cars=6, events=False)
+    eng = TimingEngine()
+    eng.set_session(sim.model)
+    mine = sim.model.drivers[sim.model.driver_car_idx].name
+    other = next(i for i in sim.model.drivers if i != sim.model.driver_car_idx)
+    for _ in range(120):
+        f = sim.step()
+        f.values["IsOnTrack"] = False
+        f.values["CamCarIdx"] = other
+        eng.update(f)
+    snap = eng.snapshot()
+    assert snap.me == other  # data shown for the camera car
+    assert snap.driver_name == mine  # but the profile is still me

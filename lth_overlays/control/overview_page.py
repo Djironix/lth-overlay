@@ -537,8 +537,8 @@ class OverviewPage(Page):
 
     def _hello(self):
         snap = self.ctx.engine.latest
-        me = next((r for r in snap.cars if r.is_me), None) if snap.connected else None
-        name = (me.name if me is not None and me.name else self.ctx.config.data.get("driver_name")) or ""
+        name = (getattr(snap, "driver_name", "") if snap.connected else "") or \
+            self.ctx.config.data.get("driver_name") or ""
         first = name.split()[0] if name.split() else ""
         self.hello.setText(f"Welcome back, {first}" if first else "Welcome back,")
 

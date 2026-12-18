@@ -132,7 +132,8 @@ class Snapshot:
     flags: int = 0
     time_remain: float = 0.0
     laps_remain: int = -1
-    me: int = -1
+    me: int = -1  # kurios mašinos duomenys rodomi (žiūrint / replay - kameros mašina)
+    driver_name: str = ""  # pats vartotojas (DriverInfo.DriverCarIdx), ne kameros mašina
     on_track: bool = False
     replay: bool = False
     in_garage: bool = False  # ne savo mašinoje trasoje (garažo langas arba išlipus)
@@ -545,6 +546,8 @@ class TimingEngine:
         snap.weather = self.weather.state()
         me = self.ref_car(f)
         snap.me = me
+        own = m.drivers.get(m.driver_car_idx) if m else None
+        snap.driver_name = own.name if own is not None else ""
 
         # Standings perskaičiuojami ~2 Hz, relative - kiekvieną kartą
         cache = self._rows_cache

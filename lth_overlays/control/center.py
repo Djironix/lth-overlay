@@ -230,9 +230,10 @@ class ControlCenter(QMainWindow):
 
     def _driver_name(self) -> str:
         snap = self.ctx.engine.latest
-        me = next((r for r in snap.cars if r.is_me), None) if snap.connected else None
-        if me is not None and me.name and me.name != self.ctx.config.data.get("driver_name"):
-            self.ctx.config.data["driver_name"] = me.name
+        # tik savo vardas iš DriverInfo: žiūrint kitą mašiną (replay, garažas) „is_me“ = kameros mašina
+        name = getattr(snap, "driver_name", "") if snap.connected else ""
+        if name and name != self.ctx.config.data.get("driver_name"):
+            self.ctx.config.data["driver_name"] = name
             self.ctx.save_config_soon()
         return self.ctx.config.data.get("driver_name") or "Driver"
 
