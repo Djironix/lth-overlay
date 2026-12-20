@@ -3,4 +3,4 @@
 Bendras paketas LTH Overlays ir LTH Spectate programoms.
 """
 
-VERSION = "0.7.7"
+VERSION = "0.7.8"

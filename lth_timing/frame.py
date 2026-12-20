@@ -16,6 +16,7 @@ CAR_VARS = (
     ("CarIdxLapCompleted", np.int32),
     ("CarIdxOnPitRoad", np.bool_),
     ("CarIdxTrackSurface", np.int32),
+    ("CarIdxTrackSurfaceMaterial", np.int32),  # po mašina: asfaltas, bordiūras, žolė, žvyras...
     ("CarIdxPosition", np.int32),
     ("CarIdxClassPosition", np.int32),
     ("CarIdxLastLapTime", np.float32),

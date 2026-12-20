@@ -1,4 +1,4 @@
-LTH Overlays 0.7.7
+LTH Overlays 0.7.8
 ==================
 
 In-house iRacing overlays for the LTH community. 35 widgets, all set up from one Control
@@ -7,6 +7,13 @@ Sectors, Session, Race engineer, Flags, Radar, Overtake alert, Rejoin indicator,
 Pit helper, Pit commands, Pit window, Incidents, Stint, Formation, Radio, Fuel, Dash,
 Inputs, G-force, Tyres, Car setting changes, Engine warnings, Track map, Flat track map,
 Weather, Rain Master, Garage cover, Stream chat, Connection and Performance.
+
+New in 0.7.8
+------------
+- Radar / Blind spot: new "Blind spot LED" style, a glowing tile per side like the LED flags
+  (orange = car alongside, red = three wide).
+- Rejoin indicator: shows as soon as you are on grass, gravel or sand (not only when iRacing
+  counts you off track), and no longer pops up in slow corners.
 
 New in 0.7.7
 ------------

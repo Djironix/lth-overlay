@@ -1,6 +1,6 @@
 # LTH Overlays — produkto ir darbų planas (handoff)
 
-Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.7.7** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
+Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.7.8** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
 
 ---
 
@@ -27,6 +27,10 @@ Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.7.7** · Toliau: Windows pati
    - Antivirusams draugiškai: jokio PyInstaller one-file, UPX, klaviatūros hook'ų, admin teisių ar kodo atsisiuntimo.
 
 ---
+
+## v0.7.8 — Šymkos feedback
+- Radar style "led" (`_paint_led_tiles`). Frame: `CarIdxTrackSurfaceMaterial`, `PlayerState.surface`.
+- Rejoin: off = status off arba paviršius 16..28; lėtumas lyginamas su mano įprastu greičiu toje vietoje (200 dalių).
 
 ## v0.7.7 — `Snapshot.driver_name` (DriverInfo.DriverCarIdx) profiliui; `is_me` = kameros mašina žiūrint
 

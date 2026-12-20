@@ -123,6 +123,7 @@ class PlayerState:
     abs_active: bool = False
     gear: int = 0
     speed: float = 0.0
+    surface: int = -1  # iRacing irsdk_TrkSurf po mano mašina (-1 nežinoma)
     rpm: float = 0.0
     lat_g: float = 0.0
     long_g: float = 0.0
@@ -393,6 +394,8 @@ class PlayerTracker:
         s.abs_active = bool(f.BrakeABSactive)
         s.gear = int(f.get("Gear", 0) or 0)
         s.speed = _f(f.Speed, 0.0)
+        mat, pl = f.CarIdxTrackSurfaceMaterial, f.PlayerCarIdx
+        s.surface = int(mat[pl]) if mat is not None and pl is not None and 0 <= pl < len(mat) else -1
         s.rpm = _f(f.RPM, 0.0)
         if self.inputs_enabled and self._inp_n:
             n = self._inp_n

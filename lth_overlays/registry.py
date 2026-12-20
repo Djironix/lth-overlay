@@ -412,7 +412,8 @@ WIDGETS: list[WidgetSpec] = [
       "lth_overlays.widgets.race", "RadarWidget", "radar",
       {"x": -1, "y": -380, "width": 150, "height": 190}, rate=1, has_header=False, fields=[
           Field("style", "Style", "choice", "radar", group="Look",
-                options={"radar": "Radar (top view)", "bars": "Blind spot bars", "arrows": "Blind spot arrows"}),
+                options={"radar": "Radar (top view)", "led": "Blind spot LED", "bars": "Blind spot bars",
+                         "arrows": "Blind spot arrows"}),
           Field("side", "Side", "choice", "both", group="Look",
                 options={"both": "Both sides", "left": "Left only", "right": "Right only"}),
           Field("range", "Range", "int", 20, 8, 50, suffix=" m"),

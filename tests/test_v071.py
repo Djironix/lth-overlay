@@ -443,3 +443,32 @@ def test_double_encoded_names_from_iracing():
     sdk._session_update = 0
     sdk._parse_session(raw, 1)
     assert sdk.session.drivers[0].name == "Ignas Žiūraitis"
+
+
+# ---------------------------------------------------------------- 0.7.8 Rejoin triggers
+def test_rejoin_triggers_on_grass_not_in_slow_corners(oapp, race):
+    """Grass under the car shows it (iRacing's off-track needs 4 wheels out); a slow hairpin does not."""
+    import copy
+    from dataclasses import replace
+    eng, snaps = race
+    w = oapp.widgets["rejoin"]
+    s0 = snaps[-1]
+    me = next(r for r in s0.cars if r.is_me)
+
+    def snap_with(speed, surface, pct):
+        s = copy.copy(s0)
+        s.on_track, s.watching, s.session_state, s.track_key = True, False, 4, "t"
+        s.player = replace(s0.player, speed=speed, surface=surface, lap_pct=pct, valid=True, on_pit_road=False)
+        s.cars = [replace(r, status="track") if r.is_me else r for r in s0.cars]
+        return s
+
+    w._until = 0.0
+    for i in range(400):  # learn a lap: a 10 m/s hairpin around 0.5, 50 m/s elsewhere
+        pct = i / 400
+        v = 10.0 if 0.48 < pct < 0.52 else 50.0
+        w.content_key(snap_with(v, 3, pct))
+    w._until = 0.0
+    assert w.content_key(snap_with(10.0, 3, 0.50)) is None  # slow hairpin at its normal speed: nothing
+    assert w.content_key(snap_with(48.0, 17, 0.30)) is not None  # grass at speed: show
+    w._until = 0.0
+    assert w.content_key(snap_with(8.0, 3, 0.30)) is not None  # stopped where I'm usually fast: show

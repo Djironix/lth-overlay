@@ -95,9 +95,25 @@ class RejoinWidget(PanelWidget):
     MIN_WIDTH = 200
     HOLD_S = 2.5
 
+    OFF_SURFACES = range(16, 29)  # irsdk_TrkSurf: žolė 16-19, dirt 20-23, smėlis, žvyras, grasscrete, astroturf
+    BINS = 200
+
     def __init__(self, ctx):
         self._until = 0.0
+        self._typ = None  # mano įprastas greitis kiekvienoje trasos vietoje (m/s), kad lėtas posūkis nebūtų „avarija“
+        self._typ_key = None
         super().__init__(ctx)
+
+    def _typical(self, snap, p, off: bool):
+        if self._typ is None or self._typ_key != snap.track_key:
+            import numpy as np
+            self._typ = np.zeros(self.BINS)
+            self._typ_key = snap.track_key
+        b = int((p.lap_pct % 1.0) * self.BINS) % self.BINS
+        typ = float(self._typ[b])
+        if not off and p.speed > 5.0:  # mokomės tik važiuojant trasoje
+            self._typ[b] = p.speed if typ == 0 else (typ * 0.8 + p.speed * 0.2 if p.speed > typ * 0.6 else typ)
+        return typ
 
     def content_key(self, snap):
         c = self.cfg
@@ -107,8 +123,15 @@ class RejoinWidget(PanelWidget):
         active = False
         if me is not None and p is not None and p.valid and snap.on_track and not snap.watching \
                 and not p.on_pit_road:
-            slow = p.speed < float(c.get("slow_kmh", 40.0) or 40.0) / 3.6
-            if me.status == "off" or (slow and snap.session_state == 4):
+            # iRacing „off track“ tik kai visi 4 ratai už linijos; žolė / žvyras po mašina - anksčiau
+            off = me.status == "off" or p.surface in self.OFF_SURFACES
+            typ = self._typical(snap, p, off)
+            slow_kmh = float(c.get("slow_kmh", 40.0) or 40.0)
+            if typ > 0:  # lėtas posūkis - ne bėda: tik kai daug lėčiau nei įprastai šioje vietoje
+                slow = p.speed < min(slow_kmh / 3.6, typ * 0.45)
+            else:
+                slow = p.speed < slow_kmh / 3.6 * 0.5
+            if off or (slow and snap.session_state == 4):
                 active = True
         if active:
             self._until = now + self.HOLD_S

@@ -37,6 +37,7 @@ WAIT_OBJECT_0 = 0
 
 # Reikšmė tuščioms vietoms, kai iRacing masyvas trumpesnis už MAX_CARS
 _CAR_FILL = {"CarIdxLapDistPct": -1.0, "CarIdxLap": -1, "CarIdxLapCompleted": -1, "CarIdxTrackSurface": -1,
+             "CarIdxTrackSurfaceMaterial": -1,
              "CarIdxLastLapTime": -1.0, "CarIdxBestLapTime": -1.0}
 
 

@@ -321,7 +321,7 @@ class RadarWidget(PanelWidget):
         rng = float(self.cfg.get("range", 20))
         left, right = self.SIDES.get(lr, (0, 0))
         busy = bool(cars) or left or right
-        if self.cfg.get("style", "radar") in ("bars", "arrows"):
+        if self.cfg.get("style", "radar") in ("bars", "arrows", "led"):
             side = self.cfg.get("side", "both")
             busy = bool((left and side != "right") or (right and side != "left"))
         return (tuple(sorted(cars)), left, right, rng) if (busy or self.cfg.get("always")) else None
@@ -354,6 +354,8 @@ class RadarWidget(PanelWidget):
             return int(self.width() * (0.9 if self.cfg.get("side", "both") == "both" else 3.0))
         if st == "arrows":
             return int(self.width() * (0.45 if self.cfg.get("side", "both") == "both" else 1.0))
+        if st == "led":
+            return int(self.width() * (0.5 if self.cfg.get("side", "both") == "both" else 1.0))
         return int(self.width() * 1.3)
 
     def paint_content(self, p: QPainter):
@@ -365,6 +367,9 @@ class RadarWidget(PanelWidget):
         st = self.cfg.get("style", "radar")
         if st in ("bars", "arrows"):
             self._paint_blindspot(p, view, st)
+            return
+        if st == "led":
+            self._paint_led_tiles(p, view)
             return
         cars, left, right, rng = view
         r = QRectF(self.rect())
@@ -425,6 +430,67 @@ class RadarWidget(PanelWidget):
                 self.draw_text(p, QRectF(4, r.height() - self.lh(), r.width() - 8, self.lh()),
                                f"{abs(closest):.0f} m {'ahead' if closest > 0 else 'behind'}", "tiny", "c")
 
+
+    def _paint_led_tiles(self, p: QPainter, view):
+        """Kaip trasos LED skydas: kvadratinė plytelė kiekvienam šonui, šviečiantis blokas, kai mašina šone
+        (oranžinis; raudonas, kai šone dvi - trise greta)."""
+        from PySide6.QtGui import QRadialGradient
+        _cars, left, right, _rng = view
+        r = QRectF(self.rect())
+        self._drew_bg = True
+        side = self.cfg.get("side", "both")
+        sides = [s_ for s_ in (-1, 1) if (side == "both" or (side == "left") == (s_ < 0))]
+        gap = r.width() * 0.04 if len(sides) == 2 else 0.0
+        tw = (r.width() - gap) / len(sides)
+        for k, s_ in enumerate(sides):
+            n = left if s_ < 0 else right
+            sz = min(tw, r.height())
+            box = QRectF(r.x() + k * (tw + gap) + (tw - sz) / 2, r.y() + (r.height() - sz) / 2, sz, sz)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(30, 26, 22, 235))  # išorinis rėmas
+            p.drawRoundedRect(box, sz * 0.1, sz * 0.1)
+            inner = box.adjusted(sz * 0.06, sz * 0.06, -sz * 0.06, -sz * 0.06)
+            p.setBrush(QColor(8, 8, 10))
+            p.drawRoundedRect(inner, sz * 0.07, sz * 0.07)
+            # plonas vidinis rėmelis su užrašais viršuje ir apačioje
+            fr = inner.adjusted(sz * 0.07, sz * 0.09, -sz * 0.07, -sz * 0.09)
+            lab_h = sz * 0.1
+            p.setPen(QPen(QColor(150, 150, 156), max(1.0, sz * 0.012)))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRect(fr)
+            from PySide6.QtGui import QFont
+            f = QFont(self.fonts._font(max(6, int(sz * 0.065)), QFont.Weight.Bold))
+            f.setLetterSpacing(f.SpacingType.PercentageSpacing, 118)
+            p.setFont(f)
+            for txt, y in (("BLIND SPOT", fr.top()), ("LEFT" if s_ < 0 else "RIGHT", fr.bottom())):
+                fm = p.fontMetrics()
+                w = fm.horizontalAdvance(txt) + sz * 0.06
+                lr = QRectF(fr.center().x() - w / 2, y - lab_h / 2, w, lab_h)
+                p.fillRect(lr, QColor(8, 8, 10))
+                p.setPen(QColor(170, 170, 176))
+                p.drawText(lr, Qt.AlignmentFlag.AlignCenter, txt)
+            # šviečiantis blokas
+            core = QRectF(fr.center().x() - sz * 0.22, fr.center().y() - sz * 0.22, sz * 0.44, sz * 0.44)
+            if n:
+                col = QColor(255, 70, 40) if n > 1 else QColor(255, 150, 20)
+                g = QRadialGradient(core.center(), sz * 0.42)
+                c0 = QColor(col)
+                c0.setAlpha(150)
+                c1 = QColor(col)
+                c1.setAlpha(0)
+                g.setColorAt(0.35, c0)
+                g.setColorAt(1.0, c1)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(g)
+                p.drawEllipse(core.center(), sz * 0.42, sz * 0.42)
+                g2 = QRadialGradient(core.center() - QPointF(sz * 0.05, sz * 0.06), sz * 0.33)
+                g2.setColorAt(0.0, col.lighter(150))
+                g2.setColorAt(1.0, col.darker(115))
+                p.setBrush(g2)
+            else:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(38, 36, 34))
+            p.drawRoundedRect(core, sz * 0.07, sz * 0.07)
 
     def _paint_blindspot(self, p: QPainter, view, st):
         """Akla zona: šoninės juostos arba rodyklės. Juostoje mašinos blokas juda pagal tai, kiek ji priekyje / gale
