@@ -269,6 +269,8 @@ class OverlayApp(QObject):
         self.pbs = PersonalBests(os.path.join(os.path.dirname(config.path), "pb.json")
                                  if getattr(config, "path", None) else None)
         self.obs = ObsServer(self)
+        from .streampkg import StreamPackage
+        self.stream = StreamPackage(self)
         from .updater import Updater
         self.updater = Updater(self)
         self._bg = _BgWorker()
@@ -470,6 +472,7 @@ class OverlayApp(QObject):
         self.register_hotkeys()
         self.app.aboutToQuit.connect(self._shutdown)
         self.obs.apply()
+        self.stream.start()
 
     def next_rain_tip(self):
         w = self.widgets.get("rain_master")
@@ -553,6 +556,7 @@ class OverlayApp(QObject):
     def _shutdown(self):
         self.engine.stop_flag.set()
         self.obs.stop()
+        self.stream.stop()
         self.chat.stop()
         for hid in getattr(self, "_hk_ids", ()):
             win32.unregister_hotkey(hid)

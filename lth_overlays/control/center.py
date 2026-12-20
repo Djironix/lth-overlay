@@ -32,8 +32,8 @@ from .style import T, icon, qcolor, qss, ui_font
 
 # Viršutinis meniu (GoFast stiliaus „piliulės“) ir nustatymų meniu (krumpliaratis)
 NAV_MAIN = (("overview", "Overview"), ("widgets", "Widgets"), ("layout", "Layout"), ("appearance", "Appearance"),
-            ("telemetry", "Telemetry"), ("history", "History"), ("drivers", "Drivers"))
-NAV_MORE = (("profiles", "Profiles", "layers"), ("stream", "Stream", "broadcast"),
+            ("telemetry", "Telemetry"), ("history", "History"), ("drivers", "Drivers"), ("stream", "Stream"))
+NAV_MORE = (("profiles", "Profiles", "layers"),
             ("hotkeys", "Hotkeys", "keyboard"), ("general", "General", "settings"),
             ("performance", "Performance", "activity"), ("diagnostics", "Diagnostics", "bug"), ("about", "About", "info"))
 HIGHLIGHT = "appearance"  # apvestas auksu, kol žmogus jo neatidarė - kad pastebėtų temas
@@ -54,8 +54,13 @@ class ControlCenter(QMainWindow):
         from ..app import make_icon
         self.setWindowIcon(make_icon())
         self.setStyleSheet(qss())
-        self.setMinimumSize(1080, 700)
-        self.resize(1320, 860)
+        self.setMinimumSize(1180, 720)  # 8 piliulės + profilio avataras
+        w, h = 1400, 880  # 8 piliulės + visas profilio užrašas
+        scr = QApplication.primaryScreen()
+        if scr is not None:
+            av = scr.availableGeometry()
+            w, h = max(1180, min(w, av.width() - 40)), max(720, min(h, av.height() - 40))
+        self.resize(w, h)
         self._pages = {}
         self._widget_pages = {}
         self._current = None
@@ -409,7 +414,7 @@ class ControlCenter(QMainWindow):
             self._current.on_show() if not isinstance(self._current, LayoutPage) else self._current.on_show(None)
 
     def _fit_topnav(self):
-        """Siauram langui (nuo 1080 px) viršutinė juosta glaudinama laipsniškai, kad tekstas niekada nesikirstų:
+        """Siauram langui (nuo 1180 px) viršutinė juosta glaudinama laipsniškai, kad tekstas niekada nesikirstų:
         1 - be versijos, 2 - profilis tik su avataru, 3 - siauresnės piliulės, 4 - be „OVERLAYS“ užrašo."""
         if not hasattr(self, "_topbar_w"):
             return
@@ -599,7 +604,7 @@ class ControlCenter(QMainWindow):
                              QSystemTrayIcon.MessageIcon.Information, 4000)
 
     def sizeHint(self):
-        return QSize(1320, 860)
+        return QSize(1400, 880)
 
     # ---- .lthlayout failo nutempimas ant lango ----
     def dragEnterEvent(self, e):

@@ -440,7 +440,7 @@ def test_top_navigation_shell(oapp, qapp):
     assert set(cc._nav) == {k for k, _ in NAV_MAIN}
     acts = [a.text() for a in cc.b_settings.menu().actions() if a.text()]
     assert len(acts) == len(NAV_MORE) + 1 and acts[-1].startswith("Quit")
-    assert "Setups" not in acts and "Stream" in acts and "appearance" in cc._nav
+    assert "Setups" not in acts and "Stream" not in acts and "stream" in cc._nav and "appearance" in cc._nav
     # Appearance apvestas, kol neatidarytas
     oapp.config.data.pop("seen_appearance", None)
     cc._nav["appearance"].setProperty("hl", True)

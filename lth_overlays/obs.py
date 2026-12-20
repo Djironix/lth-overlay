@@ -6,18 +6,31 @@ kuriuos OBS tuo metu prašo, todėl išjungtas OBS nieko nekainuoja. PNG išlaik
 
 URL:
   /                      sąrašas su nuorodomis
-  /w/<valdiklis>         vienas valdiklis (Browser Source dydis = valdiklio dydis)
+  /w/<valdiklis>         vienas valdiklis (Browser Source dydis = valdiklio dydis); ?fit=1 - talpinamas į langą
   /layout?screen=0       visas išdėstymas pagal monitorių (Browser Source = monitoriaus rezoliucija)
   /f/<valdiklis>.png     paskutinis kadras (have=<seq>: 204, jei nepasikeitė)
   /layout.json           valdiklių padėtys
+  /stream/<scene>        stream paketo scena (intro|starting|live|brb|outro), žr. data/stream/CONTRACT.md
+  /stream/assets/<f>     scenų failai; /stream/fonts/<f> šriftai; /stream/logo logotipas
+  /stream/state.json     būsena (long-poll ?v=<versija>); /stream/live.json žiūrovai, aukos...
+  /stream/program        vienas puslapis, pats sekantis sceną (OBS); /stream/studio naršyklės redaktorius
+  /stream/media/<scena>  scenos paveikslėlis / vaizdo įrašas (Range užklausos)
+POST (tik studijai: X-LTH-Studio: 1, Host / Origin - šis serveris, Content-Length, be CORS):
+  /stream/state.json     redaguojama būsena (JSON)
+  /stream/logo           logotipas (PNG / JPG / GIF / WEBP baitai)
+  /stream/media?scene=s  scenos medija (baitai; &clear=1 - pašalina)
+  /stream/devices        kamerų sąrašas iš puslapio {"cameras": [{id, name}]}
 """
 from __future__ import annotations
 
 import json
+import os
+import re
 import threading
 import time
+from concurrent.futures import TimeoutError as FutureTimeout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, Qt, QTimer
 
@@ -30,7 +43,7 @@ BLANK_PNG = bytes.fromhex(
     "a5f645400000000049454e44ae426082")  # 1x1 permatomas
 
 PAGE_ONE = """<!doctype html><html><head><meta charset="utf-8"><title>LTH %(title)s</title>
-<style>html,body{margin:0;background:transparent;overflow:hidden}img{display:block;image-rendering:auto}</style>
+<style>html,body{margin:0;background:transparent;overflow:hidden}img{display:block;image-rendering:auto}%(fit)s</style>
 </head><body><img id="i" alt=""><script>
 const name=%(name)s, iv=%(iv)d; let seq=-1, last=null; const img=document.getElementById('i');
 async function loop(){
@@ -79,6 +92,25 @@ layout();
 </script></body></html>"""
 
 
+CTYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
+          ".json": "application/json", ".css": "text/css; charset=utf-8", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+          ".png": "image/png", ".svg": "image/svg+xml", ".webp": "image/webp", ".gif": "image/gif",
+          ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf",
+          ".txt": "text/plain; charset=utf-8", ".md": "text/plain; charset=utf-8"}
+FIT_CSS = "html,body{width:100%;height:100%}img{width:100vw;height:100vh;object-fit:contain}"
+STREAM_SCENES = ("intro", "starting", "live", "brb", "outro")
+STREAM_PAGES = STREAM_SCENES + ("program", "studio")
+POST_LIMITS = {"state.json": 512 * 1024, "logo": 4 * 1024 * 1024, "devices": 64 * 1024}
+SEND_CHUNK = 64 * 1024
+DRAIN_MAX = 8 * 1024 * 1024
+_RANGE_RE = re.compile(r"bytes=(\d*)-(\d*)")
+STREAM_TITLES = {"intro": "Intro", "starting": "Starting soon", "live": "Live", "brb": "BRB", "outro": "Outro"}
+
+
+def ctype_for(path: str) -> str:
+    return CTYPES.get(os.path.splitext(path)[1].lower(), "application/octet-stream")
+
+
 def _index_html(server) -> str:
     rows = []
     for spec in WIDGETS:
@@ -86,13 +118,18 @@ def _index_html(server) -> str:
         rows.append(f'<tr><td>{spec.title}</td><td><a href="/w/{spec.name}?demo=1">{url}</a></td></tr>')
     screens = "".join(f'<li><a href="/layout?screen={i}&demo=1">{server.base_url()}/layout?screen={i}</a> '
                       f'({n}, {r[2]}x{r[3]})</li>' for i, (n, r) in enumerate(server.screens_info()))
+    scenes = (f'<tr><td><b>Program</b> (follows the app)</td><td><a href="/stream/program?demo=1">'
+              f'{server.base_url()}/stream/program</a></td></tr>')
+    scenes += "".join(f'<tr><td>{STREAM_TITLES[sc]}</td><td><a href="/stream/{sc}?demo=1">'
+                      f'{server.base_url()}/stream/{sc}</a></td></tr>' for sc in STREAM_SCENES)
     return ("<!doctype html><html><head><meta charset='utf-8'><title>LTH Overlays for OBS</title><style>"
             "body{font-family:system-ui,sans-serif;background:#15171c;color:#e7e7ea;margin:32px}"
             "a{color:#ecbe58}td{padding:4px 14px 4px 0}h1{font-size:20px}</style></head><body>"
             "<h1>LTH Overlays - OBS browser sources</h1>"
             "<p>In OBS add a <b>Browser</b> source and paste a URL. Add <code>?demo=1</code> to see sample data "
             "while iRacing is not running.</p><h2>Whole layout (one source per monitor)</h2><ul>"
-            f"{screens}</ul><h2>Single widgets</h2><table>{''.join(rows)}</table></body></html>")
+            f"{screens}</ul><h2>Stream scenes (1920x1080)</h2><table>{scenes}</table>"
+            f"<h2>Single widgets</h2><table>{''.join(rows)}</table></body></html>")
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -102,12 +139,14 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):  # tylus
         pass
 
-    def _send(self, code, body: bytes = b"", ctype="text/html; charset=utf-8", extra=None):
+    def _send(self, code, body: bytes = b"", ctype="text/html; charset=utf-8", extra=None, cors=True,
+              cache="no-store"):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Cache-Control", cache)
+        if cors:
+            self.send_header("Access-Control-Allow-Origin", "*")
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.end_headers()
@@ -121,6 +160,12 @@ class _Handler(BaseHTTPRequestHandler):
         demo = q.get("demo", ["0"])[0] == "1"
         path = u.path.rstrip("/") or "/"
         try:
+            if u.path.endswith("/") and path.startswith("/stream/") and path[len("/stream/"):] in STREAM_PAGES:
+                # santykiniai adresai (assets/..., ./state.json) turi skaičiuotis nuo /stream/, ne /stream/<scena>/
+                loc = path + (f"?{u.query}" if u.query else "")
+                return self._send(301, b"", "text/plain", {"Location": loc}, cors=False)
+            if path == "/stream" or path.startswith("/stream/"):
+                return self._stream(path, q)
             if path == "/":
                 return self._send(200, _index_html(obs).encode())
             if path.startswith("/f/") and path.endswith(".png"):
@@ -138,7 +183,8 @@ class _Handler(BaseHTTPRequestHandler):
                 if name not in BY_NAME:
                     return self._send(404, b"unknown widget", "text/plain")
                 html = PAGE_ONE % {"title": BY_NAME[name].title, "name": json.dumps(name),
-                                   "iv": obs.interval_ms(), "demo": "&demo=1" if demo else ""}
+                                   "iv": obs.interval_ms(), "demo": "&demo=1" if demo else "",
+                                   "fit": FIT_CSS if q.get("fit", ["0"])[0] == "1" else ""}
                 return self._send(200, html.encode())
             if path == "/layout":
                 scr = int(q.get("screen", ["0"])[0] or 0)
@@ -155,6 +201,247 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(500, str(e).encode(), "text/plain")
             except OSError:
                 pass
+
+
+    # ---- stream paketas (be CORS: puslapiai to paties origin, kiti tinklalapiai būsenos neperskaitys) ----
+    def _file(self, full, cache="no-cache"):
+        try:
+            with open(full, "rb") as fh:
+                data = fh.read()
+        except OSError:
+            return self._send(404, b"not found", "text/plain", cors=False)
+        return self._send(200, data, ctype_for(full), cors=False, cache=cache)
+
+    def _stream(self, path, q):
+        from .streampkg import DATA_DIR, FONTS_DIR, safe_file
+        pkg = getattr(self.obs.ctx, "stream", None)
+        rest = path[len("/stream/"):] if path.startswith("/stream/") else ""
+        if rest in STREAM_SCENES or rest == "program":
+            full = os.path.join(DATA_DIR, "scene.html")
+            if not os.path.isfile(full):
+                return self._send(503, b"stream scene files missing", "text/plain", cors=False)
+            return self._file(full)
+        if rest == "studio":
+            full = os.path.join(DATA_DIR, "studio.html")
+            if not os.path.isfile(full):
+                return self._send(404, b"not found", "text/plain", cors=False)
+            return self._file(full)
+        if rest.startswith("assets/") or rest.startswith("fonts/"):
+            base = DATA_DIR if rest.startswith("assets/") else FONTS_DIR
+            full = safe_file(base, unquote(rest.split("/", 1)[1]))
+            if full is None:
+                return self._send(404, b"not found", "text/plain", cors=False)
+            return self._file(full, "max-age=86400" if base == FONTS_DIR else "no-cache")
+        if pkg is None:
+            return self._send(404, b"not found", "text/plain", cors=False)
+        if rest == "logo":
+            return self._file(pkg.logo_file())
+        if rest.startswith("media/") and rest[len("media/"):] in STREAM_SCENES:
+            found = pkg.media_file(rest[len("media/"):])
+            if found is None:
+                return self._send(404, b"not found", "text/plain", cors=False)
+            return self._ranged(*found)
+        if rest == "state.json":
+            try:
+                have = int(q.get("v", ["-1"])[0] or -1)
+            except ValueError:
+                have = -1
+            v, body = pkg.wait_state(have)
+            hdr = {"X-Version": str(v)}
+            if body is None:
+                return self._send(204, extra=hdr, cors=False)
+            return self._send(200, body, "application/json", hdr, cors=False)
+        if rest == "live.json":
+            pkg.touch_live()
+            return self._send(200, json.dumps(pkg.live_info(), ensure_ascii=False).encode("utf-8"),
+                              "application/json", cors=False)
+        return self._send(404, b"not found", "text/plain", cors=False)
+
+
+    def _ranged(self, full, ctype):
+        """Failas dalimis, su Range palaikymu (vaizdo įrašams: Chromium prašo dalimis ir sukasi ratu)."""
+        try:
+            fh = open(full, "rb")
+        except OSError:
+            return self._send(404, b"not found", "text/plain", cors=False)
+        with fh:
+            size = os.fstat(fh.fileno()).st_size
+            start, end, code = 0, size - 1, 200
+            rng = (self.headers.get("Range") or "").strip()
+            if rng:
+                m = _RANGE_RE.fullmatch(rng)
+                a, b = (m.group(1), m.group(2)) if m else ("", "")
+                if a:
+                    start = int(a)
+                    if b and int(b) < start:
+                        return self._range_bad(size)
+                    end = min(int(b), size - 1) if b else size - 1
+                elif b and int(b) > 0:  # bytes=-N: paskutiniai N
+                    start = max(0, size - int(b))
+                else:
+                    return self._range_bad(size)
+                if start >= size:
+                    return self._range_bad(size)
+                code = 206
+            length = end - start + 1 if size else 0
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(length))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Cache-Control", "no-cache")
+            if code == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.end_headers()
+            fh.seek(start)
+            left = length
+            while left > 0:
+                chunk = fh.read(min(SEND_CHUNK, left))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                left -= len(chunk)
+        return None
+
+    def _range_bad(self, size):
+        return self._send(416, b"", "text/plain", {"Content-Range": f"bytes */{size}", "Accept-Ranges": "bytes"},
+                          cors=False)
+
+    # ---- POST: tik studijai (serveris 127.0.0.1, bet bet kuris tinklalapis gali bandyti siųsti) ----
+    def _json(self, code, obj):
+        self.close_connection = True
+        if code >= 400:
+            self._drain()
+        return self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json", cors=False)
+
+    def _guard(self, limit: int, allow_json_ct: bool = False):
+        """None - galima skaityti kūną, kitaip (kodas, klaida). Kūno ilgis - self._len."""
+        port = self.server.server_address[1]
+        studio = self.headers.get("X-LTH-Studio") == "1"
+        if not studio and not (allow_json_ct and (self.headers.get("Content-Type") or "").split(";")[0].strip()
+                               .lower() == "application/json"):
+            return 403, "Missing X-LTH-Studio header"
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+            return 403, "Wrong Host"
+        origin = self.headers.get("Origin")
+        if origin is not None and origin.strip().lower() not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"):
+            return 403, "Wrong Origin"
+        if self.headers.get("Transfer-Encoding"):
+            return 411, "Content-Length required"
+        raw = self.headers.get("Content-Length")
+        try:
+            n = int(raw)
+        except (TypeError, ValueError):
+            return 411, "Content-Length required"
+        if n < 0:
+            return 400, "Bad Content-Length"
+        if n > limit:
+            return 413, "Too big"
+        self._len = n
+        return None
+
+    def _read(self, n: int) -> bytes:
+        n = min(n, self._unread)
+        data = self.rfile.read(n) if n > 0 else b""
+        self._unread -= len(data)
+        return data
+
+    def _body(self) -> bytes:
+        data = self._read(self._len)
+        if len(data) != self._len:
+            raise ConnectionResetError("short body")
+        return data
+
+    def _drain(self):
+        """Atmestas nedidelis kūnas perskaitomas, kad klientas spėtų gauti atsakymą (be TCP RST)."""
+        left = getattr(self, "_unread", 0)
+        if not 0 < left <= DRAIN_MAX:
+            return
+        try:
+            self.connection.settimeout(3)
+            while left > 0:
+                chunk = self.rfile.read(min(SEND_CHUNK, left))
+                if not chunk:
+                    break
+                left -= len(chunk)
+        except OSError:
+            pass
+        self._unread = 0
+
+    def do_OPTIONS(self):  # noqa: N802 - jokio CORS leidimo
+        self.close_connection = True
+        self._send(405, b"", "text/plain", {"Allow": "GET, POST"}, cors=False)
+
+    def do_POST(self):  # noqa: N802
+        u = urlparse(self.path)
+        q = parse_qs(u.query)
+        path = u.path.rstrip("/")
+        rest = path[len("/stream/"):] if path.startswith("/stream/") else None
+        pkg = getattr(self.obs.ctx, "stream", None)
+        try:
+            self._unread = max(0, int(self.headers.get("Content-Length") or 0))
+        except ValueError:
+            self._unread = 0
+        try:
+            if pkg is None or rest not in ("state.json", "logo", "devices", "media"):
+                return self._json(404, {"ok": False, "error": "Not found"})
+            limit = POST_LIMITS.get(rest)
+            if rest == "media":
+                from .streampkg import MEDIA_MAX
+                limit = MEDIA_MAX
+            bad = self._guard(limit, allow_json_ct=rest == "devices")
+            if bad:
+                return self._json(bad[0], {"ok": False, "error": bad[1]})
+            if rest == "media":
+                return self._post_media(pkg, q)
+            body = self._body()
+            if rest == "logo":
+                from .streampkg import UploadError
+                try:
+                    value = pkg.call_in_gui(lambda: pkg.set_logo_bytes(body))
+                except UploadError as e:
+                    return self._json(e.code, {"ok": False, "error": str(e)})
+                return self._json(200, {"ok": True, "logo": value})
+            try:
+                data = json.loads(body.decode("utf-8"), parse_constant=_no_constant)
+            except (UnicodeDecodeError, ValueError):
+                return self._json(400, {"ok": False, "error": "Bad JSON"})
+            try:
+                if rest == "devices":
+                    n = pkg.call_in_gui(lambda: pkg.set_cameras(data))
+                    return self._json(200, {"ok": True, "cameras": n})
+                v = pkg.call_in_gui(lambda: pkg.apply_studio(data))
+            except ValueError as e:
+                return self._json(400, {"ok": False, "error": str(e)})
+            return self._json(200, {"ok": True, "version": v})
+        except FutureTimeout:
+            return self._json(503, {"ok": False, "error": "App is busy"})
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+        except Exception as e:  # noqa: BLE001
+            try:
+                self._json(500, {"ok": False, "error": str(e)})
+            except OSError:
+                pass
+
+    def _post_media(self, pkg, q):
+        from .streampkg import UploadError
+        scene = q.get("scene", [""])[0]
+        if scene not in STREAM_SCENES:
+            return self._json(400, {"ok": False, "error": "Unknown screen"})
+        if q.get("clear", ["0"])[0] == "1":
+            self._body()
+            pkg.call_in_gui(lambda: pkg.clear_media(scene))
+            return self._json(200, {"ok": True, "media": None})
+        try:
+            entry = pkg.store_media(scene, self._read, self._len)
+        except UploadError as e:
+            return self._json(e.code, {"ok": False, "error": str(e)})
+        return self._json(200, {"ok": True, "media": entry})
+
+
+def _no_constant(name):
+    raise ValueError(f"{name} is not allowed")
 
 
 class ObsServer(QObject):

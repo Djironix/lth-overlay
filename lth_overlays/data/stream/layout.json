@@ -1,0 +1,11 @@
+{
+  "canvas": [1920, 1080],
+  "camera": {"s": [384, 216], "m": [480, 270], "l": [640, 360], "margin": 40},
+  "scenes": {
+    "starting": {"game": [560, 300, 800, 450]},
+    "brb": {"game": [560, 300, 800, 450]},
+    "live": {"game": null},
+    "intro": {"game": null},
+    "outro": {"game": null}
+  }
+}

@@ -1,4 +1,4 @@
-LTH Overlays 0.7.8
+LTH Overlays 0.8.0
 ==================
 
 In-house iRacing overlays for the LTH community. 35 widgets, all set up from one Control
@@ -7,6 +7,20 @@ Sectors, Session, Race engineer, Flags, Radar, Overtake alert, Rejoin indicator,
 Pit helper, Pit commands, Pit window, Incidents, Stint, Formation, Radio, Fuel, Dash,
 Inputs, G-force, Tyres, Car setting changes, Engine warnings, Track map, Flat track map,
 Weather, Rain Master, Garage cover, Stream chat, Connection and Performance.
+
+New in 0.8.0
+------------
+- New Stream tab: a full stream graphics package for OBS. Intro, Starting soon, Live, BRB and
+  Outro screens in 68 animated themes (3D circuits, dashboards, motorsport, mood and ambient).
+- Studio: press "Open studio" and edit every screen in your browser. Click anything to move,
+  resize or recolour it, add your own text, pick fonts and colours, upload your logo.
+- Your own intro / outro: upload an image or a video (with sound) for any screen.
+- Streamlabs: paste the Alert Box link and the alerts show on screen; chat box or the Stream
+  chat widget can be placed anywhere. Viewers, last donation, top donor and follows in the
+  info bar (Streamlabs socket token, Twitch viewers).
+- OBS: only two sources needed, your screen and the LTH browser source. "Start OBS" opens OBS
+  with the camera allowed, "Set up in OBS" creates the scene, and switching screens in the
+  Stream tab moves your screen capture into place. The camera can be shown by LTH itself.
 
 New in 0.7.8
 ------------

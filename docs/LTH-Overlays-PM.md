@@ -1,6 +1,6 @@
 # LTH Overlays — produkto ir darbų planas (handoff)
 
-Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.7.8** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
+Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.0** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
 
 ---
 
@@ -27,6 +27,14 @@ Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.7.8** · Toliau: Windows pati
    - Antivirusams draugiškai: jokio PyInstaller one-file, UPX, klaviatūros hook'ų, admin teisių ar kodo atsisiuntimo.
 
 ---
+
+## v0.8.0 — Stream paketas (2026-12-21)
+- `lth_overlays/data/stream/`: scene.html + engine.js (68 temos themes.js, 2D canvas + WebGL scene3d.js/lth3d.js),
+  studio.html (naršyklės redaktorius), CONTRACT.md (būsena, maršrutai, POST). /stream/program seka state.scene.
+- `streampkg.py` (būsena, long-poll, Streamlabs socket, logo/media įkėlimai), `obsws.py` (OBS websocket v5,
+  vienos scenos „LTH Stream“ setup: LTH Screen + LTH Camera + LTH Graphics, sinchronizacija pagal sceną),
+  `obslaunch.py` (OBS su --enable-media-stream), `wsclient.py`. POST apsauga: X-LTH-Studio, Host/Origin.
+- Nepatikrinta su tikru OBS/Windows: monitor_capture numatytieji, kamera per --enable-media-stream, 3D greitis.
 
 ## v0.7.8 — Šymkos feedback
 - Radar style "led" (`_paint_led_tiles`). Frame: `CarIdxTrackSurfaceMaterial`, `PlayerState.surface`.

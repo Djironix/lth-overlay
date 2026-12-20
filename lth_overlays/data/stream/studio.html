@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LTH Stream studio</title>
+<meta name="claude:search" content="Stream graphics studio for sim racing streamers: pick one of many animated themes and edit the intro, starting soon, live, be right back and outro screens directly on a 1920x1080 preview. Drag, resize and recolour every element, add text, set the camera. Dark editor with a theme gallery and property panel, like a small design tool.">
+<style>
+:root{color-scheme:dark;--bg:#0b0c0f;--p:#14161b;--p2:#1b1e24;--line:#262a32;--ink:#eef0f3;--dim:#8b909b;--gold:#f2b632;--blue:#4da3ff}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,Segoe UI,sans-serif;overflow-x:clip}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+</style></head><body>
+<style>
+header{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap;position:sticky;top:0;background:var(--bg);z-index:5}
+header img{height:26px}
+header h1{font-size:18px;margin:0 8px 0 0;font-weight:700}
+.tabs{display:flex;gap:4px;flex-wrap:wrap}
+.tabs button,.tb{border:1px solid var(--line);background:var(--p2);border-radius:999px;padding:7px 14px;min-height:36px}
+.tabs button.on{background:var(--gold);color:#111;border-color:var(--gold);font-weight:700}
+.sp{flex:1}
+.tb.on{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}
+.tb:disabled{opacity:.4;cursor:default}
+</style>
+<header>
+  <img id="hlogo" alt="LTH"><h1>Stream studio</h1>
+  <div class="tabs" id="scenes"></div>
+  <span class="sp"></span>
+  <span class="note" id="saved"></span>
+  <button class="tb" id="undo" title="Undo (Ctrl+Z)">Undo</button>
+  <button class="tb" id="redo" title="Redo (Ctrl+Y)">Redo</button>
+  <button class="tb on" id="edit" title="Switch between editing and a clean preview">Edit</button>
+</header>
+<style>
+.app{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:14px;padding:14px;max-width:1900px;margin:0 auto}
+@media(max-width:1050px){.app{grid-template-columns:minmax(0,1fr)}}
+.stage{background:var(--p);border:1px solid var(--line);border-radius:12px;padding:12px;align-self:start}
+.screen{position:relative;width:100%;aspect-ratio:16/9;overflow:hidden;border-radius:6px;background:#000}
+.screen iframe{position:absolute;left:0;top:0;width:1920px;height:1080px;border:0;transform-origin:0 0}
+.layers{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;align-items:center}
+.layers button{border:1px solid var(--line);background:var(--p2);border-radius:8px;padding:6px 10px;min-height:34px}
+.layers button.hid{opacity:.45;text-decoration:line-through}
+.layers button.on{border-color:var(--blue);background:#17304d}
+.layers .add{border-style:dashed;color:var(--gold)}
+.hint{color:var(--dim);font-size:12.5px;margin-top:8px}
+.note{color:var(--dim);font-size:12.5px}
+</style>
+<div class="app">
+<section class="stage">
+  <div class="screen" id="screen"><iframe id="sc" title="Scene"></iframe></div>
+  <div class="layers" id="layers"></div>
+  <div class="hint">Click anything on the screen to edit it. Drag to move, pull a corner to resize (Shift: free size for frames). It snaps to the centre and edges; hold Alt to place freely. Arrow keys nudge, Delete hides. The preview shows sample data.</div>
+</section>
+<style>
+aside{background:var(--p);border:1px solid var(--line);border-radius:12px;align-self:start;position:sticky;top:76px;max-height:calc(100vh - 90px);display:flex;flex-direction:column}
+.ptabs{display:flex;border-bottom:1px solid var(--line);overflow-x:auto;flex:none}
+.ptabs button{flex:1;border:0;background:none;padding:12px 8px;color:var(--dim);border-bottom:2px solid transparent;min-height:44px;white-space:nowrap}
+.ptabs button.on{color:var(--ink);border-bottom-color:var(--gold);font-weight:600}
+.pane{padding:14px;overflow-y:auto;display:none}
+.pane.on{display:block}
+h3{font-size:13px;margin:16px 0 8px;color:var(--dim);font-weight:600}
+h3:first-child{margin-top:0}
+.row{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
+.row>label{width:96px;color:var(--dim);font-size:13px;flex:none}
+.row>label.sw{width:auto;color:var(--ink);font-size:14px}
+.row>.f{flex:1;display:flex;gap:6px;align-items:center}
+input[type=text],input[type=number],select{background:#0f1115;border:1px solid var(--line);border-radius:7px;padding:7px 9px;font-size:16px;width:100%;min-height:36px}
+input[type=number]{width:88px}
+input[type=range]{flex:1;accent-color:var(--gold)}
+input[type=color]{width:40px;height:34px;border:1px solid var(--line);border-radius:7px;background:none;padding:2px;flex:none}
+.x{border:1px solid var(--line);background:var(--p2);border-radius:7px;padding:6px 10px;min-height:34px}
+.x.red{color:#ff7b7b}
+.sw{display:inline-flex;align-items:center;gap:8px;cursor:pointer}
+.sw input{width:18px;height:18px;accent-color:var(--gold)}
+.val{color:var(--dim);font-size:12.5px;width:44px;text-align:right;flex:none}
+.empty{color:var(--dim);padding:6px 0 12px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.chips button{border:1px solid var(--line);background:var(--p2);border-radius:999px;padding:5px 12px;min-height:32px}
+.chips button.on{background:var(--gold);color:#111;border-color:var(--gold);font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.grid button{border:2px solid transparent;background:none;padding:0;border-radius:8px;text-align:left}
+.grid button.on{border-color:var(--gold)}
+.grid img{width:100%;display:block;border-radius:6px;aspect-ratio:16/9;object-fit:cover;background:#111}
+.grid span{display:block;font-size:12px;color:var(--dim);padding:4px 2px 2px}
+.grid button.on span{color:var(--ink)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:var(--p2);padding:7px 12px;min-height:34px}
+.seg button.on{background:var(--gold);color:#111;font-weight:600}
+.file{display:none}
+.mrow{border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:10px}
+.mrow h4{margin:0 0 8px;font-size:14px}
+</style>
+<aside>
+  <div class="ptabs" id="ptabs">
+    <button data-p="el" class="on">Element</button><button data-p="th">Theme</button><button data-p="co">Colours</button>
+    <button data-p="tx">Content</button><button data-p="me">Media</button><button data-p="ca">Camera</button>
+  </div>
+  <div class="pane on" id="p-el"></div>
+  <div class="pane" id="p-th"><div class="chips" id="cats"></div><div class="grid" id="grid"></div></div>
+  <div class="pane" id="p-co"></div>
+  <div class="pane" id="p-tx"></div>
+  <div class="pane" id="p-me"></div>
+  <div class="pane" id="p-ca"></div>
+</aside>
+</div>
+<script>
+{
+  const $ = (i) => document.getElementById(i);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  const SCENES = [["intro", "Intro"], ["starting", "Starting soon"], ["live", "Live"], ["brb", "BRB"], ["outro", "Outro"]];
+  const KEY = "lth-stream-studio-v1";
+  // served by the app at /stream/studio: load and save the real settings; otherwise a stand-alone demo
+  const APP = /\/stream\/studio$/.test(location.pathname);
+  const fr = $("sc"), screen = $("screen");
+  let api = null, S = null, editing = true, sel = null, pane = "el", cat = "All", view = "starting";
+  const undo = [], redo = [];
+  fr.src = APP ? "starting?demo=1" : "scene.html?demo=1&scene=starting&logo=lth-logo.png";
+  $("hlogo").src = APP ? "logo" : "lth-logo.png";
+
+  // ---------------------------------------------------------------- state
+  let saveTimer = 0, saving = false, dirty = false, version = -1;
+  const mine = new Set();
+  function status(t) { $("saved").textContent = t; }
+  function save() {
+    if (!APP) { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* storage not available */ } return; }
+    dirty = true; status("Saving…");
+    clearTimeout(saveTimer); saveTimer = setTimeout(push, 250);
+  }
+  async function push() {
+    if (saving) { saveTimer = setTimeout(push, 150); return; }
+    saving = true; dirty = false;
+    try {
+      const r = await fetch("state.json", {method: "POST", headers: {"Content-Type": "application/json", "X-LTH-Studio": "1"}, body: JSON.stringify(S)});
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) throw new Error(j.error || r.status);
+      if (j.version != null) { mine.add(+j.version); version = Math.max(version, +j.version); }
+      status(dirty ? "Saving…" : "Saved");
+    } catch (e) { status("Not saved: is LTH Overlays running?"); dirty = true; }
+    saving = false;
+  }
+  async function follow() {  // pick up changes made in the app (countdown, on-air screen, ...)
+    for (;;) {
+      try {
+        const r = await fetch(`state.json?v=${version}`, {cache: "no-store"});
+        if (r.status === 200) {
+          const v = +(r.headers.get("X-Version") || -1), st = await r.json();
+          version = v;
+          if (!mine.has(v) && !dirty && !saving && api) { S = st; api.replace(S); renderAll(); }
+          mine.delete(v);
+        }
+      } catch (e) { await new Promise((ok) => setTimeout(ok, 2000)); }
+    }
+  }
+  function load() { try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { return null; } }
+  function remember() { undo.push(JSON.stringify(S)); if (undo.length > 150) undo.shift(); redo.length = 0; buttons(); }
+  function apply() { if (!api) return; api.replace(S); save(); buttons(); layers(); if (pane === "el") paneEl(); }
+  function change(fn) { remember(); fn(S); apply(); }
+  let typing = null;
+  function changeTyping(fn) {  // text fields, sliders and colour pickers: one undo step per burst
+    if (!typing) remember();
+    clearTimeout(typing); typing = setTimeout(() => { typing = null; }, 700);
+    fn(S); api.replace(S); save(); layers();
+  }
+  function buttons() { $("undo").disabled = !undo.length; $("redo").disabled = !redo.length; }
+  function restore(json) { S = JSON.parse(json); sel = api.selected; api.replace(S); save(); buttons(); renderAll(); }
+  function doUndo() { if (!undo.length || !api) return; redo.push(JSON.stringify(S)); restore(undo.pop()); }
+  function doRedo() { if (!redo.length || !api) return; undo.push(JSON.stringify(S)); restore(redo.pop()); }
+  const scene = () => view;
+  const L = (id) => (((S.layout || {})[scene()] || {})[id]) || {};
+  function setL(id, patch) {
+    S.layout = S.layout || {};
+    const sl = (S.layout[scene()] = S.layout[scene()] || {});
+    sl[id] = Object.assign({}, sl[id] || {}, patch);
+    for (const k in sl[id]) if (sl[id][k] === null) delete sl[id][k];
+  }
+  const ST = (id) => (S.style || {})[id] || {};
+  function setST(id, patch) {
+    S.style = S.style || {};
+    S.style[id] = Object.assign({}, S.style[id] || {}, patch);
+    for (const k in S.style[id]) if (S.style[id][k] === "" || S.style[id][k] == null) delete S.style[id][k];
+  }
+
+  // ---------------------------------------------------------------- stage
+  function fit() { fr.style.transform = `scale(${screen.clientWidth / 1920})`; }
+  new ResizeObserver(fit).observe(screen);
+  fr.addEventListener("load", async () => {
+    api = fr.contentWindow.LTH_STREAM;
+    if (APP) {
+      try {
+        const r = await fetch("state.json", {cache: "no-store"});
+        version = +(r.headers.get("X-Version") || -1);
+        S = await r.json();
+        status("Saved");
+      } catch (e) { S = clone(api.state); status("Not connected to LTH Overlays"); }
+      follow();
+    } else {
+      const saved = load();
+      S = saved && saved.brand && saved.texts ? saved : clone(api.state);
+      if (!saved || !themes().some((t) => t.id === S.theme)) S.theme = "night3d-gold";
+      S.countdown = {end_ms: Date.now() + 5 * 60000};
+    }
+    if (!themes().some((t) => t.id === S.theme)) S.theme = (themes()[0] || {}).id;
+    view = ["intro", "starting", "live", "brb", "outro"].includes(S.scene) ? S.scene : "starting";
+    api.hook = onScene;
+    api.setScene(view, false);
+    api.replace(S);
+    api.setEdit(editing);
+    renderAll();
+  });
+  function onScene(e) {
+    if (e.type === "select") { sel = e.id; if (sel && pane !== "el") showPane("el"); else if (pane === "el") paneEl(); layers(); }
+    else if (e.type === "change") { remember(); S = clone(api.state); save(); layers(); if (pane === "el") paneEl(); }
+    else if (e.type === "undo") doUndo();
+    else if (e.type === "redo") doRedo();
+    else if (e.type === "delete") delEl(e.id);
+    else if (e.type === "edit-text") { sel = e.id; showPane("el"); const t = $("f-text"); if (t) { t.focus(); t.select(); } }
+  }
+  function renderAll() { sceneTabs(); layers(); gallery(); paneEl(); if (pane === "co") paneCo(); if (pane === "tx") paneTx(); if (pane === "ca") paneCa(); if (pane === "me") paneMe(); }
+  function sceneTabs() {
+    $("scenes").innerHTML = SCENES.map(([k, t]) => `<button data-k="${k}" class="${k === scene() ? "on" : ""}">${t}</button>`).join("");
+  }
+  $("scenes").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b || !api) return;
+    view = b.dataset.k; sel = null;
+    if (!APP) { S.scene = view; save(); }  // in the app the on-air screen is switched from the Stream tab
+    api.setScene(view, !editing); sceneTabs(); layers(); paneEl(); if (pane === "me") paneMe();
+  });
+  function setEditing(on) {
+    editing = on; $("edit").classList.toggle("on", on); $("edit").textContent = on ? "Edit" : "Preview";
+    if (api) api.setEdit(on);
+    if (!on) sel = null;
+    layers(); paneEl();
+  }
+  $("edit").addEventListener("click", () => setEditing(!editing));
+  $("undo").addEventListener("click", doUndo);
+  $("redo").addEventListener("click", doRedo);
+  document.addEventListener("keydown", (e) => {
+    if (e.target.matches("input,select,textarea")) return;
+    if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)) { e.preventDefault(); (e.key.toLowerCase() === "y" || e.shiftKey ? doRedo : doUndo)(); }
+  });
+  function layers() {
+    if (!api) return;
+    $("layers").innerHTML = api.elements().map((x) => `<button data-id="${esc(x.id)}" class="${x.hidden ? "hid " : ""}${x.id === sel ? "on" : ""}">${esc(x.name)}</button>`).join("") +
+      '<button class="add" id="addText">+ Text</button>';
+  }
+  $("layers").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b || !api) return;
+    if (b.id === "addText") { addText(); return; }
+    if (!editing) setEditing(true);
+    api.select(b.dataset.id);
+  });
+  function addText() {
+    const id = "t" + Date.now().toString(36);
+    change((s) => {
+      s.custom = s.custom || {}; (s.custom[scene()] = s.custom[scene()] || []).push({id, text: "Your text"});
+      s.layout = s.layout || {}; (s.layout[scene()] = s.layout[scene()] || {})[id] = {x: 960, y: 540};
+    });
+    if (!editing) setEditing(true);
+    api.select(id);
+    const t = $("f-text"); if (t) { t.focus(); t.select(); }
+  }
+  function delEl(id) {
+    const cs = ((S.custom || {})[scene()] || []);
+    if (cs.some((c) => c.id === id)) {
+      change((s) => {
+        s.custom[scene()] = s.custom[scene()].filter((c) => c.id !== id);
+        if (s.layout && s.layout[scene()]) delete s.layout[scene()][id];
+        if (s.style) delete s.style[id];
+      });
+      api.select(null);
+    } else change(() => setL(id, {hidden: true}));
+  }
+
+  // ---------------------------------------------------------------- element pane
+  const TEXT_OF = {
+    title: ["Title", (s) => s.brand.title, (s, v) => { s.brand.title = v; }],
+    brand: ["Title", (s) => s.brand.title, (s, v) => { s.brand.title = v; }],
+    bug: ["Title", (s) => s.brand.title, (s, v) => { s.brand.title = v; }],
+    sub: ["Text", (s) => s.brand.subtitle, (s, v) => { s.brand.subtitle = v; }],
+    msg: ["Text", (s) => s.texts.intro, (s, v) => { s.texts.intro = v; }],
+    cam: ["Name tag", (s) => s.camera.name, (s, v) => { s.camera.name = v; }],
+  };
+  function textOf(id) {
+    if (TEXT_OF[id]) return TEXT_OF[id];
+    if (id === "headline") {
+      const k = scene() === "brb" ? "brb" : scene() === "outro" ? "outro" : "starting";
+      return ["Text", (s) => s.texts[k], (s, v) => { s.texts[k] = v; }];
+    }
+    const cs = ((S.custom || {})[scene()] || []), i = cs.findIndex((c) => c.id === id);
+    if (i >= 0) return ["Text", (s) => s.custom[scene()][i].text, (s, v) => { s.custom[scene()][i].text = v; }];
+    return null;
+  }
+  const PANEL = ["bar", "bug", "cam"];
+  function colorRow(lbl, key, id, def) {
+    const v = ST(id)[key] || "";
+    return `<div class="row"><label>${lbl}</label><div class="f"><input type="color" data-st="${key}" value="${esc(v || def)}">` +
+      `<span class="note">${v ? esc(v) : "from theme"}</span><span class="sp"></span>${v ? `<button class="x" data-clr="${key}">Use theme</button>` : ""}</div></div>`;
+  }
+  function frameRect(id) {
+    const el = fr.contentWindow.document.querySelector(`[data-el="${id}"]`);
+    if (el) return [parseInt(el.style.left, 10), parseInt(el.style.top, 10), parseInt(el.style.width, 10), parseInt(el.style.height, 10)];
+    return L(id).rect || (id === "cam" ? [1400, 770, 480, 270] : [560, 300, 800, 450]);
+  }
+  function paneEl() {
+    const p = $("p-el");
+    if (!api) return;
+    if (!sel) {
+      p.innerHTML = `<div class="empty">${editing ? "Click anything on the screen, or pick it under the preview." : "Turn on Edit to change the layout."}</div>` +
+        `<h3>This screen</h3><div class="row"><button class="x" id="resetScene">Reset this screen's layout</button></div>`;
+      $("resetScene").onclick = () => change((s) => { if (s.layout) delete s.layout[scene()]; });
+      return;
+    }
+    const pal = curPal(), o = L(sel), st = ST(sel), frame = sel === "cam" || sel === "game";
+    const tx = textOf(sel);
+    const info = api.elements().find((x) => x.id === sel) || {};
+    let h = `<h3>${esc(api.elementName(sel))}</h3>`;
+    h += `<div class="row"><label>Show</label><div class="f"><label class="sw"><input type="checkbox" id="f-show" ${info.hidden ? "" : "checked"}> on this screen</label></div></div>`;
+    if (tx) h += `<div class="row"><label>${tx[0]}</label><div class="f"><input type="text" id="f-text" value="${esc(tx[1](S) || "")}"></div></div>`;
+    if (frame) {
+      const r = frameRect(sel);
+      h += `<div class="row"><label>Position</label><div class="f"><input type="number" id="f-x" value="${r[0]}" aria-label="X"><input type="number" id="f-y" value="${r[1]}" aria-label="Y"></div></div>` +
+        `<div class="row"><label>Size</label><div class="f"><input type="number" id="f-w" value="${r[2]}" aria-label="Width"><input type="number" id="f-h" value="${r[3]}" aria-label="Height"><span class="note">16:9</span></div></div>`;
+    } else {
+      const s = +o.s || 1;
+      h += `<div class="row"><label>Size</label><div class="f"><input type="range" id="f-s" min="20" max="400" value="${Math.round(s * 100)}"><span class="val" id="f-sv">${Math.round(s * 100)}%</span></div></div>`;
+      if (sel !== "bar") h += `<div class="row"><label>Position</label><div class="f"><input type="number" id="f-x" value="${o.x != null ? o.x : ""}" placeholder="auto" aria-label="X"><input type="number" id="f-y" value="${o.y != null ? o.y : ""}" placeholder="auto" aria-label="Y"></div></div>`;
+    }
+    if (sel === "socials") {
+      const d = ST("socials").dir === "col" ? "col" : "row";
+      h += `<div class="row"><label>Direction</label><div class="f"><div class="seg" id="f-dir"><button data-v="row" class="${d === "row" ? "on" : ""}">In a row</button><button data-v="col" class="${d === "col" ? "on" : ""}">Stacked</button></div></div></div>`;
+    }
+    if (sel === "bar") {
+      const b = S.bar || {}, items = b.items || [];
+      h += "<h3>Shows</h3>" + `<div class="row"><label class="sw"><input type="checkbox" data-bb="brand" ${b.brand === false ? "" : "checked"}> Logo and title</label></div>` +
+        IT.map(([k, n]) => `<div class="row"><label class="sw"><input type="checkbox" data-bi="${k}" ${items.includes(k) ? "checked" : ""}> ${n}</label></div>`).join("") +
+        `<div class="row"><label class="sw"><input type="checkbox" data-bb="socials" ${b.socials === true || (b.socials == null && !items.length) ? "checked" : ""}> Socials</label></div>`;
+    }
+    h += "<h3>Look</h3>";
+    if (sel !== "game") {
+      h += `<div class="row"><label>Font</label><div class="f"><select id="f-font"><option value="">Theme font</option>` +
+        api.fonts().map((f) => `<option ${st.font === f ? "selected" : ""}>${esc(f)}</option>`).join("") + "</select></div></div>";
+    }
+    h += colorRow("Text", "color", sel, pal.fg) + colorRow(frame ? "Frame" : "Accent", "accent", sel, pal.accent);
+    if (PANEL.includes(sel)) {
+      h += colorRow("Panel", "panel", sel, pal.bg);
+      const pa = st.panelA != null ? +st.panelA : 0.82;
+      h += `<div class="row"><label>Panel opacity</label><div class="f"><input type="range" id="f-pa" min="0" max="100" value="${Math.round(pa * 100)}"><span class="val">${Math.round(pa * 100)}%</span></div></div>`;
+    }
+    const op = st.opacity != null ? +st.opacity : 1;
+    h += `<div class="row"><label>Opacity</label><div class="f"><input type="range" id="f-op" min="10" max="100" value="${Math.round(op * 100)}"><span class="val">${Math.round(op * 100)}%</span></div></div>`;
+    h += `<div class="row" style="margin-top:14px"><button class="x" id="f-rp">Reset position</button><button class="x" id="f-rs">Reset look</button>` +
+      (info.custom ? '<button class="x red" id="f-del">Delete</button>' : "") + "</div>";
+    p.innerHTML = h;
+
+    $("f-show").onchange = (e) => change(() => {
+      if (sel === "bar") { S.bar.show = true; setL("bar", {hidden: !e.target.checked}); }
+      else if (sel === "cam") { S.camera.show = true; setL("cam", {hidden: !e.target.checked}); }
+      else setL(sel, {hidden: !e.target.checked});
+    });
+    if (tx) $("f-text").oninput = (e) => changeTyping((s) => tx[2](s, e.target.value));
+    if (frame) {
+      const upd = (k) => (e) => {
+        const r = frameRect(sel).slice(), v = Math.round(+e.target.value || 0);
+        if (k < 2) r[k] = v;
+        else if (k === 2) { r[2] = Math.max(160, v); r[3] = Math.round(r[2] * 9 / 16); }
+        else { r[3] = Math.max(90, v); r[2] = Math.round(r[3] * 16 / 9); }
+        change(() => setL(sel, {rect: r}));
+      };
+      $("f-x").onchange = upd(0); $("f-y").onchange = upd(1); $("f-w").onchange = upd(2); $("f-h").onchange = upd(3);
+    } else {
+      $("f-s").oninput = (e) => { $("f-sv").textContent = e.target.value + "%"; changeTyping(() => setL(sel, {s: +e.target.value / 100})); };
+      if ($("f-x")) {
+        $("f-x").onchange = (e) => change(() => setL(sel, {x: e.target.value === "" ? null : Math.round(+e.target.value)}));
+        $("f-y").onchange = (e) => change(() => setL(sel, {y: e.target.value === "" ? null : Math.round(+e.target.value)}));
+      }
+    }
+    if ($("f-font")) $("f-font").onchange = (e) => change(() => setST(sel, {font: e.target.value}));
+    if ($("f-dir")) $("f-dir").onclick = (e) => { const b = e.target.closest("button"); if (b) change(() => setST("socials", {dir: b.dataset.v === "col" ? "col" : ""})); };
+    p.querySelectorAll("[data-bb]").forEach((c) => { c.onchange = () => change((s) => { s.bar = s.bar || {}; s.bar[c.dataset.bb] = c.checked; }); });
+    p.querySelectorAll("[data-bi]").forEach((c) => {
+      c.onchange = () => change((s) => {
+        const set = new Set(s.bar.items || []);
+        if (c.checked) set.add(c.dataset.bi); else set.delete(c.dataset.bi);
+        s.bar.items = IT.map(([k]) => k).filter((k) => set.has(k));
+      });
+    });
+    p.querySelectorAll("input[data-st]").forEach((inp) => {
+      inp.oninput = (e) => changeTyping(() => setST(sel, {[inp.dataset.st]: e.target.value}));
+      inp.onchange = () => paneEl();
+    });
+    p.querySelectorAll("[data-clr]").forEach((b) => { b.onclick = () => change(() => setST(sel, {[b.dataset.clr]: ""})); });
+    if ($("f-pa")) $("f-pa").oninput = (e) => { e.target.nextElementSibling.textContent = e.target.value + "%"; changeTyping(() => setST(sel, {panelA: +e.target.value / 100})); };
+    $("f-op").oninput = (e) => { e.target.nextElementSibling.textContent = e.target.value + "%"; changeTyping(() => setST(sel, {opacity: +e.target.value / 100})); };
+    $("f-rp").onclick = () => change(() => {
+      const keep = L(sel).hidden;
+      S.layout = S.layout || {}; S.layout[scene()] = S.layout[scene()] || {};
+      S.layout[scene()][sel] = keep != null ? {hidden: keep} : {};
+    });
+    $("f-rs").onclick = () => change(() => { if (S.style) delete S.style[sel]; });
+    if ($("f-del")) $("f-del").onclick = () => delEl(sel);
+  }
+  function themes() { return fr.contentWindow.LTH_THEMES || []; }
+  function curTheme() { return themes().find((t) => t.id === S.theme) || themes()[0]; }
+  function curPal() {
+    const p = Object.assign({}, curTheme().palette), o = S.brand.palette || {};
+    if (S.brand.accent) p.accent = S.brand.accent;
+    if (S.brand.accent2) p.accent2 = S.brand.accent2;
+    for (const k in o) if (o[k]) p[k] = o[k];
+    p.x1 = p.x1 || p.accent; p.x2 = p.x2 || p.accent2; p.x3 = p.x3 || p.bg2;
+    return p;
+  }
+
+  // ---------------------------------------------------------------- theme pane
+  function gallery() {
+    const all = themes();
+    const cats = ["All", ...new Set(all.map((t) => t.cat || "Other"))];
+    $("cats").innerHTML = cats.map((c) => `<button data-c="${esc(c)}" class="${c === cat ? "on" : ""}">${esc(c)}</button>`).join("");
+    $("grid").innerHTML = all.filter((t) => cat === "All" || t.cat === cat).map((t) => `<button data-id="${t.id}" class="${t.id === S.theme ? "on" : ""}">` +
+      `<img loading="lazy" src="thumbs/${t.id}.jpg" alt=""><span>${esc(t.name)}</span></button>`).join("");
+  }
+  $("cats").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { cat = b.dataset.c; gallery(); } });
+  $("grid").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    change((s) => { s.theme = b.dataset.id; s.brand.palette = {}; s.brand.accent = ""; s.brand.accent2 = ""; });
+    gallery();
+  });
+
+  // ---------------------------------------------------------------- colours pane
+  const PAL = [["bg", "Background"], ["bg2", "Background 2"], ["fg", "Text"], ["dim", "Muted text"], ["accent", "Accent"], ["accent2", "Accent 2"],
+               ["x1", "Extra 1"], ["x2", "Extra 2"], ["x3", "Extra 3"]];
+  function paneCo() {
+    const pal = curPal(), over = S.brand.palette || {};
+    $("p-co").innerHTML = "<h3>Package colours</h3>" + PAL.map(([k, n]) => `<div class="row"><label>${n}</label><div class="f">` +
+      `<input type="color" data-k="${k}" value="${esc(pal[k])}"><span class="note">${esc(pal[k])}</span><span class="sp"></span>` +
+      (over[k] ? `<button class="x" data-r="${k}">Reset</button>` : "") + "</div></div>").join("") +
+      `<div class="row" style="margin-top:12px"><button class="x" id="coAll">Reset all colours</button></div>` +
+      `<p class="note">These colour every screen and the animated background. The extra colours are used by the Mood themes. Each element can also get its own colours in the Element tab.</p>`;
+    $("p-co").querySelectorAll("input[data-k]").forEach((i) => {
+      i.oninput = (e) => changeTyping((s) => { s.brand.palette = Object.assign({}, s.brand.palette || {}, {[i.dataset.k]: e.target.value}); });
+      i.onchange = () => paneCo();
+    });
+    $("p-co").querySelectorAll("[data-r]").forEach((b) => { b.onclick = () => { change((s) => { delete s.brand.palette[b.dataset.r]; }); paneCo(); }; });
+    $("coAll").onclick = () => { change((s) => { s.brand.palette = {}; s.brand.accent = ""; s.brand.accent2 = ""; }); paneCo(); };
+  }
+
+  // ---------------------------------------------------------------- content pane
+  const IT = [["viewers", "Viewers"], ["last_donation", "Last donation"], ["top_donor", "Top donor"], ["last_follow", "Last follow"], ["last_sub", "Last sub"]];
+  function paneTx() {
+    const t = S.texts, b = S.brand, items = (S.bar || {}).items || [];
+    const f = (id, lbl, v) => `<div class="row"><label>${lbl}</label><div class="f"><input type="text" id="${id}" value="${esc(v || "")}"></div></div>`;
+    const sl = S.streamlabs || {};
+    $("p-tx").innerHTML = "<h3>Brand</h3>" +
+      `<div class="row"><label>Logo</label><div class="f"><button class="x" id="c-logo">Upload…</button>${b.logo ? '<button class="x" id="c-logo0">Use LTH logo</button>' : ""}` +
+      '<input type="file" class="file" id="c-logof" accept="image/png,image/jpeg,image/gif,image/webp"></div></div>' +
+      f("c-title", "Title", b.title) + f("c-sub", "Subtitle", b.subtitle) +
+      "<h3>Alerts and chat</h3>" + f("c-alert", "Alert box URL", sl.alert_url) + f("c-chat", "Chat box URL", sl.chat_url) +
+      `<p class="note">Paste the Streamlabs browser source links. Alerts and Chat then show on every screen; move and resize them like anything else (turn Chat on in the Element tab). Without a chat link the Stream chat widget from LTH Overlays is used.</p>` +
+      "<h3>Socials</h3>" + [0, 1, 2].map((i) => f("c-so" + i, "Link " + (i + 1), (b.socials || [])[i])).join("") +
+      "<h3>Screen texts</h3>" + f("c-start", "Starting", t.starting) + f("c-brb", "BRB", t.brb) + f("c-outro", "Outro", t.outro) +
+      f("c-intro", "Intro line", t.intro) + f("c-live", "Live tag", t.live_tag) +
+      `<h3>Countdown</h3><div class="row">${[2, 5, 10, 15].map((m) => `<button class="x" data-m="${m}">${m} min</button>`).join("")}<button class="x" data-m="0">Off</button></div>` +
+      "<h3>Info bar shows</h3>" + IT.map(([k, n]) => `<div class="row"><label class="sw"><input type="checkbox" data-it="${k}" ${items.includes(k) ? "checked" : ""}> ${n}</label></div>`).join("") +
+      `<p class="note">In the app these come from Streamlabs and Twitch; here they are samples.</p>`;
+    const bind = (id, fn) => { $(id).oninput = (e) => changeTyping((s) => fn(s, e.target.value)); };
+    bind("c-title", (s, v) => { s.brand.title = v; }); bind("c-sub", (s, v) => { s.brand.subtitle = v; });
+    [0, 1, 2].forEach((i) => bind("c-so" + i, (s, v) => { s.brand.socials = (s.brand.socials || ["", "", ""]).slice(); s.brand.socials[i] = v; }));
+    bind("c-start", (s, v) => { s.texts.starting = v; }); bind("c-brb", (s, v) => { s.texts.brb = v; });
+    bind("c-outro", (s, v) => { s.texts.outro = v; }); bind("c-intro", (s, v) => { s.texts.intro = v; });
+    bind("c-live", (s, v) => { s.texts.live_tag = v; });
+    bind("c-alert", (s, v) => { s.streamlabs = Object.assign({}, s.streamlabs, {alert_url: v.trim()}); });
+    bind("c-chat", (s, v) => { s.streamlabs = Object.assign({}, s.streamlabs, {chat_url: v.trim()}); });
+    $("c-logo").onclick = () => $("c-logof").click();
+    if ($("c-logo0")) $("c-logo0").onclick = () => { change((s) => { s.brand.logo = ""; }); if (!APP) fr.contentWindow.LTH_LOGO_URL = ""; paneTx(); };
+    $("c-logof").onchange = async (e) => {
+      const file = e.target.files[0]; if (!file) return;
+      if (file.size > 4 * 1024 * 1024) { status("Logo too big (max 4 MB)"); return; }
+      if (APP) {
+        status("Uploading…");
+        try {
+          const r = await fetch("logo", {method: "POST", headers: {"Content-Type": file.type || "application/octet-stream", "X-LTH-Studio": "1"}, body: file});
+          const j = await r.json(); if (!j.ok) throw new Error(j.error || "upload failed");
+          change((s) => { s.brand.logo = j.logo; }); status("Saved");
+        } catch (x) { status("Logo not saved: " + x.message); }
+      } else {
+        fr.contentWindow.LTH_LOGO_URL = URL.createObjectURL(file);
+        change((s) => { s.brand.logo = file.name + "?" + Date.now(); });
+      }
+      paneTx();
+    };
+    $("p-tx").querySelectorAll("[data-m]").forEach((b) => { b.onclick = () => change((s) => { s.countdown = {end_ms: +b.dataset.m ? Date.now() + +b.dataset.m * 60000 : 0}; }); });
+    $("p-tx").querySelectorAll("[data-it]").forEach((c) => {
+      c.onchange = () => change((s) => {
+        const set = new Set(s.bar.items || []);
+        if (c.checked) set.add(c.dataset.it); else set.delete(c.dataset.it);
+        s.bar.items = IT.map(([k]) => k).filter((k) => set.has(k));
+      });
+    });
+  }
+
+  // ---------------------------------------------------------------- media pane: own intro / outro image or video
+  const SC_NAME = Object.fromEntries(SCENES);
+  function paneMe() {
+    const list = [...new Set([view, "intro", "outro", ...Object.keys(S.media || {})])];
+    $("p-me").innerHTML = "<h3>Your own image or video</h3>" + list.map((sc) => {
+      const m = (S.media || {})[sc];
+      let h = `<div class="mrow"><h4>${SC_NAME[sc] || sc}${sc === view ? " (on screen)" : ""}</h4>`;
+      h += `<div class="row"><button class="x" data-up="${sc}">${m ? "Replace…" : "Upload…"}</button>` + (m ? `<button class="x red" data-clr="${sc}">Remove</button><span class="note">${esc(String(m.file).split("?")[0])}</span>` : "") + "</div>";
+      if (m) {
+        h += `<div class="row"><label>Fit</label><div class="f"><div class="seg" data-fit="${sc}"><button data-v="cover" class="${m.fit !== "contain" ? "on" : ""}">Fill</button><button data-v="contain" class="${m.fit === "contain" ? "on" : ""}">Whole picture</button></div></div></div>` +
+          `<div class="row"><label class="sw"><input type="checkbox" data-opt="graphics" data-sc="${sc}" ${m.graphics !== false ? "checked" : ""}> Show LTH texts and frames on top</label></div>`;
+        if (m.kind === "video") {
+          h += `<div class="row"><label class="sw"><input type="checkbox" data-opt="loop" data-sc="${sc}" ${m.loop !== false ? "checked" : ""}> Loop</label>` +
+            `<label class="sw"><input type="checkbox" data-opt="sound" data-sc="${sc}" ${m.sound !== false ? "checked" : ""}> Sound</label></div>` +
+            `<div class="row"><label>Volume</label><div class="f"><input type="range" min="0" max="100" data-vol="${sc}" value="${Math.round((m.volume != null ? +m.volume : 1) * 100)}"><span class="val">${Math.round((m.volume != null ? +m.volume : 1) * 100)}%</span></div></div>`;
+        }
+      }
+      return h + "</div>";
+    }).join("") + '<input type="file" class="file" id="m-file" accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm,video/quicktime">' +
+      `<p class="note">Images: PNG, JPG, GIF, WEBP. Video: MP4 or WEBM, up to 300 MB. The sound goes into OBS with the LTH source. The preview here is muted.</p>`;
+    let target = null;
+    $("p-me").querySelectorAll("[data-up]").forEach((b) => { b.onclick = () => { target = b.dataset.up; $("m-file").value = ""; $("m-file").click(); }; });
+    $("m-file").onchange = (e) => { const f = e.target.files[0]; if (f && target) uploadMedia(target, f); };
+    $("p-me").querySelectorAll("[data-clr]").forEach((b) => { b.onclick = () => clearMedia(b.dataset.clr); });
+    $("p-me").querySelectorAll("[data-fit]").forEach((g) => { g.onclick = (e) => { const b = e.target.closest("button"); if (b) { change((s) => { s.media[g.dataset.fit].fit = b.dataset.v; }); paneMe(); } }; });
+    $("p-me").querySelectorAll("[data-opt]").forEach((c) => { c.onchange = () => change((s) => { s.media[c.dataset.sc][c.dataset.opt] = c.checked; }); });
+    $("p-me").querySelectorAll("[data-vol]").forEach((r) => { r.oninput = () => { r.nextElementSibling.textContent = r.value + "%"; changeTyping((s) => { s.media[r.dataset.vol].volume = +r.value / 100; }); }; });
+  }
+  async function uploadMedia(sc, file) {
+    const video = /^video\//.test(file.type) || /\.(mp4|webm|mov)$/i.test(file.name);
+    if (file.size > 300 * 1024 * 1024) { status("File too big (max 300 MB)"); return; }
+    if (APP) {
+      status("Uploading " + Math.round(file.size / 1048576) + " MB…");
+      try {
+        const r = await fetch(`media?scene=${sc}`, {method: "POST", headers: {"Content-Type": file.type || "application/octet-stream", "X-LTH-Studio": "1"}, body: file});
+        const j = await r.json(); if (!j.ok) throw new Error(j.error || "upload failed");
+        change((s) => { s.media = Object.assign({}, s.media, {[sc]: j.media}); }); status("Saved");
+      } catch (x) { status("Not saved: " + x.message); }
+    } else {
+      const w = fr.contentWindow; w.LTH_MEDIA = w.LTH_MEDIA || {}; w.LTH_MEDIA[sc] = URL.createObjectURL(file);
+      change((s) => { s.media = Object.assign({}, s.media, {[sc]: Object.assign({fit: "cover", loop: true, sound: true, volume: 1, graphics: true}, (s.media || {})[sc] || {}, {file: file.name + "?" + Date.now(), kind: video ? "video" : "image"})}); });
+    }
+    paneMe();
+  }
+  async function clearMedia(sc) {
+    if (APP) {
+      try { await fetch(`media?scene=${sc}&clear=1`, {method: "POST", headers: {"X-LTH-Studio": "1"}, body: ""}); } catch (x) { /* the state save below still removes it */ }
+    }
+    change((s) => { s.media = Object.assign({}, s.media); delete s.media[sc]; });
+    paneMe();
+  }
+
+  // ---------------------------------------------------------------- camera pane
+  function paneCa() {
+    const c = S.camera;
+    $("p-ca").innerHTML = "<h3>Camera picture</h3>" +
+      `<div class="row"><label class="sw"><input type="radio" name="src" value="lth" ${c.source === "lth" ? "checked" : ""}> LTH shows the camera itself</label></div>` +
+      `<div class="row"><label class="sw"><input type="radio" name="src" value="obs" ${c.source !== "lth" ? "checked" : ""}> I add the camera in OBS</label></div>` +
+      `<div class="row"><label>Camera</label><div class="f"><select id="ca-dev"><option value="">Default camera</option></select><button class="x" id="ca-ref">Refresh</button></div></div>` +
+      `<div class="row"><label>Mirror</label><div class="f"><label class="sw"><input type="checkbox" id="ca-mir" ${c.mirror ? "checked" : ""}> flip left to right</label></div></div>` +
+      `<div class="row"><label>Name tag</label><div class="f"><input type="text" id="ca-name" value="${esc(c.name || "")}"></div></div>` +
+      `<p class="note" id="ca-err"></p>` +
+      `<p class="note">With "LTH shows the camera" OBS needs only two sources: the screen or game capture, and the LTH browser source on top of it. OBS has to run with --enable-media-stream; the app's Start OBS button does that. This preview page is not allowed to use a camera, so it shows a placeholder.</p>`;
+    document.querySelectorAll("input[name=src]").forEach((r) => { r.onchange = () => { change((s) => { s.camera.source = r.value; }); setTimeout(camErr, 900); }; });
+    $("ca-mir").onchange = (e) => change((s) => { s.camera.mirror = e.target.checked; });
+    $("ca-name").oninput = (e) => changeTyping((s) => { s.camera.name = e.target.value; });
+    $("ca-dev").onchange = (e) => change((s) => { s.camera.device = e.target.value; });
+    $("ca-ref").onclick = devices;
+    devices(); camErr();
+  }
+  function devices() {
+    if (!api) return;
+    api.cameras().then((list) => {
+      const d = $("ca-dev"); if (!d) return;
+      d.innerHTML = '<option value="">Default camera</option>' + list.filter((x) => x.id).map((x) => `<option value="${esc(x.id)}" ${x.id === S.camera.device ? "selected" : ""}>${esc(x.name)}</option>`).join("");
+    });
+  }
+  function camErr() { const el = $("ca-err"); if (el && api) el.textContent = S.camera.source === "lth" && api.cameraError ? "On this page: " + api.cameraError + "." : ""; }
+
+  // ---------------------------------------------------------------- panel tabs
+  function showPane(p) {
+    pane = p;
+    $("ptabs").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.p === p));
+    document.querySelectorAll(".pane").forEach((x) => x.classList.toggle("on", x.id === "p-" + p));
+    if (!api) return;
+    if (p === "el") paneEl(); else if (p === "co") paneCo(); else if (p === "tx") paneTx(); else if (p === "ca") paneCa(); else if (p === "me") paneMe(); else gallery();
+  }
+  $("ptabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) showPane(b.dataset.p); });
+  buttons();
+}
+</script>
+</body></html>
