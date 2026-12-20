@@ -2,7 +2,7 @@
 
 Works on Windows or Linux (cross-download of Windows wheels).
 
-    python packaging/build_dist.py [--python-url URL] [--sign]
+    python packaging/build_dist.py [--python-url URL] [--sign] [--no-web]
 
 Output: dist/LTH Overlays/ and dist/LTH-Overlays-<version>-win64.zip
 
@@ -14,6 +14,11 @@ Antivirus-friendly by design:
 
 Also writes dist/LTH-Overlays-<version>-update.zip (+ .sha256): only the app/ folder, used by the
 in-app updater when the Python / Qt runtime did not change (runtime.txt).
+
+Qt WebEngine (Studio and the Stream Control preview inside the app): PySide6-Addons + PySide6-WebEngine are
+downloaded separately and only the files in WEB_KEEP are copied in (no Qt 3D, Multimedia, Charts, QML plugins,
+debug paks or other locales). The runtime id gets a "-web" suffix, so installs without WebEngine are told to
+download the full zip once instead of the small update zip. --no-web builds the old, smaller package.
 """
 from __future__ import annotations
 
@@ -33,7 +38,24 @@ from lth_timing import VERSION  # noqa: E402
 
 PY_URL = ("https://github.com/astral-sh/python-build-standalone/releases/download/20261026/"
           "cpython-3.13.18+20261026-x86_64-pc-windows-msvc-install_only_stripped.tar.gz")
-PACKAGES = ["PySide6-Essentials==6.12.0", "numpy", "pyyaml"]
+QT = "6.12.0"
+PACKAGES = [f"PySide6-Essentials=={QT}", "numpy", "pyyaml"]
+WEB_PACKAGES = [f"PySide6-Addons=={QT}", f"PySide6-WebEngine=={QT}.140"]
+# Qt WebEngine Widgets + what its DLLs and Python modules load (relative to site-packages/PySide6).
+# Python: QtWebEngineWidgets imports QtWebEngineCore, QtNetwork, QtPrintSupport, QtWebChannel; QtQuick (+ QtQml,
+# QtOpenGL) is imported first on purpose (see lth_overlays/webview.py). DLLs: dependency closure of those modules
+# and QtWebEngineProcess.exe (checked with the PE import tables of the 6.12.0 wheels).
+WEB_KEEP = [
+    "QtWebEngineWidgets.pyd", "QtWebEngineCore.pyd", "QtWebChannel.pyd", "QtNetwork.pyd", "QtPrintSupport.pyd",
+    "QtQuick.pyd", "QtQml.pyd", "QtOpenGL.pyd",
+    "Qt6WebEngineWidgets.dll", "Qt6WebEngineCore.dll", "Qt6WebChannel.dll", "Qt6Positioning.dll",
+    "Qt6Network.dll", "Qt6PrintSupport.dll", "Qt6OpenGL.dll", "Qt6Qml.dll", "Qt6QmlMeta.dll", "Qt6QmlModels.dll",
+    "Qt6QmlWorkerScript.dll", "Qt6Quick.dll", "Qt6QuickWidgets.dll", "pyside6qml.abi3.dll",
+    "QtWebEngineProcess.exe",
+    "resources/icudtl.dat", "resources/v8_context_snapshot.bin", "resources/qtwebengine_resources.pak",
+    "resources/qtwebengine_resources_100p.pak", "resources/qtwebengine_resources_200p.pak",
+    "translations/qtwebengine_locales/en-US.pak",  # the app starts WebEngine with --lang=en-US
+]  # not shipped: qtwebengine_devtools_resources.pak (11.6 MB, DevTools only - Inspect is off), *.debug.*, other locales
 
 # Qt parts the overlays never load (Widgets + Gui + Core only)
 PRUNE_GLOBS = [
@@ -60,12 +82,13 @@ PRUNE_PY = ["Lib/test", "Lib/idlelib", "Lib/tkinter", "Lib/turtledemo", "Lib/ens
 APP_ITEMS = ["run.py", "lth_boot.py", "lth_timing", "lth_overlays", "tools/diagnose.py"]
 
 
-def runtime_id() -> str:
-    """Python + paketų rinkinio žymė. Pasikeitus - programos atnaujinimui reikia pilno zip."""
+def runtime_id(web: bool = True) -> str:
+    """Python + paketų rinkinio žymė. Pasikeitus - programos atnaujinimui reikia pilno zip.
+    -web: su Qt WebEngine (senesni diegimai be jo gauna „Full download required“, o ne mažą zip)."""
     import re
     py = re.search(r"cpython-([\d.]+)", PY_URL).group(1)
     qt = next((p.split("==")[1] for p in PACKAGES if p.startswith("PySide6")), "x")
-    return f"py{py}-qt{qt}"
+    return f"py{py}-qt{qt}" + ("-web" if web else "")
 
 
 def log(*a):
@@ -89,6 +112,46 @@ def rm(path):
         os.remove(path)
 
 
+def prune(site: str, keep: set):
+    """PRUNE_GLOBS šalinimas, bet keep failai (keliai nuo site, su /) lieka - ir aplankų viduje."""
+    for pat in PRUNE_GLOBS:
+        for p in glob.glob(os.path.join(site, pat)):
+            rel = os.path.relpath(p, site).replace(os.sep, "/")
+            if os.path.isdir(p):
+                if not any(k.startswith(rel + "/") for k in keep):
+                    rm(p)
+                    continue
+                for dp, _, files in os.walk(p, topdown=False):
+                    for f in files:
+                        full = os.path.join(dp, f)
+                        if os.path.relpath(full, site).replace(os.sep, "/") not in keep:
+                            os.remove(full)
+                    if not os.listdir(dp):
+                        os.rmdir(dp)
+            elif rel not in keep:
+                rm(p)
+
+
+def add_web(site: str, work: str):
+    """PySide6-Addons + PySide6-WebEngine į laikiną aplanką; į site/PySide6 - tik WEB_KEEP failai."""
+    rm(work)
+    log("installing", " ".join(WEB_PACKAGES), "(Qt WebEngine only)")
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
+                           "--target", work, "--platform", "win_amd64", "--python-version", "3.13",
+                           "--implementation", "cp", "--only-binary=:all:", "--no-compile", "--no-deps",
+                           *WEB_PACKAGES])
+    for rel in WEB_KEEP:
+        dst = os.path.join(site, "PySide6", *rel.split("/"))
+        if os.path.exists(dst):
+            continue  # jau iš PySide6-Essentials
+        src = os.path.join(work, "PySide6", *rel.split("/"))
+        if not os.path.isfile(src):
+            raise SystemExit(f"Qt WebEngine file missing: PySide6/{rel}")
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(src, dst)
+    rm(work)
+
+
 def size_mb(path):
     total = 0
     for dp, _, files in os.walk(path):
@@ -102,7 +165,10 @@ def main():
     ap.add_argument("--python-url", default=PY_URL)
     ap.add_argument("--out", default=os.path.join(ROOT, "dist"))
     ap.add_argument("--sign", action="store_true", help="sign the .exe files with signtool (Windows)")
+    ap.add_argument("--no-web", action="store_true", help="without Qt WebEngine (Studio opens in the browser)")
     args = ap.parse_args()
+    web = not args.no_web
+    rid = runtime_id(web)
 
     cache = os.path.join(ROOT, "packaging", ".cache")
     target = os.path.join(args.out, "LTH Overlays")
@@ -125,9 +191,9 @@ def main():
     subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
                            "--target", site, "--platform", "win_amd64", "--python-version", "3.13",
                            "--implementation", "cp", "--only-binary=:all:", "--no-compile", *PACKAGES])
-    for pat in PRUNE_GLOBS:
-        for p in glob.glob(os.path.join(site, pat)):
-            rm(p)
+    prune(site, {"PySide6/" + k for k in WEB_KEEP} if web else set())
+    if web:
+        add_web(site, os.path.join(args.out, "_web"))
     for p in glob.glob(os.path.join(site, "*", "__pycache__")) + glob.glob(os.path.join(site, "bin")):
         rm(p)
 
@@ -148,7 +214,7 @@ def main():
     shutil.copy2(os.path.join(ROOT, "packaging", "README.txt"), os.path.join(target, "README.txt"))
 
     with open(os.path.join(target, "runtime.txt"), "w", encoding="utf-8") as fh:
-        fh.write(runtime_id() + "\n")
+        fh.write(rid + "\n")
 
     if args.sign:
         sign(target)
@@ -162,12 +228,12 @@ def main():
             for f in files:
                 full = os.path.join(dp, f)
                 z.write(full, "app/" + os.path.relpath(full, app).replace(os.sep, "/"))
-        z.writestr("update.json", f'{{"version": "{VERSION}", "runtime": "{runtime_id()}"}}')
+        z.writestr("update.json", f'{{"version": "{VERSION}", "runtime": "{rid}"}}')
     h = hashlib.sha256(open(upath, "rb").read()).hexdigest()
     with open(upath + ".sha256", "w", encoding="utf-8") as fh:
         fh.write(f"{h}  {os.path.basename(upath)}\n")
     with open(os.path.join(args.out, "runtime.txt"), "w", encoding="utf-8") as fh:
-        fh.write(runtime_id() + "\n")
+        fh.write(rid + "\n")
     log(f"update zip {os.path.getsize(upath) / 1048576:.1f} MB -> {upath}")
 
     log(f"folder size {size_mb(target):.0f} MB")

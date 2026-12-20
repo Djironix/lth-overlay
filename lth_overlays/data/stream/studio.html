@@ -23,7 +23,7 @@ header h1{font-size:18px;margin:0 8px 0 0;font-weight:700}
 .tb:disabled{opacity:.4;cursor:default}
 </style>
 <header>
-  <img id="hlogo" alt="LTH"><h1>Stream studio</h1>
+  <img id="hlogo" alt=""><h1>Stream studio</h1>
   <div class="tabs" id="scenes"></div>
   <span class="sp"></span>
   <span class="note" id="saved"></span>
@@ -43,6 +43,15 @@ header h1{font-size:18px;margin:0 8px 0 0;font-weight:700}
 .layers button.on{border-color:var(--blue);background:#17304d}
 .layers .add{border-style:dashed;color:var(--gold)}
 .hint{color:var(--dim);font-size:12.5px;margin-top:8px}
+.screen{max-width:calc((100vh - 230px)*16/9);margin:0 auto}
+/* inside LTH Overlays (Qt WebEngine): the app already shows its own header */
+body.embed header{padding:8px 12px;top:0}
+body.embed header img,body.embed header h1{display:none}
+body.embed .app{padding:10px;gap:10px;grid-template-columns:minmax(0,1fr) 360px}
+body.embed aside{top:58px;max-height:calc(100vh - 70px)}
+.ptabs{scrollbar-width:none}.ptabs::-webkit-scrollbar{display:none}
+body.embed .ptabs button{font-size:13px;padding:12px 7px}
+body.embed .screen{max-width:calc((100vh - 170px)*16/9)}
 .note{color:var(--dim);font-size:12.5px}
 </style>
 <div class="app">
@@ -54,7 +63,7 @@ header h1{font-size:18px;margin:0 8px 0 0;font-weight:700}
 <style>
 aside{background:var(--p);border:1px solid var(--line);border-radius:12px;align-self:start;position:sticky;top:76px;max-height:calc(100vh - 90px);display:flex;flex-direction:column}
 .ptabs{display:flex;border-bottom:1px solid var(--line);overflow-x:auto;flex:none}
-.ptabs button{flex:1;border:0;background:none;padding:12px 8px;color:var(--dim);border-bottom:2px solid transparent;min-height:44px;white-space:nowrap}
+.ptabs button{flex:1 0 auto;border:0;background:none;padding:12px 10px;color:var(--dim);border-bottom:2px solid transparent;min-height:44px;white-space:nowrap}
 .ptabs button.on{color:var(--ink);border-bottom-color:var(--gold);font-weight:600}
 .pane{padding:14px;overflow-y:auto;display:none}
 .pane.on{display:block}
@@ -112,6 +121,7 @@ input[type=color]{width:40px;height:34px;border:1px solid var(--line);border-rad
   const KEY = "lth-stream-studio-v1";
   // served by the app at /stream/studio: load and save the real settings; otherwise a stand-alone demo
   const APP = /\/stream\/studio$/.test(location.pathname);
+  if (/QtWebEngine/.test(navigator.userAgent)) document.body.classList.add("embed");
   const fr = $("sc"), screen = $("screen");
   let api = null, S = null, editing = true, sel = null, pane = "el", cat = "All", view = "starting";
   const undo = [], redo = [];
@@ -417,7 +427,7 @@ input[type=color]{width:40px;height:34px;border:1px solid var(--line);border-rad
     const cats = ["All", ...new Set(all.map((t) => t.cat || "Other"))];
     $("cats").innerHTML = cats.map((c) => `<button data-c="${esc(c)}" class="${c === cat ? "on" : ""}">${esc(c)}</button>`).join("");
     $("grid").innerHTML = all.filter((t) => cat === "All" || t.cat === cat).map((t) => `<button data-id="${t.id}" class="${t.id === S.theme ? "on" : ""}">` +
-      `<img loading="lazy" src="thumbs/${t.id}.jpg" alt=""><span>${esc(t.name)}</span></button>`).join("");
+      `<img loading="lazy" src="${APP ? "assets/" : ""}thumbs/${t.id}.jpg" alt=""><span>${esc(t.name)}</span></button>`).join("");
   }
   $("cats").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { cat = b.dataset.c; gallery(); } });
   $("grid").addEventListener("click", (e) => {
@@ -451,7 +461,7 @@ input[type=color]{width:40px;height:34px;border:1px solid var(--line);border-rad
     const f = (id, lbl, v) => `<div class="row"><label>${lbl}</label><div class="f"><input type="text" id="${id}" value="${esc(v || "")}"></div></div>`;
     const sl = S.streamlabs || {};
     $("p-tx").innerHTML = "<h3>Brand</h3>" +
-      `<div class="row"><label>Logo</label><div class="f"><button class="x" id="c-logo">Upload…</button>${b.logo ? '<button class="x" id="c-logo0">Use LTH logo</button>' : ""}` +
+      `<div class="row"><label>Logo</label><div class="f"><button class="x" id="c-logo">Upload…</button>${b.logo ? '<button class="x" id="c-logo0">Remove</button>' : ""}` +
       '<input type="file" class="file" id="c-logof" accept="image/png,image/jpeg,image/gif,image/webp"></div></div>' +
       f("c-title", "Title", b.title) + f("c-sub", "Subtitle", b.subtitle) +
       "<h3>Alerts and chat</h3>" + f("c-alert", "Alert box URL", sl.alert_url) + f("c-chat", "Chat box URL", sl.chat_url) +

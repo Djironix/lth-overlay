@@ -1,6 +1,6 @@
 # LTH Overlays — produkto ir darbų planas (handoff)
 
-Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.0** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
+Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.1** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
 
 ---
 
@@ -27,6 +27,13 @@ Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.0** · Toliau: Windows pati
    - Antivirusams draugiškai: jokio PyInstaller one-file, UPX, klaviatūros hook'ų, admin teisių ar kodo atsisiuntimo.
 
 ---
+
+## v0.8.1 — Studio programoje, Stream Control (2026-12-21)
+- `webview.py` (QtWebEngine, off-the-record profilis, leidimai atmesti; QtQuick importuojamas prieš WebEngine, kitaip
+  WheelGuard + WebEngine = segfault), Stream tabas: Studio | Settings. `control/stream_control.py`: ekranai 1-5,
+  countdown, OBS būsena, chat (chat hub), Streamlabs įvykiai (StreamPackage.events), preview.
+- Paketas: PySide6-Addons + PySide6-WebEngine 6.12 (atrinkti failai), runtime `...-web` -> pilnas atsisiuntimas.
+- Neutralūs numatytieji (Your Channel, placeholder-logo.png); temose ME vietoj LTH.
 
 ## v0.8.0 — Stream paketas (2026-12-21)
 - `lth_overlays/data/stream/`: scene.html + engine.js (68 temos themes.js, 2D canvas + WebGL scene3d.js/lth3d.js),

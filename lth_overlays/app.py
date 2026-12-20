@@ -436,6 +436,17 @@ class OverlayApp(QObject):
             self.control = ControlCenter(self)
         self.control.open(page, widget)
 
+    def open_stream_control(self):
+        """Stream Control langas (antram monitoriui). Sukuriamas pirmą kartą atidarant; uždarius - tik paslepiamas."""
+        sc = getattr(self, "stream_control", None)
+        if sc is None:
+            from .control.stream_control import StreamControl
+            sc = self.stream_control = StreamControl(self)
+        sc.showNormal() if sc.isMinimized() else sc.show()
+        sc.raise_()
+        sc.activateWindow()
+        return sc
+
     def set_widget_visible(self, name, on: bool):
         self.config.widget(name)["visible"] = bool(on)
         self.widget_changed(name)
@@ -554,6 +565,14 @@ class OverlayApp(QObject):
         self.app.quit()
 
     def _shutdown(self):
+        # WebEngine vaizdai (Studio, peržiūra) - iškart, kol QApplication dar gyvas
+        pages = getattr(self.control, "_pages", {}) if self.control is not None else {}
+        for w in (getattr(self, "stream_control", None), pages.get("stream")):
+            if w is not None and hasattr(w, "release"):
+                try:
+                    w.release()
+                except Exception:  # noqa: BLE001
+                    pass
         self.engine.stop_flag.set()
         self.obs.stop()
         self.stream.stop()
@@ -778,6 +797,9 @@ class OverlayApp(QObject):
         act_cc.triggered.connect(lambda _=False: self.open_control_center())
         menu.addAction(act_cc)
         menu.setDefaultAction(act_cc)
+        act_sc = QAction("Stream Control", menu)
+        act_sc.triggered.connect(lambda _=False: self.open_stream_control())
+        menu.addAction(act_sc)
         menu.addSeparator()
         hk = self.config.data.get("hotkeys") or {}
         self.act_edit = QAction(f"Edit layout ({hk.get('edit', '')})", menu, checkable=True)
@@ -1001,6 +1023,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
+    from . import webview
+    webview.prepare_app()  # Studio programoje (Qt WebEngine, jei įdiegtas) - prieš QApplication
     app = QApplication(sys.argv[:1])
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("LTH Overlays")

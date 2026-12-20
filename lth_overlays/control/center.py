@@ -363,6 +363,9 @@ class ControlCenter(QMainWindow):
         self._current = page
         for k, b in self._nav.items():
             b.setChecked(k == nav_key)
+        if self._pill_widths():
+            self._compact = -1
+            self._fit_topnav()
         hb = self._nav.get(HIGHLIGHT)
         if nav_key == HIGHLIGHT and hb is not None and hb.property("hl"):
             hb.setProperty("hl", False)  # pamatė - apvadas nebereikalingas
@@ -425,6 +428,20 @@ class ControlCenter(QMainWindow):
             if need <= w:
                 break
 
+    def _pill_widths(self) -> bool:
+        """Pasirinkta piliulė rašoma pusjuodžiu šriftu - jos plotis pagal jį, kad tekstas nenusikirstų.
+        -> ar kas nors pasikeitė."""
+        from PySide6.QtGui import QFontMetrics
+        bold = QFontMetrics(ui_font(14, QFont.Weight.Bold))
+        side = 11 if getattr(self, "_compact", 0) >= 3 else 16
+        changed = False
+        for b in self._nav.values():
+            w = bold.horizontalAdvance(b.text()) + 2 * side + 4 if b.isChecked() else 0
+            if b.minimumWidth() != w:
+                b.setMinimumWidth(w)
+                changed = True
+        return changed
+
     def _apply_compact(self, level):
         if level == self._compact:
             return
@@ -443,6 +460,7 @@ class ControlCenter(QMainWindow):
         pad = "padding: 9px 11px;" if level >= 3 else ""
         for b in self._nav.values():
             b.setStyleSheet(pad)
+        self._pill_widths()
         self._brand_text.setVisible(level < 4)
 
     def resizeEvent(self, e):

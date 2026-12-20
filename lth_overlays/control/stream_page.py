@@ -1,5 +1,8 @@
-"""Stream puslapis: studija, scenos eteryje, temos, prekės ženklas, kamera, medija, info juosta, Streamlabs, OBS.
+"""Stream puslapis: viršuje jungiklis Studio | Settings.
 
+Studio - /stream/studio programos viduje (Qt WebEngine; vaizdas kuriamas tik kai rodomas ir sunaikinamas išėjus).
+Be WebEngine - mygtukas, atidarantis studiją naršyklėje.
+Settings - scenos eteryje, temos, prekės ženklas, kamera, medija, info juosta, Streamlabs, OBS.
 Visi pakeitimai eina per StreamPackage.set - OBS naršyklės šaltiniai atsinaujina iškart (long-poll).
 """
 from __future__ import annotations
@@ -15,8 +18,9 @@ from PySide6.QtWidgets import (QAbstractButton, QFileDialog, QGridLayout, QHBoxL
 from .. import obslaunch
 from ..obs import STREAM_SCENES, STREAM_TITLES
 from ..registry import WIDGETS
-from ..streampkg import DEFAULT_LOGO as DEFAULT_LOGO_PATH
-from ..streampkg import _LOGO_RE, BAR_ITEMS, LOGO_MAX, MEDIA_DEFAULTS, MEDIA_MAX, UploadError, load_themes, thumb_path
+from .. import webview
+from ..streampkg import _LOGO_RE, BAR_ITEMS, LOGO_MAX, MEDIA_DEFAULTS, MEDIA_MAX, UploadError, default_logo, load_themes
+from ..streampkg import thumb_path
 from .components import (Card, ColorButton, Combo, FlowGrid, NumberField, Pill, Segmented, SettingRow, SliderField,
                          Toggle, button, clear_layout, divider, hbox, label)
 from .pages import Page
@@ -248,7 +252,9 @@ class _Chip(QPushButton):
 
 
 # ---------------------------------------------------------------- puslapis
-class StreamPage(Page):
+class StreamSettings(Page):
+    """Stream > Settings (kortelės)."""
+
     TITLE = "Stream"
     SUBTITLE = ""
 
@@ -262,11 +268,11 @@ class StreamPage(Page):
         self._media_sig = None
         self._cams_sig = None
 
-        # ---- studija ----
-        b_studio = button("Open studio", "primary", "layers")
+        # ---- studija naršyklėje ----
+        b_studio = button("Open in browser", None, "layers")
         b_studio.clicked.connect(self._open_studio)
         studio = Card()
-        studio.add(hbox(_wrap(vbox_(label("Studio", "h2"), label("Move, resize and recolour everything in your browser.",
+        studio.add(hbox(_wrap(vbox_(label("Studio", "h2"), label("Move, resize and recolour everything.",
                                                                   "muted"))), None, b_studio, spacing=16))
         self.content.addWidget(studio)
 
@@ -324,7 +330,7 @@ class StreamPage(Page):
         self.content.addLayout(cols)
 
         brand = Card("Brand")
-        self.e_title = self._line("brand.title", "LTH Racing")
+        self.e_title = self._line("brand.title", "Your Channel")
         brand.add(SettingRow("Title", self.e_title))
         self.e_sub = self._line("brand.subtitle", "iRacing")
         brand.add(SettingRow("Subtitle", self.e_sub))
@@ -334,7 +340,7 @@ class StreamPage(Page):
         self.logo_name = label("", "muted")
         b_logo = button("Choose…", None, "image")
         b_logo.clicked.connect(self._pick_logo)
-        self.b_logo_reset = button("Reset", "ghost", "reset", "Back to the LTH logo")
+        self.b_logo_reset = button("Reset", "ghost", "reset", "Back to the sample logo")
         self.b_logo_reset.clicked.connect(self.pkg.clear_logo)
         brand.add(SettingRow("Logo", _wrap(hbox(self.logo_img, self.logo_name, b_logo, self.b_logo_reset))))
         self.c_acc = AccentButton(self.pkg.get("brand.accent", ""))
@@ -351,7 +357,7 @@ class StreamPage(Page):
         soc = QVBoxLayout()
         soc.setContentsMargins(0, 0, 0, 0)
         soc.setSpacing(8)
-        for i, ph in enumerate(("twitch.tv/...", "youtube.com/@...", "discord.gg/...")):
+        for i, ph in enumerate(("twitch.tv/yourname", "youtube.com/@yourname", "discord.gg/yourserver")):
             e = QLineEdit()
             e.setPlaceholderText(ph)
             e.setFixedWidth(260)
@@ -371,12 +377,12 @@ class StreamPage(Page):
         self.t_cam = Toggle(True)
         self.t_cam.toggled.connect(lambda v: self.pkg.set("camera.show", bool(v)))
         cam.add(SettingRow("Show", self.t_cam))
-        self.s_src = Segmented({"lth": "LTH shows the camera", "obs": "OBS camera source"}, "lth")
+        self.s_src = Segmented({"lth": "App shows the camera", "obs": "OBS camera source"}, "lth")
         self.s_src.changed.connect(lambda v: self.pkg.set("camera.source", v))
         cam.add(SettingRow("Source", self.s_src))
         self.c_dev = Combo({"": "Default camera"}, "", 240)
         self.c_dev.changed.connect(self._camera_device)
-        self.cam_note = label("Open the LTH source in OBS once to list cameras", "faint", wrap=True)
+        self.cam_note = label("Open the graphics source in OBS once to list cameras", "faint", wrap=True)
         devcol = QVBoxLayout()
         devcol.setContentsMargins(0, 0, 0, 0)
         devcol.setSpacing(4)
@@ -733,7 +739,7 @@ class StreamPage(Page):
             vol.setVisible(video)
             vol.setToolTip("Volume")
             lay.addWidget(vol)
-            c = _Chip("Show LTH graphics on top")
+            c = _Chip("Graphics on top")
             c.toggled.connect(lambda on, s=sc: self._media_opt(s, "graphics", bool(on)))
             chips["graphics"] = c
             lay.addWidget(c)
@@ -973,12 +979,13 @@ class StreamPage(Page):
             pm.setDevicePixelRatio(dpr)
         self.logo_img.setPixmap(pm)
         val = str(self.pkg.get("brand.logo") or "")
-        if path == DEFAULT_LOGO_PATH:
-            name = "LTH logo"
+        sample = path == default_logo()
+        if sample:
+            name = "Sample logo"
         else:
             name = "Your logo" if _LOGO_RE.fullmatch(val.split("?", 1)[0]) else os.path.basename(val)
         self.logo_name.setText(self.logo_name.fontMetrics().elidedText(name, Qt.TextElideMode.ElideMiddle, 120))
-        self.logo_name.setToolTip("" if path == DEFAULT_LOGO_PATH else path)
+        self.logo_name.setToolTip("" if sample else path)
         self.b_logo_reset.setVisible(bool(val))
         self.c_acc.set_value(self.pkg.get("brand.accent", "") or "")
         self.c_acc2.set_value(self.pkg.get("brand.accent2", "") or "")
@@ -1084,3 +1091,172 @@ class StreamPage(Page):
         self._cd_timer.stop()
         for p in list(self._timers):
             self._flush(p)
+
+
+# ---------------------------------------------------------------- Stream skirtukas: Studio | Settings
+NOTE_STUDIO = "Studio uses about 200 MB of memory while open."
+NOTE_BROWSER = "Studio opens in your browser."
+
+
+class StreamPage(QWidget):
+    """Stream skirtukas. Studio vaizdas kuriamas tik rodant ir sunaikinamas išėjus iš skirtuko / į Settings."""
+
+    TITLE = "Stream"
+    SUBTITLE = ""
+    OWN_HEAD = True
+
+    def __init__(self, center):
+        super().__init__()
+        self.center = center
+        self.ctx = center.ctx
+        self.view = None
+        self.settings = StreamSettings(center)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        head_row = self.head_row = QHBoxLayout()  # kaip Page: Settings režime stulpelis iki MAX_W, centre
+        head_row.setContentsMargins(32, 24, 32, 12)
+        head = self.head = QWidget()
+        head_row.addWidget(head, 1)
+        hv = QVBoxLayout(head)
+        hv.setContentsMargins(2, 0, 0, 0)
+        hv.setSpacing(6)
+        row = QHBoxLayout()
+        row.setSpacing(16)
+        t = QLabel(self.TITLE)
+        t.setObjectName("PageTitle")
+        row.addWidget(t)
+        self.mode = Segmented({"studio": "Studio", "settings": "Settings"}, self._saved_mode())
+        self.mode.setFixedWidth(220)
+        self.mode.changed.connect(self.set_mode)
+        row.addWidget(self.mode, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addStretch(1)
+        self.b_control = button("Stream Control", "primary", "broadcast", "Chat, events and screens in their own window")
+        self.b_control.clicked.connect(self._open_control)
+        row.addWidget(self.b_control, 0, Qt.AlignmentFlag.AlignVCenter)
+        hv.addLayout(row)
+        self.note = label(NOTE_STUDIO if webview.available() else NOTE_BROWSER, "faint")
+        hv.addWidget(self.note)
+        outer.addLayout(head_row)
+
+        from PySide6.QtWidgets import QStackedWidget
+        self.stack = QStackedWidget()
+        self.studio = QWidget()
+        sl = QVBoxLayout(self.studio)
+        sl.setContentsMargins(32, 4, 32, 16)
+        sl.setSpacing(0)
+        self.fallback = Card()
+        b_open = button("Open studio", "primary", "layers")
+        b_open.clicked.connect(self.settings._open_studio)
+        self.fallback.add(hbox(_wrap(vbox_(label("Studio", "h2"), label("Move, resize and recolour everything.",
+                                                                      "muted"))), None, b_open,
+                               spacing=16))
+        self.fallback_msg = label("", "faint", wrap=True)
+        self.fallback_msg.setVisible(False)
+        self.fallback.add(self.fallback_msg)
+        self.fallback.setVisible(not webview.available())
+        sl.addWidget(self.fallback)
+        sl.addStretch(1)
+        self.stack.addWidget(self.studio)
+        self.stack.addWidget(self.settings)
+        outer.addWidget(self.stack, 1)
+        # Settings be savo antraštės (ji čia viršuje)
+        self.settings.widget().layout().setContentsMargins(32, 6, 32, 40)
+        self._apply_mode(self.mode.value, show=False)
+
+    # ---- režimas ----
+    def _ui_cfg(self) -> dict:
+        c = self.ctx.config.data.get("stream_ui")
+        if not isinstance(c, dict):
+            c = self.ctx.config.data["stream_ui"] = {}
+        return c
+
+    def _saved_mode(self) -> str:
+        m = self._ui_cfg().get("view")
+        if m in ("studio", "settings"):
+            return m
+        return "studio" if webview.available() else "settings"
+
+    def set_mode(self, m):
+        if m not in ("studio", "settings"):
+            return
+        self.mode.set_value(m)
+        if self._ui_cfg().get("view") != m:
+            self._ui_cfg()["view"] = m
+            self.ctx.save_config_soon()
+        self._apply_mode(m, show=True)
+
+    def _apply_mode(self, m, show=True):
+        self.head.setMaximumWidth(16777215 if m == "studio" else self.settings.MAX_W)
+        # Settings: dešinėje - slinkties juostos plotis, kad antraštė stovėtų virš kortelių
+        sb = 0 if m == "studio" else self.settings.verticalScrollBar().sizeHint().width()
+        self.head_row.setContentsMargins(32, 24, 32 + sb, 12)
+        if m == "studio":
+            self.stack.setCurrentWidget(self.studio)
+            if show and self.isVisible():
+                self._ensure_view()
+        else:
+            self._drop_view()
+            self.stack.setCurrentWidget(self.settings)
+            if show:
+                self.settings.on_show()
+
+    # ---- studijos vaizdas ----
+    def _ensure_view(self):
+        if self.view is not None or not webview.available():
+            self.fallback.setVisible(self.view is None)
+            return
+        if not self.settings._ensure_server():
+            self.fallback_msg.setText(self.ctx.obs.error or "Local server is off")
+            self.fallback_msg.setVisible(True)
+            self.fallback.setVisible(True)
+            return
+        view = webview.make_view(self.studio, f"{self.ctx.obs.base_url()}/stream/studio")
+        if view is None:  # WebEngine neįsikėlė - lieka naršyklė
+            self.fallback.setVisible(True)
+            return
+        self.view = view
+        self.fallback.setVisible(False)
+        lay = self.studio.layout()
+        lay.insertWidget(0, view, 1)
+        lay.setStretch(lay.count() - 1, 0)
+
+    def _drop_view(self, now=False):
+        v, self.view = self.view, None
+        if v is not None:
+            self.studio.layout().removeWidget(v)
+            webview.destroy_view(v, now=now)
+            self.studio.layout().setStretch(self.studio.layout().count() - 1, 1)
+        self.fallback.setVisible(not webview.available())
+
+    def release(self):
+        """Programos pabaiga: WebEngine vaizdas sunaikinamas iškart."""
+        self._drop_view(now=True)
+
+    def _open_control(self):
+        opener = getattr(self.ctx, "open_stream_control", None)
+        if opener is not None:
+            opener()
+
+    # ---- Control Center ----
+    def on_show(self):
+        if self.mode.value == "studio":
+            if self.isVisible():
+                self._ensure_view()
+        else:
+            self.settings.on_show()
+
+    def tick(self, snap):
+        if self.mode.value == "settings":
+            self.settings.tick(snap)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if self.mode.value == "studio":
+            self._ensure_view()
+
+    def hideEvent(self, e):
+        super().hideEvent(e)
+        if not e.spontaneous():  # kitas skirtukas / langas paslėptas (ne sumažintas)
+            self._drop_view()

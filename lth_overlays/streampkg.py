@@ -29,6 +29,7 @@ from .obsws import ObsWs
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "stream")
 FONTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "fonts")
 DEFAULT_LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "brand", "lth-logo.png")
+PLACEHOLDER_LOGO = os.path.join(DATA_DIR, "placeholder-logo.png")
 
 SCENES = ("intro", "starting", "live", "brb", "outro")
 BAR_ITEMS = ("viewers", "last_donation", "top_donor", "last_follow", "last_sub")
@@ -39,6 +40,7 @@ VIEWERS_IDLE_S = 20.0  # tiek be /stream/live.json užklausų - žiūrovų nebet
 VIEWERS_STALE_S = 120.0
 SL_URL = "wss://sockets.streamlabs.com/socket.io/?token={token}&EIO=3&transport=websocket"
 UA = "LTH-Overlays"
+EVENTS_MAX = 200  # Stream Control įvykių sąrašas (atmintyje, nuo paleidimo)
 LOGO_MAX = 4 * 1024 * 1024
 MEDIA_MAX = 300 * 1024 * 1024
 CHUNK = 1024 * 1024
@@ -61,17 +63,22 @@ DEFAULT_LAYOUT = {
 }
 
 
+def default_logo() -> str:
+    """Logotipas, kol žmogus neįkėlė savo: neutralus pavyzdys (be LTH ženklo); jo nėra - senas paketo logotipas."""
+    return PLACEHOLDER_LOGO if os.path.isfile(PLACEHOLDER_LOGO) else DEFAULT_LOGO
+
+
 def defaults(driver_name: str = "") -> dict:
-    first = (driver_name or "").strip().split(" ")[0] if (driver_name or "").strip() else ""
+    """Naujo diegimo reikšmės - neutralūs pavyzdžiai (jokio LTH ženklo). Išsaugotos reikšmės nekeičiamos (_fill)."""
     return {
         "version": 1,
         "theme": DEFAULT_THEME,
         "scene": "starting",
-        "brand": {"title": "LTH Racing", "subtitle": "", "logo": "", "accent": "", "accent2": "",
-                  "socials": ["", "", ""], "palette": {}},
+        "brand": {"title": "Your Channel", "subtitle": "", "logo": "", "accent": "", "accent2": "",
+                  "socials": ["twitch.tv/yourname", "youtube.com/@yourname", "discord.gg/yourserver"], "palette": {}},
         "texts": {"intro": "", "starting": "Starting soon", "brb": "Be right back", "outro": "Thanks for watching",
                   "live_tag": "LIVE"},
-        "camera": {"show": True, "name": first, "corner": "br", "size": "m", "source": "lth", "device": "",
+        "camera": {"show": True, "name": "", "corner": "br", "size": "m", "source": "lth", "device": "",
                    "mirror": False},
         "countdown": {"end_ms": 0},
         "bar": {"show": True, "pos": "bottom", "items": ["viewers", "last_donation", "top_donor", "last_follow"]},
@@ -398,11 +405,28 @@ def _num(v):
         return None
 
 
+def _platform(data: dict, typ: str) -> str:
+    """Streamlabs „for“ -> twitch | youtube | streamlabs | ... ("" - nežinoma)."""
+    if typ == "superchat":
+        return "youtube"
+    f = str(data.get("for") or "").lower()
+    return f[:-len("_account")] if f.endswith("_account") else f
+
+
+def _int(v):
+    try:
+        return int(float(str(v).strip()))
+    except (TypeError, ValueError):
+        return None
+
+
 def streamlabs_events(data) -> list:
-    """Streamlabs „event“ duomenys -> [{kind: donation|follow|sub, name, amount?, value?, test, id}]."""
+    """Streamlabs „event“ duomenys -> [{kind: donation|follow|sub, type, name, amount?, value?, currency?, message?,
+    months?, platform, test, id}]. type - Streamlabs rūšis: donation | superchat | follow | subscription | resub."""
     if not isinstance(data, dict):
         return []
     typ = str(data.get("type") or "")
+    plat = _platform(data, typ)
     msgs = data.get("message")
     if isinstance(msgs, dict):
         msgs = [msgs]
@@ -417,27 +441,34 @@ def streamlabs_events(data) -> list:
             continue
         ev = {"name": name[:60], "test": bool(m.get("isTest") or data.get("isTest") or m.get("repeat")),
               "id": str(m.get("_id") or m.get("id") or m.get("event_id") or data.get("event_id") or "")}
+        extra = {"type": typ, "platform": plat}
+        cur = str(m.get("currency") or "").strip()[:8]
         if typ == "donation":
             value = _num(m.get("amount"))
             amt = str(m.get("formatted_amount") or "").strip()
             if not amt:
-                cur = str(m.get("currency") or "").strip()
                 amt = (f"{value:.2f} {cur}".strip() if value is not None else "")
             if not amt:
                 continue
             ev.update(kind="donation", amount=amt, value=value)
+            extra.update(currency=cur, message=m.get("message"))
         elif typ == "superchat":
             micros = _num(m.get("amount"))
             amt = str(m.get("displayString") or "").strip()
             if not amt:
                 continue
             ev.update(kind="donation", amount=amt, value=(micros / 1e6) if micros is not None else None)
+            extra.update(currency=cur, message=m.get("comment") or m.get("message"))
         elif typ == "follow":
             ev.update(kind="follow")
         elif typ in ("subscription", "resub"):
             ev.update(kind="sub")
+            extra.update(months=_int(m.get("months")), message=m.get("message"))
         else:
             continue
+        msg = extra.get("message")
+        extra["message"] = str(msg).strip()[:500] if isinstance(msg, (str, int, float)) and str(msg).strip() else ""
+        ev.update(extra)
         out.append(ev)
     return out
 
@@ -508,6 +539,7 @@ class StreamPackage(QObject):
     changed = Signal(str)  # pakeisto lauko kelias
     status_changed = Signal()  # Streamlabs / OBS būsena, kamerų sąrašas
     media_saved = Signal(str, str)  # scena, klaida ("" - pavyko); fono įkėlimui iš Stream skirtuko
+    event_added = Signal()  # naujas Streamlabs įvykis (gali būti išsiųstas iš Streamlabs gijos)
     _call = Signal(object)  # (fn, Future) - darbas UI gijai iš HTTP gijų
 
     def __init__(self, ctx):
@@ -522,6 +554,9 @@ class StreamPackage(QObject):
         self._cache = (0, b"{}")
         self._stopping = False
         self.live = LiveInfo()
+        self._ev_lock = threading.Lock()
+        self._events = collections.deque(maxlen=EVENTS_MAX)
+        self._ev_ids = collections.deque(maxlen=500)
         self.sl_status = ("Off", "faint")
         self._sl_thread = None
         self._sl_stop = threading.Event()
@@ -731,12 +766,12 @@ class StreamPackage(QObject):
         name = v.split("?", 1)[0]
         if _LOGO_RE.fullmatch(name):
             p = os.path.join(self.dir, name)
-            return p if os.path.isfile(p) else DEFAULT_LOGO
+            return p if os.path.isfile(p) else default_logo()
         # senesnės versijos: absoliutus kelias į paveikslėlį (be SVG)
         if (v and os.path.isabs(v) and os.path.isfile(v)
                 and os.path.splitext(v)[1].lower() in (".png", ".jpg", ".jpeg", ".webp", ".gif")):
             return v
-        return DEFAULT_LOGO
+        return default_logo()
 
     def store_media(self, scene: str, read, length: int) -> dict:
         """Medija scenai iš srauto (read(n) -> baitai), dalimis į diską. Bet kuri gija; būsena keičiama UI gijoje.
@@ -896,6 +931,32 @@ class StreamPackage(QObject):
                     break
         return twitch_channel(str(w.get("twitch") or ""))
 
+    # ---- įvykių sąrašas (Stream Control) ----
+    def record_event(self, ev: dict, when: float | None = None) -> bool:
+        """Streamlabs įvykis į sąrašą (bet kuri gija). Dublikatai (tas pats id) - ne. -> ar įrašyta."""
+        kind = ev.get("kind")
+        if kind not in ("donation", "follow", "sub") or not ev.get("name"):
+            return False
+        typ = ev.get("type") or {"donation": "donation", "follow": "follow", "sub": "subscription"}[kind]
+        entry = {"type": typ, "name": str(ev["name"]), "amount": ev.get("amount") or "",
+                 "currency": ev.get("currency") or "", "message": ev.get("message") or "",
+                 "months": ev.get("months"), "platform": ev.get("platform") or "",
+                 "time": time.time() if when is None else float(when), "test": bool(ev.get("test")),
+                 "id": str(ev.get("id") or "")}
+        with self._ev_lock:
+            if entry["id"]:
+                if entry["id"] in self._ev_ids:
+                    return False
+                self._ev_ids.append(entry["id"])
+            self._events.append(entry)
+        self.event_added.emit()
+        return True
+
+    def recent_events(self) -> list:
+        """Įvykiai, naujausi pirmi (kopijos)."""
+        with self._ev_lock:
+            return [dict(e) for e in reversed(self._events)]
+
     # ---- paleidimas ----
     def start(self):
         self._stopping = False
@@ -1013,6 +1074,7 @@ class StreamPackage(QObject):
                 elif kind == "event" and data[0] == "event":
                     for ev in streamlabs_events(data[1] if len(data) > 1 else None):
                         self.live.apply(ev)
+                        self.record_event(ev)
                         if ev.get("test"):
                             self._set_sl("Connected, test alert seen", "good", stop)
                 elif kind == "ping":

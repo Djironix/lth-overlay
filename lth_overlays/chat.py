@@ -22,6 +22,7 @@ import urllib.parse
 import urllib.request
 
 IDLE_STOP_S = 30.0
+HISTORY = 500  # žinučių atmintyje (Stream Control rodo visas, valdiklis - paskutines)
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
       "Chrome/126.0 Safari/537.36")
 
@@ -206,7 +207,7 @@ def parse_live_chat_page(html: str):
 class ChatHub:
     def __init__(self):
         self._lock = threading.Lock()
-        self.messages = collections.deque(maxlen=200)
+        self.messages = collections.deque(maxlen=HISTORY)
         self.seq = 0
         self.status = {"t": "", "y": ""}
         self._cfg = ("", "")

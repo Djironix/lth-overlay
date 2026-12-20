@@ -31,10 +31,10 @@
   };
   const DEFAULT_STATE = {
     version: 0, theme: window.LTH_THEME_DEFAULT || "trackmap-gold", scene: "starting",
-    brand: {title: "LTH Racing", subtitle: "iRacing", logo: "", accent: "", accent2: "", palette: {},
-            socials: ["twitch.tv/lthracing", "youtube.com/@lthracing", "discord.gg/lthracing"]},
+    brand: {title: "Your Channel", subtitle: "", logo: "", accent: "", accent2: "", palette: {},
+            socials: ["twitch.tv/yourname", "youtube.com/@yourname", "discord.gg/yourserver"]},
     texts: {intro: "", starting: "Starting soon", brb: "Be right back", outro: "Thanks for watching", live_tag: "LIVE"},
-    camera: {show: true, name: "Ignas", corner: "br", size: "m", source: "lth", device: "", mirror: false},
+    camera: {show: true, name: "", corner: "br", size: "m", source: "lth", device: "", mirror: false},
     countdown: {end_ms: 0},
     bar: {show: true, pos: "bottom", items: ["viewers", "last_donation", "top_donor", "last_follow"]},
     streamlabs: {alert_url: "", chat_url: ""},
@@ -265,7 +265,7 @@
       const cu = (state.streamlabs || {}).chat_url || "";
       const inner = SL_URL.test(cu) ? `<iframe class="chatf" src="${esc(cu)}" scrolling="no"></iframe>`
         : APP && !DEMO ? `<iframe class="chatf" src="${BASE}/../w/chat?fit=1" scrolling="no"></iframe>`
-        : '<div class="chatdemo">' + [["Šymka", "gg, that save"], ["Nedas", "what tyre pressures?"], ["Lukas", "P3 incoming"], ["Ignas", "LET'S GO"]]
+        : '<div class="chatdemo">' + [["alex_r", "gg, that save"], ["mika", "what tyre pressures?"], ["jonas_k", "P3 incoming"], ["sam", "LET'S GO"]]
           .map(([n, m]) => `<p><b>${esc(n)}</b> ${esc(m)}</p>`).join("") + "</div>";
       h += `<div class="el chatbox${isHidden("chat", true) ? " hid" : ""}" data-el="chat" style="left:${chr[0]}px;top:${chr[1]}px;width:${chr[2]}px;height:${chr[3]}px;${styleVars("chat")}">${inner}</div>`;
     }
@@ -573,7 +573,7 @@
     return lut;
   })();
   // sample timing data for the broadcast / lap chart themes (fictional codes)
-  const CODES = ["LTH", "SYM", "KAU", "VIL", "PAN", "SIA", "KLA", "ALY", "UTE", "MAR", "JON", "BIR"];
+  const CODES = ["ME", "SYM", "KAU", "VIL", "PAN", "SIA", "KLA", "ALY", "UTE", "MAR", "JON", "BIR"];
   const IDEAS = {
     trackmap(pal, r) {
       let list = null, layer = null, cur = -1, path = null, since = 0;

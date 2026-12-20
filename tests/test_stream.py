@@ -495,7 +495,8 @@ def test_parse_socketio_frames():
     kind, data = streampkg.parse_socketio(DONATION)
     assert kind == "event" and data[0] == "event"
     ev = streampkg.streamlabs_events(data[1])
-    assert ev == [{"name": "Jonas", "test": False, "id": "d1", "kind": "donation", "amount": "€5.00", "value": 5.0}]
+    assert ev == [{"name": "Jonas", "test": False, "id": "d1", "kind": "donation", "amount": "€5.00", "value": 5.0,
+                   "type": "donation", "platform": "streamlabs", "currency": "EUR", "message": "Gaz!"}]
     assert streampkg.streamlabs_events(streampkg.parse_socketio(SMALL)[1][1])[0]["amount"] == "1.00 EUR"
     assert streampkg.streamlabs_events(streampkg.parse_socketio(FOLLOW)[1][1])[0]["kind"] == "follow"
     assert streampkg.streamlabs_events(streampkg.parse_socketio(SUB)[1][1])[0]["kind"] == "sub"
@@ -563,10 +564,19 @@ def test_streamlabs_client_against_fake_socketio(qapp):
     th = threading.Thread(target=pkg._sl_run, args=("tok", stop, f"ws://127.0.0.1:{srv.port}/socket.io/?EIO=3"),
                           daemon=True)
     th.start()
+    added = []
+    pkg.event_added.connect(lambda: added.append(1))
     try:
         assert _wait(lambda: pkg.live.snapshot()["last_follow"] == "viewer_one", qapp=qapp)
         assert pkg.live.snapshot()["last_donation"] == {"name": "Jonas", "amount": "€5.00"}
         assert pkg.sl_status[0].startswith("Connected")
+        # Stream Control įvykių sąrašas: naujausias pirmas, bandomasis pažymėtas
+        assert _wait(lambda: len(pkg.recent_events()) == 3, qapp=qapp) and len(added) == 3
+        evs = pkg.recent_events()
+        assert [e["type"] for e in evs] == ["donation", "follow", "donation"]
+        assert evs[0]["test"] and evs[0]["name"] == "Test" and not evs[2]["test"]
+        assert evs[2]["amount"] == "€5.00" and evs[2]["currency"] == "EUR" and evs[2]["message"] == "Gaz!"
+        assert evs[1]["platform"] == "twitch" and evs[2]["platform"] == "streamlabs"
         assert not srv.errors
     finally:
         stop.set()
@@ -581,8 +591,9 @@ def test_package_defaults_set_and_private_fields():
     pkg = streampkg.StreamPackage(ctx)
     st = ctx.config.data["stream_pkg"]
     assert st["theme"] == "trackmap-gold" and st["scene"] == "starting"
-    assert st["brand"]["title"] == "LTH Racing" and st["brand"]["subtitle"] == ""
-    assert st["camera"] == {"show": True, "name": "Ignas", "corner": "br", "size": "m", "source": "lth", "device": "",
+    assert st["brand"]["title"] == "Your Channel" and st["brand"]["subtitle"] == ""
+    assert st["brand"]["socials"] == ["twitch.tv/yourname", "youtube.com/@yourname", "discord.gg/yourserver"]
+    assert st["camera"] == {"show": True, "name": "", "corner": "br", "size": "m", "source": "lth", "device": "",
                             "mirror": False}
     assert st["layout"] == {} and st["style"] == {} and st["custom"] == {} and st["media"] == {}
     assert st["brand"]["palette"] == {} and st["obs_exe"] == ""
@@ -1254,7 +1265,7 @@ def test_stream_page_controls(oapp, qapp, monkeypatch):
     cc = oapp.control
     cc.go("stream")
     qapp.processEvents()
-    page = cc._pages["stream"]
+    page = cc._pages["stream"].settings
     pkg = oapp.stream
     # scenos
     page.scene_btns["live"].click()
@@ -1277,12 +1288,12 @@ def test_stream_page_controls(oapp, qapp, monkeypatch):
     v = pkg.version
     page.e_title.setFocus()
     QTest.keyClicks(page.e_title, "!")
-    assert pkg.get("brand.title") == "LTH Racing" and pkg.version == v
-    assert _wait(lambda: pkg.get("brand.title") == "LTH Racing!", 2, qapp)
+    assert pkg.get("brand.title") == "Your Channel" and pkg.version == v
+    assert _wait(lambda: pkg.get("brand.title") == "Your Channel!", 2, qapp)
     page.e_socials[1].setText("youtube.com/@lth")
     page.e_socials[1].textEdited.emit("youtube.com/@lth")
     page._flush("brand.socials")
-    assert pkg.get("brand.socials") == ["", "youtube.com/@lth", ""]
+    assert pkg.get("brand.socials") == ["twitch.tv/yourname", "youtube.com/@lth", "discord.gg/yourserver"]
     # kamera, juosta
     page.s_corner.changed.emit("tl")
     page.s_size.changed.emit("l")
@@ -1329,7 +1340,7 @@ def test_stream_page_studio_logo_camera_media_obs(oapp, qapp, monkeypatch, tmp_p
     cc = oapp.control
     cc.go("stream")
     qapp.processEvents()
-    page = cc._pages["stream"]
+    page = cc._pages["stream"].settings
     pkg = oapp.stream
     toasts = []
     monkeypatch.setattr(cc, "toast", lambda t: toasts.append(t))
@@ -1353,7 +1364,7 @@ def test_stream_page_studio_logo_camera_media_obs(oapp, qapp, monkeypatch, tmp_p
     page._pick_logo()
     assert toasts[-1].startswith("Use a PNG") and pkg.get("brand.logo").startswith("stream_logo.png?")
     page.b_logo_reset.click()
-    assert pkg.get("brand.logo") == "" and page.logo_name.text() == "LTH logo"
+    assert pkg.get("brand.logo") == "" and page.logo_name.text() == "Sample logo"
     assert not page.b_logo_reset.isVisibleTo(page)
     # kamera: šaltinis, sąrašas iš naršyklės, veidrodis
     assert page.s_src.value == "lth" and page.row_dev.isVisibleTo(page) and page.cam_note.isVisibleTo(page)
@@ -1439,3 +1450,387 @@ def test_stream_page_studio_logo_camera_media_obs(oapp, qapp, monkeypatch, tmp_p
 
 
 STREAM_SCENES_T = ("intro", "starting", "live", "brb", "outro")
+
+
+# ====================================================================== 0.8.1: neutralūs numatytieji, įvykiai
+def test_fresh_defaults_are_neutral_but_saved_values_stay(tmp_path, monkeypatch):
+    pkg = streampkg.StreamPackage(_Ctx())
+    assert "LTH" not in json.dumps(pkg.state["brand"]) and pkg.get("camera.name") == ""
+    old = {"driver_name": "Ignas Petraitis", "profile": "race", "profiles": {"race": {"widgets": {}}},
+           "stream_pkg": {"version": 7, "brand": {"title": "LTH Racing", "socials": ["twitch.tv/lth", "", ""]},
+                          "camera": {"name": "Ignas"}}}
+    pkg = streampkg.StreamPackage(_Ctx(old))
+    assert pkg.get("brand.title") == "LTH Racing" and pkg.get("brand.socials") == ["twitch.tv/lth", "", ""]
+    assert pkg.get("camera.name") == "Ignas" and pkg.get("camera.corner") == "br" and pkg.version == 7
+    # logotipas: neutralus pavyzdys, o jei jo dar nėra - senas paketo logotipas (niekada 404)
+    ph = tmp_path / "placeholder-logo.png"
+    ph.write_bytes(_png(4, 4))
+    monkeypatch.setattr(streampkg, "PLACEHOLDER_LOGO", str(ph))
+    assert pkg.logo_file() == str(ph) == streampkg.default_logo()
+    monkeypatch.setattr(streampkg, "PLACEHOLDER_LOGO", str(tmp_path / "missing.png"))
+    assert pkg.logo_file() == streampkg.DEFAULT_LOGO and os.path.isfile(streampkg.DEFAULT_LOGO)
+
+
+def test_streamlabs_event_details():
+    sc = streampkg.streamlabs_events({"type": "superchat", "for": "youtube_account", "message": [
+        {"name": "Ona", "amount": "2000000", "displayString": "€2.00", "currency": "EUR", "comment": "Labas!",
+         "id": "x1"}]})[0]
+    assert (sc["type"], sc["platform"], sc["currency"], sc["message"], sc["kind"]) == \
+        ("superchat", "youtube", "EUR", "Labas!", "donation")
+    rs = streampkg.streamlabs_events({"type": "resub", "for": "twitch_account", "message": [
+        {"name": "subber", "months": "12", "message": "a year!"}]})[0]
+    assert rs["kind"] == "sub" and rs["months"] == 12 and rs["message"] == "a year!" and rs["platform"] == "twitch"
+    yt = streampkg.streamlabs_events(streampkg.parse_socketio(YT_SUB)[1][1])[0]
+    assert yt["type"] == "follow" and yt["platform"] == "youtube" and yt["message"] == ""
+    don = streampkg.streamlabs_events({"type": "donation", "message": [{"name": "A", "amount": 3, "message": {}}]})[0]
+    assert don["message"] == "" and don["amount"] == "3.00"
+
+
+def test_event_log_dedupe_order_and_cap(qapp):
+    pkg = streampkg.StreamPackage(_Ctx())
+    n = []
+    pkg.event_added.connect(lambda: n.append(1))
+    assert pkg.recent_events() == []
+    assert pkg.record_event({"kind": "follow", "name": "a", "id": "f1"}, when=100)
+    assert not pkg.record_event({"kind": "follow", "name": "a", "id": "f1"}, when=101)  # dublikatas
+    assert not pkg.record_event({"kind": "bits", "name": "x"}) and not pkg.record_event({"kind": "follow"})
+    assert pkg.record_event({"kind": "sub", "name": "b", "months": 3}, when=102)
+    ev = pkg.recent_events()
+    assert [e["name"] for e in ev] == ["b", "a"] and ev[0]["type"] == "subscription" and ev[0]["months"] == 3
+    assert ev[1]["time"] == 100 and len(n) == 2
+    for i in range(250):
+        pkg.record_event({"kind": "follow", "name": f"n{i}", "id": f"x{i}"})
+    ev = pkg.recent_events()
+    assert len(ev) == streampkg.EVENTS_MAX == 200 and ev[0]["name"] == "n249"
+
+
+def test_stream_control_helpers():
+    from lth_overlays.control import stream_control as SC
+    assert [SC.rel_time(x) for x in (5, 120, 7300, 90000)] == ["now", "2 min", "2 h", "1 d"]
+    assert SC.clock(3_723_000) == "1:02:03" and SC.clock(65_000) == "1:05" and SC.clock(None) == "0:00"
+    assert SC.event_title({"type": "resub", "months": 7}) == "Resub · 7 months"
+    assert SC.event_title({"type": "subscription", "platform": "youtube", "months": 1}) == "Member"
+    assert SC.event_title({"type": "follow", "platform": "youtube"}) == "Subscribe"
+    assert SC.event_title({"type": "superchat"}) == "Super Chat"
+    assert SC.readable("#0000aa").lightnessF() > 0.55 and SC.readable("#ffcc00").name() == "#ffcc00"
+    assert SC._named("OBS", "OBS not running") == "OBS not running"
+    assert SC._named("Streamlabs", "Token rejected") == "Streamlabs: token rejected"
+    data = {"profile": "race", "profiles": {
+        "race": {"widgets": {"chat": {"twitch": "", "youtube": "", "visible": False}}},
+        "stream": {"widgets": {"chat": {"twitch": "Chan", "youtube": "@yt"}}}}}
+    assert SC.chat_source(data) == ("Chan", "@yt")  # dabartinis profilis be kanalo ir nerodomas
+    data["profiles"]["race"]["widgets"]["chat"]["visible"] = True
+    assert SC.chat_source(data) == ("", "")  # rodomas valdiklis - jo nustatymai (centras nešokinėja)
+    data["profiles"]["race"]["widgets"]["chat"]["twitch"] = "mine"
+    assert SC.chat_source(data) == ("mine", "")
+    assert SC.chat_source({}) == ("", "")
+
+
+def _sc_hub(oapp, monkeypatch):
+    hub = oapp.chat
+    monkeypatch.setattr(hub, "touch", lambda: None)  # jokio tinklo
+    return hub
+
+
+def _push(hub, msgs):
+    with hub._lock:
+        hub.messages.extend(msgs)
+        hub.seq += 1
+
+
+def test_stream_control_window(oapp, qapp, monkeypatch):
+    from PySide6.QtCore import Qt
+    from lth_overlays.chat import ChatMsg
+    from lth_overlays.control import stream_control as SC
+    from lth_overlays import webview
+    monkeypatch.setattr(oapp.stream, "touch_live", lambda: None)
+    hub = _sc_hub(oapp, monkeypatch)
+    pkg = oapp.stream
+    sc = oapp.open_stream_control()
+    qapp.processEvents()
+    assert sc.isVisible() and sc.windowTitle() == "Stream Control" and oapp.open_stream_control() is sc
+    # ekranai: abi pusės sinchronizuotos
+    sc.screen_btns["live"].click()
+    assert pkg.get("scene") == "live" and sc.screen_btns["live"].isChecked()
+    pkg.set("scene", "brb")
+    assert sc.screen_btns["brb"].isChecked() and not sc.screen_btns["live"].isChecked()
+    oapp.open_control_center()
+    oapp.control.go("stream")
+    page = oapp.control._pages["stream"].settings
+    page.scene_btns["intro"].click()
+    assert sc.screen_btns["intro"].isChecked()
+    # klavišai 1..5 tik šiame lange
+    keys = [s for s in sc._shortcuts if s.key().toString() == "3"]
+    assert len(sc._shortcuts) == 10 and keys and keys[0].context() == Qt.ShortcutContext.WindowShortcut
+    keys[0].activated.emit()
+    assert pkg.get("scene") == "live"
+    # laikmatis
+    sc.cd_btns[5].click()
+    assert "left" in sc.cd_state.text() and pkg.get("countdown.end_ms") > 0
+    sc.b_cd_clear.click()
+    assert sc.cd_state.text() == "Off"
+    # chat: be kanalo - patarimas
+    sc._sync_chat()
+    assert sc.chat.stack.currentIndex() == 0 and sc.chat.empty.text() == SC.EMPTY_CHAT
+    oapp.config.widget("chat")["twitch"] = "somechan"
+    sc._sync_chat()
+    assert sc.chat.empty.text() == "No messages yet" and hub._cfg[0] == "somechan"
+    now = time.time()
+    _push(hub, [ChatMsg(f"m{i}", now - 100 + i, "t" if i % 2 else "y", f"user{i}", f"u{i}", "", f"hello {i}")
+                for i in range(60)])
+    sc._sync_chat()
+    assert sc.chat.stack.currentIndex() == 1
+    txt = sc.chat.view.toPlainText()
+    assert "user0: hello 0" in txt and "user59: hello 59" in txt and txt.count("\n") == 59
+    assert sc.chat.status.full_text() == ""  # be ryšio būsenos (tinklas išjungtas)
+    sc.resize(1000, 600)
+    qapp.processEvents()
+    sb = sc.chat.view.verticalScrollBar()
+    assert sb.maximum() > 0 and sb.value() == sb.maximum()  # prie apačios
+    sb.setValue(0)
+    _push(hub, [ChatMsg("new", now, "t", "late", "late", "#123456", "<b>not html</b>")])
+    sc._sync_chat()
+    assert sb.value() == 0 and sc.chat.b_new.isVisible()  # neslenka, kai žiūri senas
+    assert "late: <b>not html</b>" in sc.chat.view.toPlainText()
+    sc.chat.b_new.click()
+    assert sb.value() == sb.maximum() and not sc.chat.b_new.isVisible()
+    _push(hub, [ChatMsg("new2", now, "y", "next", "next", "", "auto")])
+    sc._sync_chat()
+    qapp.processEvents()
+    assert sb.value() == sb.maximum() and not sc.chat.b_new.isVisible()
+    # moderatorius ištrynė - perpiešiama; seniausių nebelieka (atnaujinama be perpiešimo)
+    hub._apply([("del", "m5")])
+    sc._sync_chat()
+    assert "hello 5\n" not in sc.chat.view.toPlainText() and "hello 6" in sc.chat.view.toPlainText()
+    with hub._lock:
+        for _ in range(3):
+            hub.messages.popleft()
+        hub.messages.append(ChatMsg("new3", now, "t", "z", "z", "", "last"))
+        hub.seq += 1
+    sc._sync_chat()
+    t = sc.chat.view.toPlainText()
+    assert "hello 0" not in t and "hello 3" in t and t.endswith("z: last") and len(sc.chat._mids) == len(hub.messages)
+    assert sc.chat.view.document().blockCount() == len(hub.messages)
+    sc.chat.size_seg.changed.emit("l")
+    assert oapp.config.data["stream_control"]["font"] == "l" and sc.chat.view.toPlainText() == t
+    # įvykiai
+    sc._sync_events()
+    assert sc.events.stack.currentIndex() == 0 and sc.events.empty.text() == SC.EMPTY_EVENTS
+    pkg.state["streamlabs"]["socket_token"] = "tok"
+    sc._sync_events()
+    assert sc.events.empty.text() == "No events yet"
+    pkg.record_event({"kind": "donation", "type": "donation", "name": "Jonas", "amount": "€5.00", "message": "Go",
+                      "id": "d1"}, when=now - 125)
+    pkg.record_event({"kind": "follow", "type": "follow", "name": "fan", "id": "f1", "test": True}, when=now)
+    qapp.processEvents()
+    rows = sc.events._rows
+    assert sc.events.stack.currentIndex() == 1 and [r.ev["name"] for r in rows] == ["fan", "Jonas"]
+    assert rows[1].when.text() == "2 min" and rows[0].when.text() == "now"
+    pkg.record_event({"kind": "sub", "type": "resub", "name": "s", "months": 4, "id": "s1"}, when=now)
+    qapp.processEvents()
+    assert [r.ev["name"] for r in sc.events._rows] == ["s", "fan", "Jonas"] and sc.events._rows[1] is rows[0]
+    # peržiūra: be WebEngine jos nėra
+    assert sc.preview.isVisible() == webview.available()
+    # siauras langas - viskas vienas po kito
+    sc.resize(460, 900)
+    qapp.processEvents()
+    assert sc.split.orientation() == Qt.Orientation.Vertical and sc._cols == 2
+    assert sc.screen_btns["outro"].width() > 150
+    sc.resize(1400, 900)
+    qapp.processEvents()
+    assert sc.split.orientation() == Qt.Orientation.Horizontal and sc._cols == 5
+    # visada viršuje
+    sc.t_top.click()
+    assert oapp.config.data["stream_control"]["on_top"] is True
+    assert sc.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
+    sc.t_top.click()
+    assert not sc.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
+    # uždarius - tik paslepiama, laikmačiai sustoja, vieta įsimenama
+    assert sc.t_fast.isActive()
+    sc.close()
+    qapp.processEvents()
+    assert not sc.isVisible() and not sc.t_fast.isActive() and oapp.stream_control is sc
+    assert oapp.config.data["stream_control"].get("geometry")
+    assert not sc.grab().isNull()
+
+
+def test_stream_control_obs_status(oapp, qapp, monkeypatch):
+    from concurrent.futures import Future
+    monkeypatch.setattr(oapp.stream, "touch_live", lambda: None)
+    ws = oapp.stream.obs
+    asked = []
+
+    def fake(rtype, data=None):
+        asked.append(rtype)
+        f = Future()
+        f.set_result({"outputActive": rtype == "GetStreamStatus", "outputDuration": 3_723_000,
+                      "outputPaused": False})
+        return f
+    monkeypatch.setattr(ws, "request", fake)
+    sc = oapp.open_stream_control()
+    assert not sc.p_live.isVisibleTo(sc) and asked == []  # neprisijungus - nieko neklausia
+    ws.connected = True
+    ws._thread = object()
+    try:
+        sc._sync_status()
+        assert sc.p_obs.text == "OBS connected"
+        sc._poll_obs()
+        sc._poll_obs()  # antras kartas - tik paima atsakymą ir klausia iš naujo
+        assert asked.count("GetStreamStatus") == 2
+        assert sc.p_live.isVisibleTo(sc) and sc.p_live.text.startswith("LIVE 1:02:0")
+        assert not sc.p_rec.isVisibleTo(sc)
+        assert sc.t_obs.interval() >= 2000
+    finally:
+        ws.connected = False
+        ws._thread = None
+    sc._poll_obs()
+    assert not sc.p_live.isVisibleTo(sc)
+    oapp.stream.sl_status = ("Token rejected", "bad")
+    sc._sync_status()
+    assert sc.p_sl.text == "Streamlabs: token rejected" and sc.p_obs.text == "OBS off"
+    sc.hide()
+
+
+class _FakeView:
+    """Vietoj QWebEngineView (WebEngine šioje aplinkoje nėra)."""
+    made = []
+
+    def __init__(self, url):
+        from PySide6.QtWidgets import QWidget
+        self.w = QWidget()
+        self.url = url
+        self.destroyed_now = None
+        _FakeView.made.append(self)
+
+    def destroy_later(self, now=False):
+        self.destroyed_now = now
+        self.w.deleteLater()
+
+
+def test_stream_page_studio_switch(oapp, qapp, monkeypatch):
+    from lth_overlays import webview
+    from lth_overlays.control import stream_page as sp
+    oapp.obs.cfg["port"] = _free_port()
+    monkeypatch.setattr(webview, "available", lambda: False)
+    oapp.open_control_center()
+    cc = oapp.control
+    cc.go("stream")
+    qapp.processEvents()
+    page = cc._pages["stream"]
+    # be WebEngine: pradžioje Settings, Studio - mygtukas naršyklei
+    assert page.mode.value == "settings" and page.stack.currentWidget() is page.settings
+    assert page.note.text() == sp.NOTE_BROWSER
+    page.set_mode("studio")
+    assert page.view is None and page.fallback.isVisibleTo(page)
+    assert oapp.config.data["stream_ui"]["view"] == "studio"
+    page.set_mode("settings")
+    # su WebEngine (imitacija): vaizdas kuriamas rodant, naikinamas išeinant
+    monkeypatch.setattr(webview, "available", lambda: True)
+    views = []
+
+    def make(holder, url, muted=False, fit=False):
+        v = _FakeView(url)
+        views.append(v)
+        return v.w
+    monkeypatch.setattr(webview, "make_view", make)
+    destroyed = []
+    monkeypatch.setattr(webview, "destroy_view", lambda v, now=False: destroyed.append((v, now)))
+    page.set_mode("studio")
+    qapp.processEvents()
+    assert len(views) == 1 and views[0].url == f"{oapp.obs.base_url()}/stream/studio" and oapp.obs.running()
+    assert page.view is views[0].w and not page.fallback.isVisibleTo(page)
+    page.on_show()
+    assert len(views) == 1  # antro nekuria
+    cc.go("drivers")
+    qapp.processEvents()
+    assert destroyed and destroyed[-1] == (views[0].w, False) and page.view is None
+    cc.go("stream")
+    qapp.processEvents()
+    assert len(views) == 2 and page.view is views[1].w
+    page.set_mode("settings")
+    assert destroyed[-1][0] is views[1].w and page.view is None and page.stack.currentWidget() is page.settings
+    page.set_mode("studio")
+    qapp.processEvents()
+    assert len(views) == 3
+    page.release()
+    assert destroyed[-1] == (views[2].w, True)
+    # make_view nepavyko - lieka naršyklės mygtukas
+    monkeypatch.setattr(webview, "make_view", lambda *a, **k: None)
+    page.set_mode("settings")
+    page.set_mode("studio")
+    assert page.view is None and page.fallback.isVisibleTo(page)
+    # Stream Control mygtukas
+    page.b_control.click()
+    assert oapp.stream_control.isVisible()
+    oapp.stream_control.hide()
+    page.set_mode("settings")
+
+
+def test_webview_helpers(monkeypatch):
+    from PySide6.QtCore import QUrl
+    from lth_overlays import webview
+    assert webview.is_local(QUrl("http://127.0.0.1:8399/stream/studio"))
+    assert webview.is_local(QUrl("http://localhost:1/x")) and webview.is_local(QUrl("about:blank"))
+    assert not webview.is_local(QUrl("https://streamlabs.com/dashboard"))
+    assert not webview.is_local(QUrl("file:///C:/Windows/win.ini"))
+    assert not webview.is_local(QUrl("http://127.0.0.1.evil.com/"))
+    monkeypatch.setattr(webview, "_available", None)
+    monkeypatch.setenv("LTH_NO_WEBENGINE", "1")
+    assert webview.available() is False
+    monkeypatch.setattr(webview, "_available", None)
+    monkeypatch.delenv("LTH_NO_WEBENGINE")
+    import importlib.util
+    assert webview.available() == (importlib.util.find_spec("PySide6.QtWebEngineWidgets") is not None)
+    webview.destroy_view(None)
+    monkeypatch.delenv("QTWEBENGINE_CHROMIUM_FLAGS", raising=False)
+    webview._flags()
+    assert os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] == "--lang=en-US"
+    monkeypatch.setenv("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu --lang=de")
+    webview._flags()
+    assert os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] == "--disable-gpu --lang=de"
+
+
+def _build_dist():
+    import importlib.util
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    spec = importlib.util.spec_from_file_location("build_dist", os.path.join(root, "packaging", "build_dist.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_build_runtime_and_web_files(tmp_path, monkeypatch):
+    bd = _build_dist()
+    assert bd.runtime_id(True) == bd.runtime_id(False) + "-web" and bd.runtime_id(False).startswith("py3.13")
+    assert bd.WEB_PACKAGES == [f"PySide6-Addons=={bd.QT}", f"PySide6-WebEngine=={bd.QT}.140"]
+    assert bd.PACKAGES[0] == f"PySide6-Essentials=={bd.QT}"
+    for need in ("QtWebEngineProcess.exe", "QtWebEngineWidgets.pyd", "QtQuick.pyd", "Qt6WebEngineCore.dll",
+                 "resources/icudtl.dat", "resources/qtwebengine_resources.pak",
+                 "translations/qtwebengine_locales/en-US.pak"):
+        assert need in bd.WEB_KEEP
+    assert not any(".debug." in k for k in bd.WEB_KEEP)
+    # prune: kas reikalinga - lieka ir išbrauktuose aplankuose
+    site = tmp_path / "site"
+    for rel in ("PySide6/Qt6Qml.dll", "PySide6/Qt6QmlCompiler.dll", "PySide6/QtNetwork.pyd", "PySide6/Qt6Core.dll",
+                "PySide6/resources/icudtl.dat", "PySide6/resources/other.pak", "PySide6/translations/qt_de.qm",
+                "PySide6/designer.exe"):
+        f = site / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b"x")
+    bd.prune(str(site), {"PySide6/" + k for k in bd.WEB_KEEP})
+    left = sorted(str(p.relative_to(site)).replace(os.sep, "/") for p in site.rglob("*") if p.is_file())
+    assert left == ["PySide6/Qt6Core.dll", "PySide6/Qt6Qml.dll", "PySide6/QtNetwork.pyd",
+                    "PySide6/resources/icudtl.dat"]
+    bd.prune(str(site), set())  # be WebEngine - kaip anksčiau
+    left = sorted(str(p.relative_to(site)).replace(os.sep, "/") for p in site.rglob("*") if p.is_file())
+    assert left == ["PySide6/Qt6Core.dll"]
+
+
+def test_old_install_gets_full_download_for_web_runtime(monkeypatch):
+    from lth_overlays import updater as U
+    up = U.Updater.__new__(U.Updater)
+    up.info = {"version": "0.8.1", "runtime": "py3.13.18-qt6.12.0-web", "zip_url": "u", "sha_url": "s"}
+    monkeypatch.setattr(U, "runtime_id", lambda: "py3.13.18-qt6.12.0")  # 0.8.0 diegimas be WebEngine
+    assert up.needs_full()
+    monkeypatch.setattr(U, "runtime_id", lambda: "py3.13.18-qt6.12.0-web")
+    assert not up.needs_full()
