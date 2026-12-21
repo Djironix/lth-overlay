@@ -1,4 +1,4 @@
-LTH Overlays 0.8.2
+LTH Overlays 0.8.3
 ==================
 
 In-house iRacing overlays for the LTH community. 35 widgets, all set up from one Control
@@ -7,6 +7,12 @@ Sectors, Session, Race engineer, Flags, Radar, Overtake alert, Rejoin indicator,
 Pit helper, Pit commands, Pit window, Incidents, Stint, Formation, Radio, Fuel, Dash,
 Inputs, G-force, Tyres, Car setting changes, Engine warnings, Track map, Flat track map,
 Weather, Rain Master, Garage cover, Stream chat, Connection and Performance.
+
+New in 0.8.3
+------------
+- Fixed: an old copy of LTH Overlays (from an older download folder) started with Windows,
+  and opening the new one showed the old one. Now the new one closes the old copy and takes
+  its place, and Windows starts the new one from then on.
 
 New in 0.8.2
 ------------

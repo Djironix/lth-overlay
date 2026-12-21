@@ -112,17 +112,88 @@ def hotkey_from_msg(message) -> int | None:
         return int(msg.wParam)
     if _SHOW_MSG and msg.message == _SHOW_MSG:
         return SHOW_REQUEST
+    if _QUIT_MSG and msg.message == _QUIT_MSG and int(msg.wParam or 0) == os.getpid():
+        return QUIT_REQUEST
     return None
 
 
 # ---- antras paleidimas: paprašom jau veikiančios programos atidaryti Control Center ----
 SHOW_REQUEST = -1
+QUIT_REQUEST = -2  # kita (naujesnė) kopija prašo užsidaryti; wParam = mūsų pid
 _SHOW_MSG = 0
+_QUIT_MSG = 0
 if IS_WIN:
     try:
         _SHOW_MSG = int(_u32.RegisterWindowMessageW("LTHOverlays.ShowControlCenter"))
+        _QUIT_MSG = int(_u32.RegisterWindowMessageW("LTHOverlays.Quit"))
     except (AttributeError, OSError):
-        _SHOW_MSG = 0
+        _SHOW_MSG = _QUIT_MSG = 0
+
+
+def request_quit(pid: int) -> bool:
+    """Paprašo kitos LTH Overlays kopijos (0.8.3+) tvarkingai užsidaryti."""
+    if not IS_WIN or not _QUIT_MSG:
+        return False
+    return bool(_u32.PostMessageW(0xFFFF, _QUIT_MSG, int(pid), 0))
+
+
+def install_root(image: str) -> str | None:
+    """<diegimas>\\python\\pythonw.exe -> <diegimas>, jei šalia yra LTH Overlays.exe ir app\\run.py."""
+    py = os.path.dirname(image)
+    if os.path.basename(py).lower() != "python" or os.path.basename(image).lower() != "pythonw.exe":
+        return None
+    root = os.path.dirname(py)
+    if os.path.isfile(os.path.join(root, "LTH Overlays.exe")) and os.path.isfile(os.path.join(root, "app", "run.py")):
+        return root
+    return None
+
+
+def lth_processes() -> list:
+    """Kitos veikiančios LTH Overlays kopijos: [(pid, diegimo aplankas)]. Tik skaito procesų kelius."""
+    if not IS_WIN:
+        return []
+    out = []
+    try:
+        arr = (wintypes.DWORD * 4096)()
+        needed = wintypes.DWORD(0)
+        if not _k32.K32EnumProcesses(arr, ctypes.sizeof(arr), ctypes.byref(needed)):
+            return []
+        me = os.getpid()
+        _k32.OpenProcess.restype = wintypes.HANDLE
+        for pid in arr[:needed.value // ctypes.sizeof(wintypes.DWORD)]:
+            if not pid or pid == me:
+                continue
+            h = _k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if not h:
+                continue
+            try:
+                buf = ctypes.create_unicode_buffer(1024)
+                size = wintypes.DWORD(len(buf))
+                if _k32.QueryFullProcessImageNameW(wintypes.HANDLE(h), 0, buf, ctypes.byref(size)):
+                    root = install_root(buf.value)
+                    if root:
+                        out.append((int(pid), root))
+            finally:
+                _k32.CloseHandle(wintypes.HANDLE(h))
+    except (AttributeError, OSError):
+        return out
+    return out
+
+
+def end_process(pid: int) -> bool:
+    """Uždaro seną LTH Overlays kopiją (tik lth_processes() rastą)."""
+    if not IS_WIN:
+        return False
+    _k32.OpenProcess.restype = wintypes.HANDLE
+    h = _k32.OpenProcess(0x0001 | 0x00100000, False, int(pid))  # PROCESS_TERMINATE | SYNCHRONIZE
+    if not h:
+        return False
+    try:
+        ok = bool(_k32.TerminateProcess(wintypes.HANDLE(h), 0))
+        _k32.WaitForSingleObject(wintypes.HANDLE(h), 3000)
+        return ok
+    finally:
+        _k32.CloseHandle(wintypes.HANDLE(h))
 
 
 # ---- iRacing pit komandos (oficialus iRacing SDK broadcast pranešimas) ----
@@ -257,6 +328,27 @@ def set_autostart(enabled: bool, exe: str | None) -> bool:
         return True
     except OSError:
         return False
+
+
+def autostart_target() -> str | None:
+    """Kurią .exe paleidžia Windows (Run įrašas), arba None."""
+    if not IS_WIN:
+        return None
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+            val = str(winreg.QueryValueEx(k, RUN_VALUE)[0] or "")
+    except OSError:
+        return None
+    return parse_run_value(val)
+
+
+def parse_run_value(val: str) -> str | None:
+    val = val.strip()
+    if val.startswith('"'):
+        end = val.find('"', 1)
+        return val[1:end] if end > 1 else None
+    return val.split(" --", 1)[0].strip() or None
 
 
 def migrate_autostart(exe: str | None) -> None:

@@ -478,7 +478,8 @@ class OverlayApp(QObject):
         gapp.screenRemoved.connect(lambda *_: QTimer.singleShot(800, self._screens_changed))
         self._filter = HotkeyFilter({HOTKEY_EDIT: self.toggle_edit, HOTKEY_HIDE: self.toggle_hide_all,
                                      HOTKEY_RAIN: self.next_rain_tip,
-                                     win32.SHOW_REQUEST: self._show_request})
+                                     win32.SHOW_REQUEST: self._show_request,
+                                     win32.QUIT_REQUEST: self.quit})
         self.app.installNativeEventFilter(self._filter)
         self.register_hotkeys()
         self.app.aboutToQuit.connect(self._shutdown)
@@ -518,7 +519,7 @@ class OverlayApp(QObject):
         for hid in getattr(self, "_hk_ids", ()):
             win32.unregister_hotkey(hid)
         hk = self.config.data.get("hotkeys") or {}
-        out, ids, cbs = {}, [], {win32.SHOW_REQUEST: self._show_request}
+        out, ids, cbs = {}, [], {win32.SHOW_REQUEST: self._show_request, win32.QUIT_REQUEST: self.quit}
         for action, hid, cb in self._hotkey_actions():
             parsed = win32.parse_hotkey(hk.get(action, ""))
             if not parsed:
@@ -875,6 +876,7 @@ class OverlayApp(QObject):
         d = self.config.data
         exe = self._launcher_exe()
         win32.migrate_autostart(exe)  # senas .vbs Startup aplanke -> registro Run įrašas
+        fix_autostart(exe)
         # v0.6.1: įrašas į Windows paleidimą daromas tik vartotojui sutikus (tutorialo paskutinis žingsnis
         # arba General). Tylus „persistence“ pirmo paleidimo metu - viena iš antivirusų euristikų.
         return
@@ -1010,6 +1012,119 @@ def render_screenshot(oapp: OverlayApp, path: str, sim_seconds: float = 300):
     return snap
 
 
+# ---- kelios kopijos (seni aplankai Downloads ir pan.) ----
+def fix_autostart(exe: str | None) -> bool:
+    """Run įrašas rodo į seną kopiją (pvz. 0.4.0 aplanką) - perrašom į šią. Į naujesnę ar tokią pačią - neliečiam."""
+    if not exe:
+        return False
+    target = win32.autostart_target()
+    if not target or _same_path(target, exe):
+        return False
+    other = install_version(os.path.dirname(target)) if os.path.isfile(target) else None
+    if other is not None and _vers(other) >= _vers(VERSION):
+        return False
+    return win32.set_autostart(True, exe)
+
+
+
+INSTANCE_FILE = "instance.json"
+
+
+def own_root() -> str:
+    return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def _same_path(a: str, b: str) -> bool:
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def install_version(root: str) -> str | None:
+    """Diegimo versija iš jo app\\lth_timing\\__init__.py (None - jei aplanko nebėra)."""
+    import re
+    try:
+        with open(os.path.join(root, "app", "lth_timing", "__init__.py"), encoding="utf-8") as fh:
+            m = re.search(r'VERSION\s*=\s*"([^"]+)"', fh.read())
+        return m.group(1) if m else "0"
+    except OSError:
+        return None
+
+
+def _vers(v: str | None) -> tuple:
+    from .updater import parse_version
+    return parse_version(v or "0")
+
+
+def write_instance():
+    """Kuri kopija veikia (0.8.3+): kita kopija pagal tai žino jos versiją."""
+    import json
+    try:
+        with open(os.path.join(app_dir(), INSTANCE_FILE), "w", encoding="utf-8") as fh:
+            json.dump({"pid": os.getpid(), "root": own_root(), "version": VERSION}, fh)
+    except OSError:
+        pass
+
+
+def read_instance() -> dict:
+    import json
+    try:
+        with open(os.path.join(app_dir(), INSTANCE_FILE), encoding="utf-8") as fh:
+            d = json.load(fh)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def older_copies() -> list:
+    """Veikiančios senesnės kopijos: [(pid, aplankas, versija arba None, ar tvarkingai uždaroma)].
+    Be instance.json įrašo veikianti kopija yra senesnė nei 0.8.3 (kodas, ne aplankas) - vadinasi, senesnė už šią."""
+    inst = read_instance()
+    out = []
+    for pid, root in win32.lth_processes():
+        if inst.get("pid") == pid:
+            ver, polite = str(inst.get("version") or "0"), True
+        else:
+            ver, polite = None, False
+        if ver is not None and _vers(ver) >= _vers(VERSION):
+            continue
+        shown = ver or (None if _same_path(root, own_root()) else install_version(root))
+        out.append((pid, root, shown, polite))
+    return out
+
+
+def take_over(single):
+    """Paleidus naujesnę kopiją, kol veikia senesnė (pvz. sena kopija paleista su Windows), - senoji
+    uždaroma ir pasileidžia ši. Grąžina (mutex arba None, uždarytos kopijos)."""
+    old = older_copies()
+    if not old:
+        return None, []
+    for pid, _root, _ver, polite in old:
+        if polite:
+            win32.request_quit(pid)
+    lock = None
+    for _ in range(20):  # 0.8.3+ užsidaro pats (iki 5 s)
+        if not any(p for p, *_ in old if p in {q for q, _ in win32.lth_processes()}):
+            break
+        time.sleep(0.25)
+    alive = {q for q, _ in win32.lth_processes()}
+    for pid, *_ in old:
+        if pid in alive:
+            win32.end_process(pid)
+    for _ in range(20):
+        lock = single()
+        if lock is not None:
+            break
+        time.sleep(0.25)
+    return lock, old
+
+
+def closed_message(old) -> str:
+    pid, root, ver, _ = old[0]
+    what = f"LTH Overlays {ver}" if ver else "the previous version"
+    if _same_path(root, own_root()):
+        return f"Closed {what} that was still running"
+    return f"Closed {what} from another folder: {root}. You can delete that folder"
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="LTH Overlays")
     ap.add_argument("--demo", action="store_true", help="synthetic race without iRacing")
@@ -1029,6 +1144,7 @@ def main(argv=None):
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("LTH Overlays")
 
+    closed = []
     if not args.screenshot:
         lock = win32.single_instance("Local\\LTHOverlaysSingleInstance")
         if lock is None and args.restarted:  # po atnaujinimo: palaukiam, kol senas procesas užsidarys
@@ -1037,6 +1153,8 @@ def main(argv=None):
                 lock = win32.single_instance("Local\\LTHOverlaysSingleInstance")
                 if lock is not None:
                     break
+        if lock is None and not args.autostart:  # veikia senesnė kopija - ją pakeičiam šia
+            lock, closed = take_over(lambda: win32.single_instance("Local\\LTHOverlaysSingleInstance"))
         if lock is None:
             if args.autostart or not win32.request_show_running_instance():
                 if not args.autostart:
@@ -1066,6 +1184,9 @@ def main(argv=None):
     oapp = OverlayApp(app, make_source, config)
     oapp.live = not (args.demo or args.replay)
     oapp.start()
+    write_instance()
+    if closed:
+        QTimer.singleShot(1500, lambda: oapp.notify(closed_message(closed)))
     if args.edit:
         QTimer.singleShot(300, oapp.toggle_edit)
     if args.control or (not args.autostart and config.data.get("open_control_center", True)):

@@ -1,6 +1,6 @@
 # LTH Overlays — produkto ir darbų planas (handoff)
 
-Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.2** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
+Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.3** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
 
 ---
 
@@ -27,6 +27,14 @@ Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.2** · Toliau: Windows pati
    - Antivirusams draugiškai: jokio PyInstaller one-file, UPX, klaviatūros hook'ų, admin teisių ar kodo atsisiuntimo.
 
 ---
+
+## v0.8.3 — senos kopijos nebeperima paleidimo (2026-12-21)
+- Priežastis: 0.4.0 pirmą kartą paleista įrašė Run raktą į savo aplanką (Downloads\LTH-Overlays-0.4.0-win64);
+  vėlesnės kopijos jo neperrašydavo. Windows paleidžia seną kopiją, nauja randa mutex'ą ir parodo senąją.
+- `app.fix_autostart`: Run rodo į kitą kopiją, kurios versija žemesnė ar aplanko nebėra -> perrašoma į šią.
+- `app.take_over`: antras paleidimas (ne --autostart) randa pythonw.exe procesus iš LTH diegimų
+  (`win32.lth_processes`), senesnes kopijas uždaro: 0.8.3+ - pranešimu „LTHOverlays.Quit“ (wParam = pid),
+  senesnes - TerminateProcess. `instance.json` (pid, aplankas, versija) - kuri kopija veikia.
 
 ## v0.8.2 — 0.8.1 per atnaujinimą, Studio variklis atskirai (2026-12-21)
 - Qt WebEngine nebeįeina į runtime žymę: išleidime `runtime-base: <py-qt>`; senos programos (0.8.0/0.8.1) skaito tik
