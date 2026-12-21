@@ -325,3 +325,27 @@ def test_performance_budget():
     per_snap = (time.perf_counter() - a) / 100
     assert per_frame < 150e-6, per_frame
     assert per_snap < 2e-3, per_snap
+
+
+def test_off_only_after_a_moment():
+    """Šymka: OFF flashed in standings / relative without a real off-track. A kerb cut (a few frames) is not OFF."""
+    sim = SimRace(n_cars=8, events=False, seed=3)
+    eng = TimingEngine()
+    eng.set_session(sim.model)
+    drive(sim, eng, 20)
+    c = (sim.me + 1) % 8
+
+    def status():
+        return next(r for r in eng.snapshot().cars if r.idx == c).status
+    for _ in range(20):  # 1/3 s off track
+        sim.surface[c] = 0
+        eng.update(sim.step())
+    assert status() == "track"
+    for _ in range(40):  # now 1 s
+        sim.surface[c] = 0
+        eng.update(sim.step())
+    assert status() == "off"
+    for _ in range(45):  # standings are recomputed about twice a second
+        sim.surface[c] = 3
+        eng.update(sim.step())
+    assert status() == "track"

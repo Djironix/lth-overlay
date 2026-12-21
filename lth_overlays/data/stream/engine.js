@@ -422,18 +422,19 @@
     g.putImageData(img, 0, 0);
     return c;
   }
-  let ideaBase = "", ideaTimer = 0;
+  let ideaBase = "", ideaTimer = 0, ideaRebuild = false;
   function setIdea(th, pal) {
     const md = mediaOf(scene);
     const baseKey = th.id + "|" + scene + "|" + (md ? "media" : "");
     const key = baseKey + "|" + JSON.stringify(pal);
     if (key === ideaKey) return;
     // only colours changed (e.g. dragging a colour picker): rebuild once the picker settles
-    if (baseKey === ideaBase && !ideaTimer) {
-      ideaTimer = setTimeout(() => { ideaTimer = 0; ideaKey = ""; build(); }, 300);
+    if (baseKey === ideaBase && !ideaRebuild) {
+      clearTimeout(ideaTimer);
+      ideaTimer = setTimeout(() => { ideaTimer = 0; ideaRebuild = true; build(); }, 300);
       return;
     }
-    if (baseKey === ideaBase && ideaTimer) return;
+    ideaRebuild = false;
     clearTimeout(ideaTimer); ideaTimer = 0;
     ideaKey = key; ideaBase = baseKey;
     if (idea && idea.dispose) { try { idea.dispose(); } catch (e) { /* ignore */ } }
@@ -1565,6 +1566,54 @@
     bokeh: glIdea("shader", {kind: "bokeh"}, false, "glow"),
     plasma: glIdea("shader", {kind: "plasma"}, false, "glow"),
     caustics: glIdea("shader", {kind: "caustics"}, false, "glow"),
+    // ---- SET A ideas (begin)
+    vhstape: glIdea("shader", {kind: "vhstape"}, false, "glow"),
+    crtterm: glIdea("shader", {kind: "crtterm"}, false, "glow"),
+    outrunsun: glIdea("shader", {kind: "outrunsun"}, false, "glow"),
+    pixelskies: glIdea("shader", {kind: "pixelskies"}, false, "glow"),
+    pixelinvaders: glIdea("shader", {kind: "pixelinvaders"}, false, "glow"),
+    pixelfire: glIdea("shader", {kind: "pixelfire"}, false, "glow"),
+    vapormarble: glIdea("shader", {kind: "vapormarble"}, false, "glow"),
+    halftonepop: glIdea("shader", {kind: "halftonepop"}, false, "glow"),
+    memphis: glIdea("shader", {kind: "memphis"}, false, "glow"),
+    risograin: glIdea("shader", {kind: "risograin"}, false, "glow"),
+    // ---- SET A ideas (end)
+    // ---- SET B ideas (begin)
+    pcbtrace: glIdea("shader", {kind: "pcbtrace"}, false, "glow"),
+    glyphrain: glIdea("shader", {kind: "glyphrain"}, false, "glow"),
+    blueprintcad: glIdea("shader", {kind: "blueprintcad"}, false, "glow"),
+    lissajous: glIdea("shader", {kind: "lissajous"}, false, "glow"),
+    eqbars: glIdea("shader", {kind: "eqbars"}, false, "glow"),
+    hexpulse: glIdea("shader", {kind: "hexpulse"}, false, "glow"),
+    plexusnet: glIdea("shader", {kind: "plexusnet"}, false, "glow"),
+    wireterrain: glIdea("shader", {kind: "wireterrain"}, false, "glow"),
+    isocity: glIdea("shader", {kind: "isocity"}, false, "glow"),
+    sonarmap: glIdea("shader", {kind: "sonarmap"}, false, "glow"),
+    // ---- SET B ideas (end)
+    // ---- SET C ideas (begin)
+    blackhole: glIdea("shader", {kind: "blackhole"}, false, "glow"),
+    ringworld: glIdea("shader", {kind: "ringworld"}, false, "glow"),
+    spiralgalaxy: glIdea("shader", {kind: "spiralgalaxy"}, false, "glow"),
+    greatcomet: glIdea("shader", {kind: "greatcomet"}, false, "glow"),
+    hyperspace: glIdea("shader", {kind: "hyperspace"}, false, "glow"),
+    eclipse: glIdea("shader", {kind: "eclipse"}, false, "glow"),
+    satorbits: glIdea("shader", {kind: "satorbits"}, false, "glow"),
+    earthrise: glIdea("shader", {kind: "earthrise"}, false, "glow"),
+    starnursery: glIdea("shader", {kind: "starnursery"}, false, "glow"),
+    pulsar: glIdea("shader", {kind: "pulsar"}, false, "glow"),
+    // ---- SET C ideas (end)
+    // ---- SET D ideas (begin)
+    abyssrays: glIdea("shader", {kind: "abyssrays"}, false, "glow"),
+    moonsea: glIdea("shader", {kind: "moonsea"}, false, "glow"),
+    pinemist: glIdea("shader", {kind: "pinemist"}, false, "glow"),
+    canopy: glIdea("shader", {kind: "canopy"}, false, "glow"),
+    flurry: glIdea("shader", {kind: "flurry"}, false, "glow"),
+    stainedglass: glIdea("shader", {kind: "stainedglass"}, false, "glow"),
+    blackmarble: glIdea("shader", {kind: "blackmarble"}, false, "glow"),
+    opart: glIdea("shader", {kind: "opart"}, false, "glow"),
+    kaleido: glIdea("shader", {kind: "kaleido"}, false, "glow"),
+    truchetflow: glIdea("shader", {kind: "truchetflow"}, false, "glow"),
+    // ---- SET D ideas (end)
   });
   // live scene: the game is the background; only a light runs around the camera frame
   function LIVE_ACCENT(pal) {

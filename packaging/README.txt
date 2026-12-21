@@ -1,4 +1,4 @@
-LTH Overlays 0.8.5
+LTH Overlays 0.8.6
 ==================
 
 In-house iRacing overlays for the LTH community. 35 widgets, all set up from one Control
@@ -7,6 +7,16 @@ Sectors, Session, Race engineer, Flags, Radar, Overtake alert, Rejoin indicator,
 Pit helper, Pit commands, Pit window, Incidents, Stint, Formation, Radio, Fuel, Dash,
 Inputs, G-force, Tyres, Car setting changes, Engine warnings, Track map, Flat track map,
 Weather, Rain Master, Garage cover, Stream chat, Connection and Performance.
+
+New in 0.8.6
+------------
+- 40 new stream themes: Retro, Pop, Tech, Space, Nature and Abstract.
+- OBS: Starting soon and BRB show the iRacing UI window (Window Capture), Live shows the sim
+  (Game Capture). Press Set up in OBS once to get the two new sources.
+- Studio Edit: colour changes show in the preview right away.
+- Standings / Relative: OFF shows only after a real off-track, not on a kerb.
+- Rejoin indicator: no alarm for two wheels on the grass at speed or for astroturf behind kerbs.
+- Drivers with iRacing's Global flair get a globe flag. Flags stay inside their column.
 
 New in 0.8.5
 ------------

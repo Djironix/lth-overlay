@@ -1,6 +1,6 @@
 # LTH Overlays — produkto ir darbų planas (handoff)
 
-Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.5** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
+Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.6** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
 
 ---
 
@@ -27,6 +27,16 @@ Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.5** · Toliau: Windows pati
    - Antivirusams draugiškai: jokio PyInstaller one-file, UPX, klaviatūros hook'ų, admin teisių ar kodo atsisiuntimo.
 
 ---
+
+## v0.8.6 — 40 temų, OBS capture, Šymkos feedback (2026-12-22)
+- 40 naujų shader temų (scene3d.js FRAG SET A-D; themes.js; engine.js glIdea("shader")), kategorijos Retro, Pop,
+  Tech, Space, Nature, Abstract.
+- OBS: „LTH iRacing UI“ (window_capture, iRacingUI.exe, WGC) Starting/BRB žaidimo rėmelyje; „LTH Game“
+  (game_capture, iRacingSim64DX11.exe) Live per visą ekraną; senas „LTH Screen“ paliekamas, bet išjungiamas.
+- engine.js: spalvų keitimas Edit režime - `ideaRebuild` (anksčiau atidėdavo be galo).
+- OFF statusas tik po OFF_MIN_S = 0.8 s (engine.off_since). Rejoin: medžiagos 15-25 (be grasscrete/astroturf),
+  ant žolės/žvyro ≥ 0.5 s ir < 75 % įprasto greičio.
+- iso_for: nežinoma žyma -> "global" (procedūrinė gaublio vėliava flags._global_flag); vėliavos apkarpomos stulpeliu.
 
 ## v0.8.5 — patikros pataisymai (2026-12-21)
 - Studio: undo/redo nekeičia scene/countdown (eteris); Live pakeitimai be undo žingsnio; Ctrl+Z Live režime ignoruojamas;

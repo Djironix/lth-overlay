@@ -95,11 +95,15 @@ class RejoinWidget(PanelWidget):
     MIN_WIDTH = 200
     HOLD_S = 2.5
 
-    OFF_SURFACES = range(16, 29)  # irsdk_TrkSurf: žolė 16-19, dirt 20-23, smėlis, žvyras, grasscrete, astroturf
+    # irsdk_TrkSurf: žolė 15-18, dirt 19-22, smėlis 23, žvyras 24-25. Grasscrete (26) ir astroturf (27) - trasos
+    # pakraščiai už bordiūrų, ten važiuojama normaliai, todėl ne „išvažiavimas“.
+    OFF_SURFACES = range(15, 26)
+    MATERIAL_S = 0.5  # tiek ilgai ant žolės / žvyro ir pametęs greitį - tada tikrai bėda
     BINS = 200
 
     def __init__(self, ctx):
         self._until = 0.0
+        self._mat_since = None
         self._typ = None  # mano įprastas greitis kiekvienoje trasos vietoje (m/s), kad lėtas posūkis nebūtų „avarija“
         self._typ_key = None
         super().__init__(ctx)
@@ -124,8 +128,15 @@ class RejoinWidget(PanelWidget):
         if me is not None and p is not None and p.valid and snap.on_track and not snap.watching \
                 and not p.on_pit_road:
             # iRacing „off track“ tik kai visi 4 ratai už linijos; žolė / žvyras po mašina - anksčiau
-            off = me.status == "off" or p.surface in self.OFF_SURFACES
-            typ = self._typical(snap, p, off)
+            on_mat = p.surface in self.OFF_SURFACES
+            if not on_mat:
+                self._mat_since = None
+            elif self._mat_since is None:
+                self._mat_since = now
+            typ = self._typical(snap, p, me.status == "off" or on_mat)
+            # du ratai žolėje pilnu greičiu - ne bėda; ilgiau ant žolės / žvyro ir lėčiau nei įprastai - bėda
+            lost = typ <= 0 or p.speed < typ * 0.75
+            off = me.status == "off" or (on_mat and now - self._mat_since >= self.MATERIAL_S and lost)
             slow_kmh = float(c.get("slow_kmh", 40.0) or 40.0)
             if typ > 0:  # lėtas posūkis - ne bėda: tik kai daug lėčiau nei įprastai šioje vietoje
                 slow = p.speed < min(slow_kmh / 3.6, typ * 0.45)

@@ -489,12 +489,20 @@ NAME_TO_ISO = {
 }
 
 
+GLOBAL = "global"  # iRacing „Global“ ir kitos lentelėje nežinomos žymos (pvz. rusams) - pasaulio vėliava
+
+
 def iso_for(flair_id, flair_name="") -> str:
-    """ISO kodas mažosiomis (vėliavos failo vardas) arba "" jei šalis nenurodyta."""
+    """ISO kodas mažosiomis (vėliavos failo vardas), GLOBAL - žyma yra, bet ne šalis (iRacing „Global“),
+    arba "" jei žymos nėra."""
     try:
-        code = FLAIR_TO_ISO.get(int(flair_id))
+        fid = int(flair_id)
     except (TypeError, ValueError):
-        code = None
-    if not code and flair_name:
-        code = NAME_TO_ISO.get(str(flair_name).strip().lower())
+        fid = 0
+    code = FLAIR_TO_ISO.get(fid)
+    name = str(flair_name or "").strip().lower()
+    if not code and name:
+        code = NAME_TO_ISO.get(name)
+    if not code and (fid > 0 or name) and name not in ("none", "no flair", "-"):
+        code = GLOBAL
     return code or ""

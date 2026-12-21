@@ -151,10 +151,14 @@ class FakeObs:
                                       "requestStatus": {"result": ok, "code": 100 if ok else 600, "comment": comment},
                                       "responseData": resp}})
 
-    def _item(self, scene, source):
+    def _item(self, scene, source, enabled=True):
         self._id += 1
-        self.scenes[scene].append({"sourceName": source, "sceneItemId": self._id})
+        self.scenes[scene].append({"sourceName": source, "sceneItemId": self._id, "sceneItemEnabled": enabled})
         return self._id
+
+    def enabled(self, source, scene="LTH Stream"):
+        it = next(i for i in self.scenes[scene] if i["sourceName"] == source)
+        return it.get("sceneItemEnabled", True)
 
     def _answer(self, rt, d):
         if rt == "GetVersion":
@@ -177,14 +181,19 @@ class FakeObs:
             if d["inputName"] in self.inputs:
                 return ValueError("exists")
             self.inputs[d["inputName"]] = (d["inputKind"], d.get("inputSettings"))
-            return {"sceneItemId": self._item(d["sceneName"], d["inputName"])}
+            return {"sceneItemId": self._item(d["sceneName"], d["inputName"], d.get("sceneItemEnabled", True))}
         if rt == "CreateSceneItem":
-            return {"sceneItemId": self._item(d["sceneName"], d["sourceName"])}
+            return {"sceneItemId": self._item(d["sceneName"], d["sourceName"], d.get("sceneItemEnabled", True))}
         if rt == "SetInputSettings":
             kind, st = self.inputs[d["inputName"]]
             self.inputs[d["inputName"]] = (kind, dict(st or {}, **d["inputSettings"]) if d.get("overlay") else d["inputSettings"])
             return {}
-        if rt in ("SetSceneItemTransform", "SetSceneItemEnabled"):
+        if rt == "SetSceneItemEnabled":
+            for it in self.scenes[d["sceneName"]]:
+                if it["sceneItemId"] == d["sceneItemId"]:
+                    it["sceneItemEnabled"] = d["sceneItemEnabled"]
+            return {}
+        if rt == "SetSceneItemTransform":
             return {}
         if rt == "SetSceneItemIndex":
             items = self.scenes[d["sceneName"]]
@@ -300,15 +309,21 @@ def _box(tr):
 def test_source_plan_rules():
     lay = streampkg.DEFAULT_LAYOUT
     P = obsws.source_plan
-    S, C = obsws.SCREEN, obsws.CAMERA
+    S, C, U, G = obsws.UI, obsws.CAMERA, obsws.UI, obsws.GAME
+    OLD = obsws.SCREEN
     cam = {"source": "obs", "show": True, "corner": "br", "size": "m"}
+    # Live: žaidimas per visą ekraną, UI išjungta
     p = P(lay, {"scene": "live", "camera": cam})
-    assert p[S] == ((0, 0, 1920, 1080), True) and p[C] == ((1400, 770, 480, 270), True)
-    assert P(lay, {"scene": "starting", "camera": cam})[S] == ((560, 300, 800, 450), True)
-    assert P(lay, {"scene": "brb", "camera": cam})[S] == ((560, 300, 800, 450), True)
-    p = P(lay, {"scene": "intro", "camera": cam})
-    assert p[S] == (None, False) and p[C][1] is False
-    assert P(lay, {"scene": "outro", "camera": cam})[C][1] is False
+    assert p[G] == ((0, 0, 1920, 1080), True) and p[U] == (None, False) and p[C] == ((1400, 770, 480, 270), True)
+    assert p[OLD] == ((0, 0, 1920, 1080), True)  # senas ekranas (jei nemigruota) - kaip anksčiau
+    # Starting soon / BRB: iRacing UI žaidimo rėme, žaidimas išjungtas
+    for sc in ("starting", "brb"):
+        p = P(lay, {"scene": sc, "camera": cam})
+        assert p[U] == ((560, 300, 800, 450), True) and p[G] == (None, False) and p[OLD] == p[U]
+    # Intro / Outro: nė vieno
+    for sc in ("intro", "outro"):
+        p = P(lay, {"scene": sc, "camera": cam})
+        assert p[U] == p[G] == p[OLD] == (None, False) and p[C][1] is False
     # studijos perstumti rėmai
     st = {"scene": "brb", "camera": cam,
           "layout": {"brb": {"game": {"rect": [100, 120, 640, 360]}, "cam": {"rect": [10, 20, 300, 200]}}}}
@@ -316,6 +331,8 @@ def test_source_plan_rules():
     assert p[S] == ((100, 120, 640, 360), True) and p[C] == ((10, 20, 300, 200), True)
     assert P(lay, {"scene": "brb", "camera": cam, "layout": {"brb": {"game": {"hidden": True}}}})[S] == \
         ((560, 300, 800, 450), False)
+    # „game“ perrašymas live scenoje žaidimo nepaslepia (rėmas - tik Starting soon / BRB)
+    assert P(lay, {"scene": "live", "camera": cam, "layout": {"live": {"game": {"hidden": True}}}})[G][1] is True
     # hidden true/false nugali numatytą taisyklę
     assert P(lay, {"scene": "intro", "camera": cam, "layout": {"intro": {"cam": {"hidden": False}}}})[C][1] is True
     assert P(lay, {"scene": "live", "camera": cam, "layout": {"live": {"cam": {"hidden": True}}}})[C][1] is False
@@ -339,25 +356,36 @@ def test_obs_setup_stream_windows(qapp):
     try:
         assert fake.auth_ok
         rep = ws.setup_stream("http://127.0.0.1:8399", layout, state).result(10)
-        assert rep["created"] == ["LTH Screen", "LTH Camera", "LTH Graphics"] and not rep["notes"]
-        assert _wait(lambda: done, qapp=qapp) and done[0] == (True, "Created LTH Screen, LTH Camera, LTH Graphics")
+        assert rep["created"] == ["LTH iRacing UI", "LTH Game", "LTH Camera", "LTH Graphics"] and not rep["notes"]
+        assert _wait(lambda: done, qapp=qapp) and done[0] == (
+            True, "Created LTH iRacing UI, LTH Game, LTH Camera, LTH Graphics")
         assert not fake.names("CreateScene")
         created = {d["inputName"]: d for d in fake.names("CreateInput")}
         assert all(d["sceneName"] == "LTH Stream" for d in created.values())
-        assert created["LTH Screen"]["inputKind"] == "monitor_capture" and created["LTH Screen"]["inputSettings"] == {}
+        assert "LTH Screen" not in created
+        ui = created["LTH iRacing UI"]
+        assert ui["inputKind"] == "window_capture" and ui["inputSettings"] == {
+            "window": "iRacing UI:Chrome_WidgetWin_1:iRacingUI.exe", "priority": 2, "method": 2, "cursor": False}
+        gm = created["LTH Game"]
+        assert gm["inputKind"] == "game_capture" and gm["inputSettings"] == {
+            "capture_mode": "window", "window": "iRacing.com Simulator:SimWinClass:iRacingSim64DX11.exe",
+            "priority": 2, "capture_cursor": False}
+        # Starting soon: UI įjungta, žaidimas ne
+        assert ui["sceneItemEnabled"] is True and gm["sceneItemEnabled"] is False
+        assert fake.enabled("LTH iRacing UI") is True and fake.enabled("LTH Game") is False
         assert created["LTH Camera"]["inputKind"] == "dshow_input"
         g = created["LTH Graphics"]
         assert g["inputKind"] == "browser_source"
         assert g["inputSettings"] == {"url": "http://127.0.0.1:8399/stream/program", "width": 1920, "height": 1080,
                                       "reroute_audio": True, "shutdown": False}
-        # tvarka: ekranas apačioje, kamera, grafika viršuje; žmogaus šaltinis liko
-        assert [i["sourceName"] for i in fake.scenes["LTH Stream"]] == ["LTH Screen", "My mic", "LTH Camera",
-                                                                         "LTH Graphics"]
+        # tvarka: vaizdo šaltiniai apačioje, kamera, grafika viršuje; žmogaus šaltinis liko
+        assert [i["sourceName"] for i in fake.scenes["LTH Stream"]] == ["LTH Game", "LTH iRacing UI", "My mic",
+                                                                         "LTH Camera", "LTH Graphics"]
         assert not any(d.get("sceneItemId") == 7 for _, d in fake.requests)
         assert fake.scenes["Gaming"] == []
         # stačiakampiai perskaičiuoti į tikrą OBS drobę (2560x1440)
         ids = _item_ids(fake)
-        scr = _last(fake, "SetSceneItemTransform", ids["LTH Screen"])["sceneItemTransform"]
+        scr = _last(fake, "SetSceneItemTransform", ids["LTH iRacing UI"])["sceneItemTransform"]
         assert _box(scr) == (746.667, 400.0, 1066.667, 600.0) and scr["boundsType"] == "OBS_BOUNDS_SCALE_INNER"
         cam = _last(fake, "SetSceneItemTransform", ids["LTH Camera"])["sceneItemTransform"]
         assert _box(cam) == (1866.667, 1026.667, 640.0, 360.0)
@@ -370,13 +398,14 @@ def test_obs_setup_stream_windows(qapp):
         rep2 = ws.setup_stream("http://127.0.0.1:8500/", layout, state2).result(10)
         again = [t for t, _ in fake.requests[n0:]]
         assert "CreateInput" not in again and "CreateScene" not in again and "CreateSceneItem" not in again
-        assert not rep2["created"] and not rep2["added"] and "LTH Screen" in rep2["moved"]
+        assert not rep2["created"] and not rep2["added"] and {"LTH iRacing UI", "LTH Game"} <= set(rep2["moved"])
         kind, st = fake.inputs["LTH Graphics"]
         assert st["url"] == "http://127.0.0.1:8500/stream/program" and st["reroute_audio"] is True
         assert [d["inputName"] for d in fake.names("SetInputSettings")] == ["LTH Graphics"]
         assert _last(fake, "SetSceneItemEnabled", ids["LTH Camera"], n0)["sceneItemEnabled"] is False
-        scr = _last(fake, "SetSceneItemTransform", ids["LTH Screen"], n0)["sceneItemTransform"]
+        scr = _last(fake, "SetSceneItemTransform", ids["LTH Game"], n0)["sceneItemTransform"]
         assert _box(scr) == (0.0, 0.0, 2560.0, 1440.0)
+        assert fake.enabled("LTH Game") is True and fake.enabled("LTH iRacing UI") is False
         assert obsws.setup_text(rep2) == "Updated LTH Stream"
     finally:
         ws.disconnect()
@@ -391,23 +420,27 @@ def test_obs_setup_stream_other_platform(qapp):
                               {"scene": "live", "camera": {"source": "obs"}}).result(10)
         assert {d["inputKind"] for d in fake.names("CreateInput")} == {"browser_source"}
         assert rep["created"] == ["LTH Stream", "LTH Graphics"]
-        assert any("LTH Screen" in n for n in rep["notes"]) and any("LTH Camera" in n for n in rep["notes"])
-        assert "LTH Screen" in obsws.setup_text(rep)
+        for n in ("LTH iRacing UI", "LTH Game", "LTH Camera"):
+            assert any(n in note for note in rep["notes"])
+        assert "LTH iRacing UI" in obsws.setup_text(rep) and "LTH Game" in obsws.setup_text(rep)
         assert fake.names("CreateInput")[0]["inputSettings"]["url"] == "http://127.0.0.1:9000/stream/program"
         assert fake.program == "LTH Stream"
-        # žmogus pats pridėjo „LTH Screen“ - antrą kartą jis įdedamas ir išdėstomas
-        fake.inputs["LTH Screen"] = ("xshm_input", {})
+        # žmogus pats pridėjo „LTH Game“ - antrą kartą jis įdedamas ir išdėstomas (nustatymai neliečiami)
+        fake.inputs["LTH Game"] = ("xcomposite_input", {"x": 1})
         rep2 = ws.setup_stream("http://127.0.0.1:9000/", streampkg.load_layout(),
                                {"scene": "live", "camera": {"source": "lth"}}).result(10)
-        assert rep2["added"] == ["LTH Screen"]
-        assert [i["sourceName"] for i in fake.scenes["LTH Stream"]] == ["LTH Screen", "LTH Graphics"]
+        assert rep2["added"] == ["LTH Game"]
+        assert fake.inputs["LTH Game"] == ("xcomposite_input", {"x": 1})
+        assert any("LTH iRacing UI" in n for n in rep2["notes"]) and not any("LTH Game" in n for n in rep2["notes"])
+        assert [i["sourceName"] for i in fake.scenes["LTH Stream"]] == ["LTH Game", "LTH Graphics"]
+        assert fake.enabled("LTH Game") is True
     finally:
         ws.disconnect()
         fake.close()
 
 
 def test_obs_sync_coalesces(qapp):
-    fake = FakeObs(scenes={"LTH Stream": [{"sourceName": "LTH Screen", "sceneItemId": 5},
+    fake = FakeObs(scenes={"LTH Stream": [{"sourceName": "LTH iRacing UI", "sceneItemId": 5},
                                           {"sourceName": "Other", "sceneItemId": 6}]})
     ws = _connected(qapp, fake)
     lay = streampkg.load_layout()
@@ -428,6 +461,63 @@ def test_obs_sync_coalesces(qapp):
         c0 = ws.sync_count
         ws.sync_sources(lay, {"scene": "live"})
         assert _wait(lambda: ws.sync_count == c0 + 1, qapp=qapp) and ws.connected
+    finally:
+        ws.disconnect()
+        fake.close()
+
+
+def test_obs_setup_migrates_old_screen(qapp):
+    """Senas „LTH Screen“ lieka (žmogaus šaltinis neištrinamas), bet išjungiamas; sync jo nebeįjungia."""
+    fake = FakeObs(scenes={"LTH Stream": [{"sourceName": "Cam", "sceneItemId": 3},
+                                          {"sourceName": "LTH Screen", "sceneItemId": 4, "sceneItemEnabled": True},
+                                          {"sourceName": "LTH Graphics", "sceneItemId": 9}]})
+    fake.inputs = {"LTH Screen": ("monitor_capture", {"monitor": 1}),
+                   "LTH Graphics": ("browser_source", {"url": "http://127.0.0.1:8399/stream/program"}),
+                   "LTH iRacing UI": ("window_capture", {"window": "mine"})}  # žmogaus pačio sukurtas
+    ws = _connected(qapp, fake)
+    lay = streampkg.load_layout()
+    try:
+        rep = ws.setup_stream("http://127.0.0.1:8399", lay, {"scene": "live", "camera": {}}).result(10)
+        assert rep["created"] == ["LTH Game"] and rep["added"] == ["LTH iRacing UI"]
+        assert any("LTH Screen" in n for n in rep["notes"]) and "Turned off" in obsws.setup_text(rep)
+        assert "LTH Screen" in fake.inputs and fake.inputs["LTH Screen"] == ("monitor_capture", {"monitor": 1})
+        assert fake.inputs["LTH iRacing UI"] == ("window_capture", {"window": "mine"})  # nustatymai neliečiami
+        assert not any(t == "RemoveInput" or t == "RemoveSceneItem" for t, _ in fake.requests)
+        assert fake.enabled("LTH Screen") is False and fake.enabled("LTH Game") is True
+        assert fake.enabled("LTH iRacing UI") is False
+        order = [i["sourceName"] for i in fake.scenes["LTH Stream"]]
+        assert order[:2] == ["LTH Game", "LTH iRacing UI"] and order[-1] == "LTH Graphics"
+        # antras kartas: jau išjungtas - pastabos nebėra
+        rep2 = ws.setup_stream("http://127.0.0.1:8399", lay, {"scene": "live", "camera": {}}).result(10)
+        assert not rep2["notes"] and obsws.setup_text(rep2) == "Updated LTH Stream"
+        # sync: scenos keičiasi, senas ekranas lieka išjungtas
+        for sc in ("starting", "live", "brb"):
+            n0 = len(fake.requests)
+            c0 = ws.sync_count
+            ws.sync_sources(lay, {"scene": sc, "camera": {}})
+            assert _wait(lambda: ws.sync_count == c0 + 1, qapp=qapp)
+            assert fake.enabled("LTH Screen") is False
+            assert _last(fake, "SetSceneItemTransform", 4, n0) is None
+            assert fake.enabled("LTH Game") is (sc == "live") and fake.enabled("LTH iRacing UI") is (sc != "live")
+    finally:
+        ws.disconnect()
+        fake.close()
+
+
+def test_obs_sync_old_screen_until_migrated(qapp):
+    """Nemigruota scena (tik „LTH Screen“): sync jį valdo kaip anksčiau."""
+    fake = FakeObs(scenes={"LTH Stream": [{"sourceName": "LTH Screen", "sceneItemId": 4}]})
+    ws = _connected(qapp, fake)
+    lay = streampkg.load_layout()
+    try:
+        for sc, want in (("live", ((0.0, 0.0, 1920.0, 1080.0), True)), ("intro", (None, False)),
+                         ("starting", ((560.0, 300.0, 800.0, 450.0), True))):
+            n0 = len(fake.requests)
+            c0 = ws.sync_count
+            ws.sync_sources(lay, {"scene": sc, "camera": {}})
+            assert _wait(lambda: ws.sync_count == c0 + 1, qapp=qapp)
+            tr = _last(fake, "SetSceneItemTransform", 4, n0)
+            assert ((_box(tr["sceneItemTransform"]) if tr else None), fake.enabled("LTH Screen")) == want
     finally:
         ws.disconnect()
         fake.close()
@@ -663,17 +753,21 @@ def test_scene_change_moves_obs_sources(qapp):
 
         n0 = len(fake.requests)
         pkg.set("scene", "live")
-        assert _wait(lambda: state_of("LTH Screen", n0) == ((0.0, 0.0, 1920.0, 1080.0), True), qapp=qapp)
+        assert _wait(lambda: state_of("LTH Game", n0) == ((0.0, 0.0, 1920.0, 1080.0), True), qapp=qapp)
+        assert _wait(lambda: state_of("LTH iRacing UI", n0)[1] is False, qapp=qapp)
         assert _wait(lambda: state_of("LTH Camera", n0) == ((1400.0, 770.0, 480.0, 270.0), True), qapp=qapp)
         n0 = len(fake.requests)
         pkg.set("scene", "intro")
-        assert _wait(lambda: state_of("LTH Screen", n0)[1] is False and state_of("LTH Camera", n0)[1] is False,
-                     qapp=qapp)
+        assert _wait(lambda: state_of("LTH Game", n0)[1] is False and state_of("LTH iRacing UI", n0)[1] is False
+                     and state_of("LTH Camera", n0)[1] is False, qapp=qapp)
         n0 = len(fake.requests)
         pkg.set("layout", {"brb": {"game": {"rect": [100, 100, 640, 360]}, "cam": {"hidden": True}}})
         pkg.set("scene", "brb")
-        assert _wait(lambda: state_of("LTH Screen", n0) == ((100.0, 100.0, 640.0, 360.0), True)
-                     and state_of("LTH Camera", n0)[1] is False, qapp=qapp)
+        assert _wait(lambda: state_of("LTH iRacing UI", n0) == ((100.0, 100.0, 640.0, 360.0), True)
+                     and state_of("LTH Game", n0)[1] is False and state_of("LTH Camera", n0)[1] is False, qapp=qapp)
+        n0 = len(fake.requests)
+        pkg.set("layout.brb.game", {"rect": [100, 100, 640, 360], "hidden": True})
+        assert _wait(lambda: state_of("LTH iRacing UI", n0)[1] is False, qapp=qapp)
         n0 = len(fake.requests)
         pkg.set("layout.brb.cam", {"hidden": False, "rect": [0, 0, 320, 180]})
         assert _wait(lambda: state_of("LTH Camera", n0) == ((0.0, 0.0, 320.0, 180.0), True), qapp=qapp)
@@ -703,7 +797,7 @@ def test_parse_themes_formats():
     assert streampkg.parse_themes("") == [] and streampkg.parse_themes("garbage {") == []
     real = streampkg.load_themes()
     if os.path.isfile(os.path.join(streampkg.DATA_DIR, "themes.js")):
-        assert len(real) == 68 and real[0]["id"] == "night3d-gold" and any(t["id"] == "trackmap-gold" for t in real)
+        assert len(real) == 108 and real[0]["id"] == "night3d-gold" and any(t["id"] == "trackmap-gold" for t in real)
     assert streampkg.load_themes("/nonexistent/themes.js") == []
 
 

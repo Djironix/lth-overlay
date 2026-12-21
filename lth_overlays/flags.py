@@ -26,10 +26,38 @@ def _load():
             _index, _sprite = {"codes": {}}, QPixmap()
 
 
+def _global_flag() -> QPixmap:
+    """„Global“ (iRacing žyma be šalies): mėlynas fonas ir baltas gaublys su meridianais, 48×36 kaip kitos."""
+    from PySide6.QtGui import QPainterPath
+    w, h, k = 48, 36, 4  # piešiam 4x didesnę ir sumažinam - lygesni kraštai
+    big = QPixmap(w * k, h * k)
+    big.fill(QColor(30, 74, 140))
+    q = QPainter(big)
+    q.setRenderHint(QPainter.RenderHint.Antialiasing)
+    cx, cy, r = w * k / 2, h * k / 2, h * k * 0.36
+    pen = QPen(QColor(255, 255, 255), k * 1.6)
+    q.setPen(pen)
+    q.setBrush(Qt.BrushStyle.NoBrush)
+    q.drawEllipse(QPointF(cx, cy), r, r)
+    q.drawEllipse(QPointF(cx, cy), r * 0.45, r)  # meridianai
+    q.drawLine(QPointF(cx, cy - r), QPointF(cx, cy + r))
+    clip = QPainterPath()
+    clip.addEllipse(QPointF(cx, cy), r, r)
+    q.setClipPath(clip)
+    for f in (-0.5, 0.0, 0.5):  # lygiagretės
+        q.drawLine(QPointF(cx - r, cy + f * r), QPointF(cx + r, cy + f * r))
+    q.end()
+    return big.scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+
+
 def flag_pixmap(code: str) -> QPixmap | None:
     """Vėliava 48×36 px (arba None, jei šalies nėra)."""
     if not code:
         return None
+    if code == "global":
+        if "global" not in _cache:
+            _cache["global"] = _global_flag()
+        return _cache["global"]
     pm = _cache.get(code)
     if pm is None and code not in _cache:
         _load()

@@ -469,6 +469,21 @@ def test_rejoin_triggers_on_grass_not_in_slow_corners(oapp, race):
         w.content_key(snap_with(v, 3, pct))
     w._until = 0.0
     assert w.content_key(snap_with(10.0, 3, 0.50)) is None  # slow hairpin at its normal speed: nothing
-    assert w.content_key(snap_with(48.0, 17, 0.30)) is not None  # grass at speed: show
+    # two wheels on grass at full speed, or a moment on the astroturf behind a kerb: nothing (Šymka: false "rejoin")
+    assert w.content_key(snap_with(48.0, 17, 0.30)) is None
+    assert w.content_key(snap_with(30.0, 27, 0.30)) is None
+    import lth_overlays.widgets.alerts as al
+    clock = [1000.0]
+    real = al.time.monotonic
+    al.time.monotonic = lambda: clock[0]
+    try:
+        w._until, w._mat_since = 0.0, None
+        assert w.content_key(snap_with(25.0, 17, 0.30)) is None  # just went onto the grass and slowing
+        clock[0] += 0.6
+        assert w.content_key(snap_with(25.0, 17, 0.30)) is not None  # still on grass, much slower than usual: show
+        clock[0] += 5.0
+        w._until, w._mat_since = 0.0, None
+    finally:
+        al.time.monotonic = real
     w._until = 0.0
     assert w.content_key(snap_with(8.0, 3, 0.30)) is not None  # stopped where I'm usually fast: show

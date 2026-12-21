@@ -484,8 +484,11 @@ class TableWidget(OverlayWidget):
                 if key == "flag":
                     if text:
                         st, fr = self.cfg.get("flag_style", "3d"), self.cfg.get("flag_frame", "none")
+                        p.save()
+                        p.setClipRect(rect)  # siauras stulpelis - vėliava apkarpoma, ne ant kaimyninių langelių
                         draw_flag_styled(p, rect.adjusted(1, rh * 0.22, -1, -rh * 0.22), text, st, fr,
                                          self.pal.accent, 1.5, self.devicePixelRatioF())
+                        p.restore()
                     continue
                 if key == "laps":
                     if text:

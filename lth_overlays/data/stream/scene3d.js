@@ -1325,6 +1325,1605 @@
         float k = clamp(l, 0.0, 1.0);
         vec3 c = mix(uBg, uBg2*1.2, uv.y) + mix(uAc, uAc2, uv.y)*k*0.45 + uX1*k*0.08;
         gl_FragColor = vec4(c, 1.0); }`,
+    // ---- SET A (begin)
+    // retro / pop themes (set A)
+    vhstape: `
+      vec3 vhsScene(vec2 p, float t, float asp){
+        vec3 c = mix(uBg2*0.8, uBg*0.6, smoothstep(0.0, 1.0, p.y));
+        vec2 q1 = vec2(asp*(0.5 + 0.40*sin(t*0.05)), 0.24 + 0.08*sin(t*0.07));
+        vec2 q2 = vec2(asp*(0.5 + 0.44*sin(t*0.04 + 2.0)), 0.80 + 0.08*cos(t*0.05));
+        vec2 q3 = vec2(asp*(0.5 + 0.46*cos(t*0.033 + 1.0)), 0.5 + 0.25*sin(t*0.045 + 4.0));
+        vec2 q4 = vec2(asp*(0.5 + 0.45*cos(t*0.027 + 3.0)), 0.45 + 0.3*cos(t*0.038 + 1.5));
+        c += uAc*0.42*exp(-dot(p - q1, p - q1)*5.0);
+        c += uAc2*0.34*exp(-dot(p - q2, p - q2)*6.0);
+        c += uX1*0.26*exp(-dot(p - q3, p - q3)*7.0);
+        c += uX2*0.32*exp(-dot(p - q4, p - q4)*6.0);
+        // soft neon streaks near top and bottom edges
+        c += uAc2*0.35*exp(-sq((p.y - 0.93)*60.0))*smoothstep(0.2, 0.9, sin(p.x*1.7 + t*0.08)*0.5 + 0.5);
+        c += uAc*0.35*exp(-sq((p.y - 0.09)*55.0))*smoothstep(0.2, 0.9, sin(p.x*1.3 - t*0.06 + 2.0)*0.5 + 0.5);
+        // on-screen display: play triangle top right
+        vec2 o = p - vec2(asp - 0.11, 0.905);
+        float tri = smoothstep(0.002, 0.0, max(abs(o.y) - (0.018 - o.x)*0.55, -o.x - 0.018))*step(o.x, 0.018);
+        float bar = smoothstep(0.002, 0.0, max(abs(o.x + 0.06) - 0.022, abs(o.y) - 0.004));
+        c = mix(c, uFg*1.1, (tri + bar*0.8)*0.85);
+        return c; }
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; float asp = uRes.x/uRes.y; float t = uT;
+        float line = floor(gl_FragCoord.y/3.0);
+        float by = mix(-0.15, 1.15, fract(t*0.032));
+        float band = exp(-sq((uv.y - by)/0.045));
+        float dx = (noise(vec2(line*0.31, t*0.9)) - 0.5)*0.0028;
+        dx += band*(noise(vec2(line*0.8, t*2.0)) - 0.5)*0.045;
+        float hs = smoothstep(0.035, 0.0, uv.y);
+        dx += hs*0.035*noise(vec2(line*0.6, t*1.5));
+        dx += 0.0016*sin(uv.y*11.0 + t*0.7);
+        vec2 p = vec2((uv.x + dx)*asp, uv.y);
+        float ch = 0.007 + band*0.012;
+        vec3 cR = vhsScene(p + vec2(ch, 0.0), t, asp);
+        vec3 cG = vhsScene(p, t, asp);
+        vec3 cB = vhsScene(p - vec2(ch*1.4, 0.0), t, asp);
+        vec3 c = vec3(cR.r, cG.g, cB.b);
+        // chroma smear: luma kept sharp, colour softened
+        float Y = dot(c, vec3(0.299, 0.587, 0.114));
+        vec3 avg = (cR + cG + cB)/3.0;
+        c = mix(c, avg + (Y - dot(avg, vec3(0.299, 0.587, 0.114))), 0.35);
+        // tracking noise streaks inside the rolling band
+        float st = smoothstep(0.62, 0.8, noise(vec2(uv.x*9.0 + t*0.6, line*1.3)))*band;
+        c += uFg*st*0.35;
+        c = mix(c, c*0.7 + uFg*0.05, hs);
+        // tape grain, scan lines, vignette
+        c += (hash(gl_FragCoord.xy*0.5 + fract(t*0.37)*71.0) - 0.5)*0.035;
+        c *= 0.86 + 0.14*sin(gl_FragCoord.y*2.0944);
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*1.25;
+        c *= 0.5 + 0.5*smoothstep(0.08, 0.5, length(v*vec2(1.0, 1.25)));
+        gl_FragColor = vec4(c, 1.0); }`,
+    crtterm: `
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; float t = uT;
+        vec2 cc = uv - 0.5; float r2 = dot(cc, cc);
+        vec2 d = cc*(1.0 + 0.07*r2 + 0.06*r2*r2);
+        vec2 s = d + 0.5;
+        float box = length(max(abs(d) - vec2(0.468, 0.455), 0.0)) - 0.022;
+        float screen = smoothstep(0.003, -0.001, box);
+        vec2 px = s*uRes;
+        // text grid, scrolling up slowly
+        float cw = 15.0, chh = 26.0;
+        vec2 g = vec2(px.x/cw, (px.y + t*13.0)/chh);
+        vec2 id = floor(g), f = fract(g);
+        float rh = hash(vec2(id.y, 3.7));
+        float pane = id.x < 62.0 ? 0.0 : 1.0;
+        float x0 = pane < 0.5 ? 4.0 : 76.0;
+        float indent = floor(hash(vec2(id.y, 9.1 + pane))*4.0)*2.0;
+        float len = 5.0 + floor(hash(vec2(id.y, 4.4 + pane))*(pane < 0.5 ? 46.0 : 40.0));
+        float colx = id.x - x0;
+        float present = step(indent, colx)*step(colx, indent + len)*step(0.14, hash(id + 0.31))*step(0.12, rh);
+        vec2 gq = f*vec2(7.0, 9.0); vec2 di = floor(gq);
+        float valid = step(1.0, di.x)*step(di.x, 5.0)*step(1.0, di.y)*step(di.y, 7.0);
+        float on = step(0.48, hash(id*vec2(1.3, 7.1) + di*vec2(13.1, 3.7)))*valid*present;
+        float dotv = smoothstep(0.62, 0.15, length(fract(gq) - 0.5));
+        float kind = hash(vec2(id.y, 21.0));
+        vec3 tc = kind < 0.12 ? uX1 : kind < 0.3 ? uAc2 : uAc;
+        float calm = mix(0.1, 1.0, smoothstep(0.17, 0.4, abs(s.x - 0.5)));
+        calm = max(calm, smoothstep(0.1, 0.02, s.y)*0.6);
+        // a few lines highlight and fade like fresh output
+        float fresh = 0.75 + 0.25*sin(id.y*1.7 + t*0.4);
+        vec3 c = uBg2*0.9 + uX2*0.25*exp(-r2*5.0);
+        c += tc*on*dotv*1.1*calm*fresh;
+        c += tc*present*0.05*calm;
+        // phosphor scan lines and slow refresh roll
+        c *= 0.78 + 0.22*sin(px.y*2.0944);
+        c += uAc*0.06*exp(-sq((s.y - (1.0 - fract(t*0.05)))*7.0));
+        c *= 1.0 - r2*1.4;
+        // bezel
+        vec3 bez = uBg*0.6 + uAc*0.03*smoothstep(0.06, 0.0, box);
+        c = mix(bez, c, screen);
+        gl_FragColor = vec4(c, 1.0); }`,
+    outrunsun: `
+      float ridgeA(float x, float o){ float n = noise(vec2(x*2.2 + o, o))*0.55 + noise(vec2(x*5.1 + o*1.3, o + 4.0))*0.3 + noise(vec2(x*11.0 + o*2.1, o + 9.0))*0.15;
+        return 1.0 - abs(n*2.0 - 1.0); }
+      vec3 outrunSky(vec2 p, float asp, float t, float hz, bool refl){
+        vec3 c = mix(uAc*0.7, uX3*0.9, smoothstep(hz, hz + 0.22, p.y));
+        c = mix(c, uBg, smoothstep(hz + 0.18, 0.95, p.y));
+        vec2 sc = vec2(asp*0.2, hz + 0.11); float R = 0.22;
+        float d = length(p - sc);
+        vec3 sunc = mix(uAc*1.3, uX1*1.5, smoothstep(sc.y - R*0.3, sc.y + R*0.9, p.y));
+        float yy = (sc.y + R*0.4 - p.y)/R;
+        float stripe = fract(yy*6.0 - t*0.1);
+        float gap = clamp(0.1 + yy*0.45, 0.0, 0.75);
+        float slit = yy > 0.0 ? smoothstep(gap - 0.03, gap + 0.03, stripe) : 1.0;
+        float sun = smoothstep(R, R - 0.003, d)*slit;
+        c += uAc*0.5*exp(-max(d - R, 0.0)*7.0) + uX1*0.12*exp(-max(d - R, 0.0)*2.5);
+        c = mix(c, sunc, sun);
+        // mountains: far haze ridge and near dark ridge with neon rim
+        float x = p.x/asp;
+        float side = 0.45 + 0.55*smoothstep(0.08, 0.45, abs(x - 0.5));
+        float m1 = hz + (0.02 + 0.13*ridgeA(x, 1.7))*side;
+        float m2 = hz + (0.008 + 0.07*ridgeA(x + 0.37, 6.3))*side;
+        vec3 far = mix(uX2*0.45, uBg2*0.5, 0.4);
+        if (p.y < m1) c = mix(far, far*1.6 + uAc*0.1, smoothstep(m1 - 0.08, m1, p.y));
+        c += uAc*0.5*exp(-abs(p.y - m1)*600.0)*step(hz, p.y);
+        if (p.y < m2) c = uBg*0.55 + uX3*0.15*smoothstep(hz, m2, p.y);
+        c += uAc2*0.9*exp(-abs(p.y - m2)*700.0)*step(hz, p.y);
+        if (!refl){ vec2 sp = floor(p*uRes.y/1.5);
+          c += vec3(step(0.9972, hash(sp))*smoothstep(hz + 0.25, 0.8, p.y)*(0.55 + 0.45*sin(t*1.3 + hash(sp + 2.0)*40.0))); }
+        return c; }
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; float asp = uRes.x/uRes.y; float t = uT; float hz = 0.34;
+        vec2 p = vec2(uv.x*asp, uv.y);
+        vec3 c;
+        if (uv.y >= hz) c = outrunSky(p, asp, t, hz, false);
+        else {
+          float dz = hz - uv.y; float z = 0.09/(dz + 0.004);
+          float rip = sin(z*9.0 - t*1.4)*0.5 + 0.5;
+          vec2 rp = vec2(p.x + 0.006*sin(z*5.0 + t*0.6)*(1.0 - dz*2.0), hz + dz*(1.0 + 0.6*rip*dz));
+          vec3 r = outrunSky(rp, asp, t, hz, true);
+          float fade = exp(-dz*8.0);
+          c = mix(uBg*0.7, r*(0.2 + 0.7*rip*rip*rip), fade);
+          c += uAc*0.18*exp(-dz*30.0);
+          // chrome floor sheen lines
+          c += uAc2*0.12*smoothstep(0.85, 1.0, rip)*fade;
+        }
+        c += uAc*0.25*exp(-abs(uv.y - hz)*90.0);
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*0.9;
+        c *= 0.82 + 0.18*smoothstep(0.1, 0.45, length(v*vec2(1.3, 1.0)));
+        gl_FragColor = vec4(c, 1.0); }`,
+    pixelskies: `
+      float bayer4(vec2 p){ vec2 a = mod(p, 2.0), b = mod(floor(p/2.0), 2.0);
+        return (4.0*mod(2.0*a.x + 3.0*a.y, 4.0) + mod(2.0*b.x + 3.0*b.y, 4.0) + 0.5)/16.0; }
+      void main(){
+        float P = 6.0; vec2 pix = floor(gl_FragCoord.xy/P); vec2 vr = floor(uRes/P);
+        vec2 uv = (pix + 0.5)/vr; float asp = uRes.x/uRes.y; float t = uT; float bd = bayer4(pix);
+        // dithered sky bands
+        vec3 sk[5] = vec3[](uAc*0.6, uX3*0.85, uBg2*0.95, uBg*1.1, uBg*0.8);
+        float s = clamp((uv.y - 0.12)/0.8, 0.0, 1.0)*4.0;
+        float i0 = floor(s); float fr = fract(s);
+        int ia = int(min(i0, 4.0)); int ib = int(min(i0 + 1.0, 4.0));
+        vec3 c = fr > bd ? sk[ib] : sk[ia];
+        // pixel stars and moon
+        float st = step(0.993, hash(pix))*smoothstep(0.6, 0.85, uv.y);
+        c += uFg*st*(0.4 + 0.3*step(0.5, fract(hash(pix + 1.0)*7.0 + t*0.15)));
+        vec2 mp = (pix - vec2(vr.x*0.88, vr.y*0.82))*vec2(1.0, 1.0);
+        float md = length(mp), md2 = length(mp - vec2(3.0, 2.0));
+        if (md < 9.0) c = md2 < 8.0 ? c : uAc2*1.1;
+        if (md >= 9.0 && md < 13.0 && bd < 0.25) c += uAc2*0.12;
+        // drifting pixel cumulus at the sides (three circles, flat base)
+        vec2 qp = vec2(uv.x*asp, uv.y);
+        for (int i = 0; i < 2; i++){ float fi = float(i);
+          float spd = 2.0 + fi*2.0;
+          float x = qp.x + floor(t*spd)/vr.y + fi*0.37;
+          float cwid = 0.62; float cid = floor(x/cwid); float lx = x - (cid + 0.5)*cwid;
+          float hh = hash(vec2(cid, fi + 4.0));
+          float cy = 0.58 + fi*0.2 + (hh - 0.5)*0.06; float sz = 0.8 + 0.4*hh;
+          vec2 l = vec2(lx, uv.y - cy)/sz;
+          float d1 = length(l - vec2(-0.075, 0.0)) - 0.04, d2 = length(l - vec2(0.0, 0.025)) - 0.058, d3 = length(l - vec2(0.08, 0.0)) - 0.036;
+          float dd = min(min(d1, d2), d3);
+          float inside = step(dd, 0.0)*step(-0.03, l.y)*step(0.3, hh);
+          float side = step(bd, smoothstep(0.27, 0.38, abs(uv.x - 0.5)));
+          float lit = smoothstep(-0.01, 0.05, l.y + 0.012);
+          vec3 pc = mix(uX2*0.55, uX1*0.75, step(bd, lit));
+          pc = dd > -0.006 && l.y > 0.0 ? uAc2*0.85 : pc;
+          c = mix(c, pc, inside*side);
+        }
+        // parallax cloud sea: far, mid, near
+        vec3 lc[3] = vec3[](uX3*0.9, uX2*0.7, uX1*0.3);
+        vec3 rc[3] = vec3[](uAc*0.45, uAc*0.6, uAc2*0.65);
+        for (int i = 0; i < 3; i++){ float fi = float(i);
+          float base = 0.33 - fi*0.09;
+          float x = (pix.x + floor(t*(2.0 + fi*4.0)))/vr.y;
+          float h = noise(vec2(x*(2.0 + fi), fi*5.0))*0.65 + noise(vec2(x*(6.0 + fi*2.0), fi*9.0 + 3.0))*0.35;
+          float top = base + h*0.09;
+          if (uv.y < top){
+            float dpt = top - uv.y;
+            vec3 cc = dpt < 0.012 ? rc[i] : lc[i]*(0.9 - 0.5*step(bd, smoothstep(0.02, 0.2, dpt)));
+            c = cc;
+          }
+        }
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*0.5;
+        gl_FragColor = vec4(c, 1.0); }`,
+    pixelinvaders: `
+      float invSprite(vec2 q, float seed, float frame){
+        // q: integer pixel inside an 11x8 sprite; mirrored random pattern, legs alternate
+        float x = q.x < 5.5 ? q.x : 10.0 - q.x;
+        float rowp = hash(vec2(x + seed*13.0, q.y + seed*7.0));
+        float body = step(0.42, rowp);
+        if (q.y >= 6.0) body = step(0.35, hash(vec2(x + seed*13.0 + frame*3.0, q.y + seed*7.0 + frame*11.0)));
+        float core = step(abs(x - 5.0), 1.6 + q.y*0.35)*step(1.0, q.y)*step(q.y, 5.0);
+        float eye = step(abs(x - 3.0), 0.4)*step(abs(q.y - 3.0), 0.4);
+        return clamp(max(body, core) - eye, 0.0, 1.0)*step(0.0, q.x)*step(q.x, 10.0)*step(0.0, q.y)*step(q.y, 7.0); }
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; float asp = uRes.x/uRes.y; float t = uT;
+        float PX = 7.0;
+        vec2 drift = vec2(sin(t*0.07)*90.0, -t*9.0);
+        vec2 gp = gl_FragCoord.xy + drift;
+        vec2 cell = vec2(16.0, 13.0)*PX;
+        vec2 id = floor(gp/cell); vec2 f = gp - id*cell;
+        vec2 q = floor(f/PX) - vec2(2.0, 2.0);
+        q.y = 7.0 - q.y;
+        float seed = floor(hash(vec2(id.y, 2.0))*5.0);
+        float frame = step(0.5, fract(t*0.6 + hash(id)*0.0));
+        float alive = step(0.4, hash(id + 5.3));
+        float m = invSprite(q, seed, frame)*alive;
+        vec2 cc = (id + 0.5)*cell - drift;
+        vec2 cuv = cc/uRes;
+        float calm = smoothstep(0.17, 0.42, abs(cuv.x - 0.5));
+        calm = max(calm, smoothstep(0.14, 0.04, cuv.y))*0.95 + 0.05;
+        vec3 cols[4] = vec3[](uAc, uAc2, uX1, uX2);
+        vec3 sc = cols[int(mod(id.y, 4.0))];
+        vec2 pf = fract(f/PX) - 0.5;
+        float px = smoothstep(0.5, 0.38, max(abs(pf.x), abs(pf.y)));
+        vec3 c = mix(uBg, uBg2, uv.y);
+        float gd = length((f - cell*0.5)/cell);
+        c += sc*exp(-gd*gd*9.0)*0.10*alive*calm;
+        c += sc*m*px*1.15*calm;
+        // ground line and bunkers at the bottom edge
+        c += uAc*0.5*exp(-abs(uv.y - 0.055)*500.0);
+        c *= 0.85 + 0.15*sin(gl_FragCoord.y*2.0944);
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*0.9;
+        gl_FragColor = vec4(c, 1.0); }`,
+    pixelfire: `
+      float bayer4f(vec2 p){ vec2 a = mod(p, 2.0), b = mod(floor(p/2.0), 2.0);
+        return (4.0*mod(2.0*a.x + 3.0*a.y, 4.0) + mod(2.0*b.x + 3.0*b.y, 4.0) + 0.5)/16.0; }
+      void main(){
+        float P = 8.0; vec2 pix = floor(gl_FragCoord.xy/P); vec2 vr = floor(uRes/P);
+        vec2 uv = (pix + 0.5)/vr; float asp = uRes.x/uRes.y; float t = uT;
+        float side = smoothstep(0.12, 0.48, abs(uv.x - 0.5));
+        float H = 0.16 + 0.34*side;
+        vec2 fp = vec2(uv.x*asp*5.0, uv.y*3.2 - t*0.55);
+        float n = fbm(fp + vec2(0.0, noise(fp*0.6 + t*0.1)*0.8));
+        float tongue = noise(vec2(uv.x*asp*13.0, uv.y*1.6 - t*0.8));
+        float heat = (1.0 - uv.y/H)*1.15 + (n - 0.5)*0.9 + (tongue - 0.5)*0.45*(uv.y/H);
+        heat += (bayer4f(pix) - 0.5)*0.16;
+        vec3 c = mix(uBg, uBg2, smoothstep(0.0, 0.6, uv.y));
+        c += uX2*0.25*exp(-uv.y*4.0)*(0.6 + 0.4*side);
+        vec3 fc[5] = vec3[](uX3, uX2*1.2, uAc, uAc2, uX1);
+        float k = clamp(heat, 0.0, 1.2)*4.2;
+        if (k > 0.6){ int i = int(min(floor(k - 0.6), 4.0)); c = fc[i]*(i < 2 ? 1.0 : 1.15); }
+        // rising pixel sparks
+        vec2 sg = vec2(pix.x/3.0, pix.y/3.0 - t*2.2);
+        vec2 sid = floor(sg); float sh = hash(sid);
+        float spark = step(0.99, sh)*step(fract(sg.x), 0.34)*step(fract(sg.y), 0.34);
+        float life = smoothstep(H + 0.18, H - 0.05, uv.y)*(0.3 + 0.7*side);
+        c += mix(uAc, uAc2, fract(sh*31.0))*spark*life*1.3;
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*0.6;
+        gl_FragColor = vec4(c, 1.0); }`,
+    vapormarble: `
+      float marbleV(vec2 p){ float n = fbm(p*2.2); return pow(1.0 - abs(sin(p.x*3.0 + p.y*1.2 + n*7.0)), 6.0); }
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; float asp = uRes.x/uRes.y; vec2 p = vec2(uv.x*asp, uv.y); float t = uT;
+        float hz = 0.36;
+        vec3 c = mix(uBg2*1.2, uBg, smoothstep(hz, 1.0, uv.y));
+        c += uAc*0.35*exp(-sq((uv.y - hz)*7.0));
+        // big soft gradient disc behind the scene (pink to teal)
+        vec2 dc = vec2(asp*0.5, 0.6); float dd = length(p - dc);
+        vec3 dcol = mix(uAc2, uAc, smoothstep(0.25, 0.95, uv.y));
+        c += dcol*0.16*smoothstep(0.48, 0.44, dd)*smoothstep(0.0, 0.48, dd);
+        c += dcol*0.12*exp(-abs(dd - 0.46)*80.0);
+        // checker floor in perspective
+        if (uv.y < hz){
+          float dz = hz - uv.y; float z = 0.12/dz;
+          float fx = (uv.x - 0.5)*z*3.0;
+          float ch = mod(floor(fx) + floor(z*1.5), 2.0);
+          vec3 fl = mix(uX2*0.5, uBg*1.3, ch);
+          float fw = fwidth(fx) + fwidth(z*1.5);
+          fl *= 0.75 + 0.25*smoothstep(0.0, 1.0, 1.0 - fw*2.0);
+          c = mix(uBg2, fl, smoothstep(0.0, 0.04, dz));
+          c += uAc2*0.25*exp(-dz*12.0)*(0.6 + 0.4*sin(fx*0.5 + t*0.3));
+          c *= 0.55 + 0.45*smoothstep(0.0, 0.35, uv.y);
+        }
+        // marble columns (fake cylinder shading, flutes, capital and base)
+        float cx[4] = float[](0.07, 0.2, 0.8, 0.93);
+        float cw[4] = float[](0.045, 0.034, 0.034, 0.045);
+        float cb[4] = float[](0.06, 0.2, 0.2, 0.06);
+        for (int i = 0; i < 4; i++){
+          float x = (uv.x - cx[i])*asp; float w = cw[i];
+          float top = 0.78 - float(i == 1 || i == 2)*0.08;
+          if (abs(x) < w*1.45 && uv.y > cb[i] - 0.03 && uv.y < top + 0.05){
+            float u = clamp(x/w, -1.0, 1.0);
+            float shaft = step(abs(x), w)*step(cb[i], uv.y)*step(uv.y, top);
+            float cap = step(abs(x), w*1.4)*step(top, uv.y)*step(uv.y, top + 0.045);
+            float base = step(abs(x), w*1.35)*step(cb[i] - 0.03, uv.y)*step(uv.y, cb[i]);
+            float m = max(shaft, max(cap, base));
+            if (m > 0.5){
+              float nz = sqrt(max(1.0 - u*u, 0.0));
+              float flute = shaft > 0.5 ? 0.8 + 0.2*cos(u*3.1416*5.0) : 1.0;
+              float lp = clamp(u*0.5 + 0.5, 0.0, 1.0);
+              vec3 mc = uX1*(0.22 + 0.36*nz)*flute;
+              mc = mix(mc, mc*0.6, marbleV(vec2(x*8.0 + float(i)*5.0, uv.y*5.0))*0.6);
+              mc += uAc*pow(1.0 - lp, 3.0)*0.55 + uAc2*pow(lp, 3.0)*0.55;
+              if (cap > 0.5) mc *= 0.95 + 0.1*step(0.5, fract((uv.y - top)*60.0));
+              float dim = float(i == 1 || i == 2)*0.25;
+              c = mc*(1.0 - dim);
+            }
+          }
+        }
+        // floating wireframe pyramids
+        for (int i = 0; i < 2; i++){ float fi = float(i);
+          vec2 o = vec2(asp*(fi < 0.5 ? 0.14 : 0.86), 0.62 + 0.03*sin(t*0.4 + fi*2.0)) ;
+          vec2 q = p - o; float a = t*0.15 + fi; q *= mat2(cos(a), -sin(a), sin(a), cos(a));
+          float tri = max(abs(q.x)*0.866 + q.y*0.5, -q.y) - 0.04;
+          c += mix(uAc2, uX3, fi)*0.8*smoothstep(0.003, 0.0, abs(tri));
+        }
+        c *= 1.0 - smoothstep(0.35, 0.0, length((uv - vec2(0.5, 0.6))*vec2(1.0, 1.4)))*0.18;
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*0.7;
+        gl_FragColor = vec4(c, 1.0); }`,
+    halftonepop: `
+      float dots(vec2 px, float ang, float cell, float val){
+        vec2 q = mat2(cos(ang), -sin(ang), sin(ang), cos(ang))*px/cell;
+        vec2 f = fract(q) - 0.5; float r = sqrt(clamp(val, 0.0, 1.0))*0.62;
+        return smoothstep(r + 0.06, r - 0.06, length(f)); }
+      float burstD(vec2 p, float r, float n, float rot){
+        float a = atan(p.y, p.x) + rot; float z = abs(fract(a*n/6.2832) - 0.5)*2.0;
+        return length(p) - r*(0.78 + 0.32*z*z); }
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; float asp = uRes.x/uRes.y; vec2 p = vec2(uv.x*asp, uv.y); float t = uT;
+        vec3 c = mix(uBg, uBg2, uv.y*0.7);
+        float edge = smoothstep(0.3, 0.95, length((uv - vec2(0.5, 0.56))*vec2(1.0, 1.3)));
+        // background Ben-Day screen: diagonal waves of dot size, strongest in the corners
+        float diag = uv.x*1.4 - uv.y;
+        float bgv = edge*(0.35 + 0.35*sin(diag*5.0 - t*0.12));
+        c = mix(c, uAc2*0.75, dots(gl_FragCoord.xy, 0.26, 20.0, bgv));
+        // comic bursts: jagged stars filled with a dot gradient, bold outline and offset shadow
+        vec2 cA = vec2(asp*0.09, 0.5 + 0.015*sin(t*0.3)); float rA = 0.23*(1.0 + 0.02*sin(t*0.7));
+        vec2 cB = vec2(asp*0.915, 0.69 + 0.015*cos(t*0.27)); float rB = 0.19*(1.0 + 0.02*cos(t*0.6));
+        float dA = burstD(p - cA, rA, 13.0, t*0.04), dB = burstD(p - cB, rB, 11.0, -t*0.05);
+        float sA = burstD(p - cA - vec2(0.018, -0.018), rA, 13.0, t*0.04), sB = burstD(p - cB - vec2(0.018, -0.018), rB, 11.0, -t*0.05);
+        c = mix(c, uBg*0.4, smoothstep(0.002, -0.002, min(sA, sB)));
+        float fA = smoothstep(0.002, -0.002, dA), fB = smoothstep(0.002, -0.002, dB);
+        vec3 inA = mix(uX1*0.35, uX1, dots(gl_FragCoord.xy, 0.79, 13.0, 0.25 + 0.7*clamp(length(p - cA)/rA, 0.0, 1.0)));
+        vec3 inB = mix(uAc*0.35, uAc, dots(gl_FragCoord.xy, 0.79, 13.0, 0.25 + 0.7*clamp(length(p - cB)/rB, 0.0, 1.0)));
+        c = mix(c, inA, fA); c = mix(c, inB, fB);
+        c = mix(c, uAc*0.9, smoothstep(0.004, 0.0, abs(dA) - 0.005));
+        c = mix(c, uX1*0.9, smoothstep(0.004, 0.0, abs(dB) - 0.005));
+        // pink dot band sweeping along the bottom
+        float band = smoothstep(0.16, 0.0, uv.y)*(0.5 + 0.4*sin(uv.x*9.0 + t*0.2));
+        c = mix(c, uAc*0.8, dots(gl_FragCoord.xy + 5.0, 1.31, 16.0, band*0.8));
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*0.4;
+        gl_FragColor = vec4(c, 1.0); }`,
+    memphis: `
+      float sdTri(vec2 p, float r){ return max(abs(p.x)*0.866 + p.y*0.5, -p.y) - r*0.5; }
+      float sdSeg(vec2 p, vec2 a, vec2 b){ vec2 pa = p - a, ba = b - a; float h = clamp(dot(pa, ba)/dot(ba, ba), 0.0, 1.0); return length(pa - ba*h); }
+      float shapeD(vec2 q, float k){
+        if (k < 1.0) return length(q) - 0.2;
+        if (k < 2.0) return abs(length(q) - 0.18) - 0.035;
+        if (k < 3.0) return abs(sdTri(q, 0.3)) - 0.03;
+        if (k < 4.0) { float y = q.y - 0.07*sin(q.x*20.0); return max(abs(y) - 0.03, abs(q.x) - 0.3); }
+        if (k < 5.0) { float x = q.x; float z = abs(fract(x*6.0) - 0.5)*0.16 - 0.04; return max(abs(q.y - z) - 0.025, abs(q.x) - 0.28); }
+        if (k < 6.0) { vec2 g = fract(q*9.0) - 0.5; return max(length(g)/9.0 - 0.018, max(abs(q.x), abs(q.y)) - 0.2); }
+        if (k < 7.0) return max(length(q) - 0.2, -q.y);
+        return sdSeg(q, vec2(-0.2, -0.08), vec2(0.2, 0.08)) - 0.035; }
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; float asp = uRes.x/uRes.y; float t = uT;
+        vec2 p = vec2(uv.x*asp, uv.y)*5.0;
+        vec3 c = mix(uBg, uBg2, uv.y*0.7);
+        // faint dot grid paper
+        vec2 gg = fract(gl_FragCoord.xy/28.0) - 0.5;
+        c += uFg*0.025*smoothstep(0.09, 0.05, length(gg));
+        vec3 cols[5] = vec3[](uAc, uAc2, uX1, uX2, uX3);
+        for (int j = 0; j < 2; j++){
+          vec2 off = j == 0 ? vec2(0.0) : vec2(0.5, 0.5);
+          vec2 g = p + off; vec2 id = floor(g); vec2 f = fract(g) - 0.5;
+          float h = hash(id + float(j)*17.0);
+          vec2 cpos = (id + 0.5 - off)/5.0; cpos.x /= asp;
+          float calm = smoothstep(0.2, 0.36, abs(cpos.x - 0.5)) + smoothstep(0.25, 0.12, cpos.y) + smoothstep(0.9, 0.97, cpos.y);
+          if (h < 0.25 || calm < 0.5) continue;
+          float k = floor(hash(id + 3.3 + float(j))*8.0);
+          vec2 bob = 0.08*vec2(sin(t*0.3 + h*20.0), cos(t*0.25 + h*13.0));
+          float a = t*(0.12 + 0.1*h)*(h > 0.6 ? 1.0 : -1.0) + h*6.28;
+          mat2 R = mat2(cos(a), -sin(a), sin(a), cos(a));
+          vec2 q = R*(f - bob);
+          vec2 qs = R*(f - bob - vec2(0.045, -0.045));
+          float sc = 0.8 + 0.4*hash(id + 9.0);
+          float dsh = shapeD(qs/sc, k)*sc, ds = shapeD(q/sc, k)*sc;
+          float aa = 2.5/uRes.y*5.0;
+          c = mix(c, uBg*0.45, smoothstep(aa, -aa, dsh)*0.85);
+          vec3 sc3 = cols[int(mod(floor(h*97.0), 5.0))];
+          c = mix(c, sc3*1.05, smoothstep(aa, -aa, ds));
+        }
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*0.5;
+        gl_FragColor = vec4(c, 1.0); }`,
+    risograin: `
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; float asp = uRes.x/uRes.y; vec2 p = vec2(uv.x*asp, uv.y); float t = uT;
+        vec2 gp = floor(gl_FragCoord.xy/2.0);
+        float g1 = hash(gp), g2 = hash(gp + 31.7);
+        // paper with fibres
+        vec3 c = uBg2*(0.9 + 0.12*noise(gl_FragCoord.xy*vec2(0.004, 0.06))) + (g1 - 0.5)*0.02;
+        // ink A (pink): big sun disc with vertical gradient, and a soft wave band
+        vec2 ca = vec2(asp*(0.84 + 0.02*sin(t*0.07)), 0.7 + 0.03*cos(t*0.06));
+        float discA = smoothstep(0.31, 0.305, length(p - ca));
+        float gA = discA*smoothstep(ca.y - 0.32, ca.y + 0.3, p.y);
+        float wave = uv.y - (0.14 + 0.05*sin(p.x*2.2 + t*0.12) + 0.025*sin(p.x*5.0 - t*0.1));
+        float bandA = smoothstep(0.003, -0.003, wave)*smoothstep(-0.2, 0.0, wave);
+        float inkA = max(gA, bandA*0.85);
+        // ink B (blue): arch bottom left and gradient rising from the bottom right, misregistered
+        vec2 pb = p + vec2(0.006, -0.004);
+        vec2 cb = vec2(asp*0.13, 0.0);
+        float r = length(pb - cb);
+        float arch = smoothstep(0.52, 0.515, r)*smoothstep(0.3, 0.305, r);
+        float gB = arch*(0.25 + 0.75*smoothstep(0.3, 0.52, r));
+        float rise = smoothstep(0.55, 0.0, uv.y)*smoothstep(0.55, 1.0, uv.x)*0.85;
+        vec2 cb2 = vec2(asp*(0.17 + 0.02*cos(t*0.05)), 0.86);
+        float discB = smoothstep(0.12, 0.115, length(pb - cb2))*smoothstep(cb2.y + 0.12, cb2.y - 0.12, pb.y);
+        float inkB = max(max(gB, rise), discB);
+        // grainy stochastic screening
+        float a = step(g1, inkA*0.92);
+        float b = step(g2, inkB*0.9);
+        vec3 A = uAc*0.95, B = uAc2*1.1;
+        c = mix(c, A, a*0.9);
+        c = mix(c, B, b*0.85);
+        c = mix(c, (A + B)*0.62 + uX2*0.05, a*b*0.6);
+        // keep the middle calm
+        c = mix(c, uBg2*0.9, smoothstep(0.36, 0.1, length((uv - vec2(0.5, 0.56))*vec2(1.1, 1.3)))*0.55);
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*0.5;
+        gl_FragColor = vec4(c, 1.0); }`,
+    // ---- SET A (end)
+    // ---- SET B (begin)
+    pcbtrace: `
+      float seg(vec2 p, vec2 a, vec2 b){ vec2 pa = p - a, ba = b - a; float h = clamp(dot(pa, ba)/dot(ba, ba), 0.0, 1.0); return length(pa - ba*h); }
+      float bias(vec2 c){ return smoothstep(0.3, 0.7, noise(c*0.09 + 3.7)); }
+      float eH(vec2 c){ return step(1.0 - (0.08 + 0.8*bias(c)), hash(c + vec2(11.3, 2.9))); }
+      float eV(vec2 c){ return step(1.0 - (0.08 + 0.8*(1.0 - bias(c))), hash(c + vec2(5.1, 17.7))); }
+      float eD(vec2 c){ return step(0.9, hash(c + vec2(23.9, 8.3))); }
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; float t = uT;
+        vec2 g = gl_FragCoord.xy/34.0; vec2 id = floor(g), f = fract(g) - 0.5;
+        float r = eH(id), l = eH(id - vec2(1.0, 0.0)), u = eV(id), d = eV(id - vec2(0.0, 1.0));
+        float dg = eD(id), dg2 = eD(id - vec2(1.0));
+        float tr = 1e3, pu = 0.0;
+        if (r + l > 0.5){ float dd = seg(f, vec2(l > 0.5 ? -0.5 : 0.0, 0.0), vec2(r > 0.5 ? 0.5 : 0.0, 0.0)); tr = min(tr, dd);
+          float ph = fract(g.x*0.04 - t*(0.06 + 0.08*hash(vec2(id.y, 5.0))) + hash(vec2(id.y, 9.0)));
+          pu = max(pu, pow(ph, 14.0)*exp(-dd*14.0)); }
+        if (u + d > 0.5){ float dd = seg(f, vec2(0.0, d > 0.5 ? -0.5 : 0.0), vec2(0.0, u > 0.5 ? 0.5 : 0.0)); tr = min(tr, dd);
+          float ph = fract(g.y*0.05 - t*(0.05 + 0.07*hash(vec2(id.x, 3.0))) + hash(vec2(id.x, 7.0)));
+          pu = max(pu, pow(ph, 14.0)*exp(-dd*14.0)); }
+        if (dg > 0.5) tr = min(tr, seg(f, vec2(0.0), vec2(0.5)));
+        if (dg2 > 0.5) tr = min(tr, seg(f, vec2(0.0), vec2(-0.5)));
+        float deg = r + l + u + d + dg + dg2;
+        float aa = 34.0;
+        float trace = clamp((0.075 - tr)*aa + 0.5, 0.0, 1.0);
+        float lc = length(f);
+        float pad = (deg > 0.5 && deg < 1.5 && hash(id + 61.0) > 0.35) ? 1.0 : 0.0;
+        float via = (deg > 2.5) ? 1.0 : 0.0;
+        float padRing = pad*clamp((0.2 - lc)*aa + 0.5, 0.0, 1.0) + via*clamp((0.13 - lc)*aa + 0.5, 0.0, 1.0)*0.7;
+        float padHole = pad*clamp((0.08 - lc)*aa + 0.5, 0.0, 1.0);
+        vec3 c = mix(uBg, uBg2, 0.55 + 0.45*fbm(uv*vec2(6.0, 3.4)));
+        c *= 0.92 + 0.08*hash(floor(gl_FragCoord.xy/2.0));
+        vec2 G = gl_FragCoord.xy/204.0; vec2 cid = floor(G), cf = (fract(G) - 0.5)*204.0;
+        float hc = hash(cid + 41.0);
+        float chip = 0.0, pins = 0.0, led = 0.0;
+        if (hc > 0.68){
+          vec2 sz = vec2(52.0 + 30.0*hash(cid + 1.0), 34.0 + 26.0*hash(cid + 2.0));
+          vec2 q = abs(cf) - sz; float bx = max(q.x, q.y);
+          chip = clamp(0.5 - bx, 0.0, 1.0);
+          float px = step(0.5, fract(cf.x/9.0))*step(abs(cf.x), sz.x - 5.0)*step(q.y, 9.0)*step(0.0, q.y);
+          float py = step(0.5, fract(cf.y/9.0))*step(abs(cf.y), sz.y - 5.0)*step(q.x, 9.0)*step(0.0, q.x);
+          pins = max(px, py);
+          float hide = clamp(0.5 - (bx - 12.0), 0.0, 1.0);
+          trace *= 1.0 - hide; pu *= 1.0 - hide; padRing *= 1.0 - hide; padHole *= 1.0 - hide;
+          led = exp(-length(cf - vec2(sz.x - 12.0, sz.y - 12.0))*0.35)*(0.5 + 0.5*sin(t*0.8 + hc*40.0));
+        }
+        float calm = mix(0.2, 1.0, smoothstep(0.18, 0.6, length((uv - vec2(0.5, 0.6))*vec2(1.15, 1.25))));
+        c = mix(c, uX1*0.75, trace*calm);
+        c = mix(c, uAc2*0.6, padRing*calm);
+        c = mix(c, uBg*0.6, padHole);
+        c = mix(c, uAc2*0.55, pins*calm);
+        c = mix(c, mix(uBg*0.35, uX3*0.5, 0.25 + 0.2*(cf.y + 60.0)/120.0), chip);
+        c += uAc*led*chip*0.9*calm;
+        c += uAc*pu*1.4*calm + uFg*pu*pu*0.3*calm;
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*0.9;
+        gl_FragColor = vec4(c, 1.0); }`,
+    glyphrain: `
+      float seg(vec2 p, vec2 a, vec2 b){ vec2 pa = p - a, ba = b - a; float h = clamp(dot(pa, ba)/dot(ba, ba), 0.0, 1.0); return length(pa - ba*h); }
+      float glyph(vec2 q, vec2 id){
+        vec4 S[10] = vec4[](vec4(0.0, 1.0, 1.0, 1.0), vec4(0.0, 0.5, 1.0, 0.5), vec4(0.0, 0.0, 1.0, 0.0),
+          vec4(0.0, 0.5, 0.0, 1.0), vec4(0.0, 0.0, 0.0, 0.5), vec4(0.5, 0.5, 0.5, 1.0), vec4(0.5, 0.0, 0.5, 0.5),
+          vec4(1.0, 0.5, 1.0, 1.0), vec4(1.0, 0.0, 1.0, 0.5), vec4(0.0, 0.0, 1.0, 0.75));
+        float d = 1e3;
+        for (int k = 0; k < 10; k++){ if (hash(id + float(k)*3.17) > 0.58) d = min(d, seg(q, S[k].xy, S[k].zw)); }
+        return d; }
+      vec3 layer(vec2 P, vec2 cs, float spd, float seed, float t, out float glow){
+        vec2 cell = vec2(floor(P.x/cs.x), floor((uRes.y - P.y)/cs.y));
+        vec2 q = vec2(fract(P.x/cs.x), 1.0 - fract((uRes.y - P.y)/cs.y));
+        q = (q - vec2(0.2, 0.14))/vec2(0.6, 0.72);
+        float rows = uRes.y/cs.y;
+        float b = 0.0, head = 0.0;
+        for (int k = 0; k < 2; k++){ float fk = float(k);
+          float h = hash(vec2(cell.x + fk*31.0, seed + 2.0));
+          float L = 8.0 + 18.0*hash(vec2(cell.x, seed + fk*5.0 + 4.0));
+          float v = spd*(0.55 + 0.9*h);
+          float hr = mod(t*v + h*97.0 + fk*43.0, rows + L + 14.0) - 2.0;
+          float dd = hr - cell.y - 0.5;
+          if (dd > -0.5 && dd < L){ b = max(b, pow(clamp(1.0 - dd/L, 0.0, 1.0), 1.6)); head = max(head, smoothstep(1.6, 0.0, abs(dd))); }
+        }
+        float ch = floor(t*(0.15 + 0.5*hash(cell + seed)) + hash(cell*1.3 + seed)*10.0);
+        float d = glyph(q, cell + vec2(ch*7.31, ch*1.93) + seed);
+        float stroke = clamp((0.075 - d)*cs.y*0.7 + 0.5, 0.0, 1.0);
+        glow = b*exp(-d*6.0);
+        return vec3(stroke*b, stroke*head, 0.0); }
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; float t = uT;
+        vec3 c = mix(uBg, uBg2, 0.35 + 0.65*uv.y);
+        float calm = mix(0.12, 1.0, smoothstep(0.18, 0.6, length((uv - vec2(0.5, 0.6))*vec2(1.15, 1.25))));
+        float g0, g1;
+        vec3 L1 = layer(gl_FragCoord.xy + vec2(9.0, 0.0), vec2(16.0, 21.0), 3.0, 17.0, t, g1);
+        vec3 L0 = layer(gl_FragCoord.xy, vec2(26.0, 34.0), 2.4, 3.0, t, g0);
+        c += uX1*(L1.x*0.38 + g1*0.05)*calm + uAc2*L1.y*0.25*calm;
+        c += uAc*(L0.x*0.95 + g0*0.12)*calm + uAc2*L0.y*0.85*calm;
+        c *= 0.94 + 0.06*sin(gl_FragCoord.y*1.5708);
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*0.7;
+        gl_FragColor = vec4(c, 1.0); }`,
+    blueprintcad: `
+      float seg(vec2 p, vec2 a, vec2 b){ vec2 pa = p - a, ba = b - a; float h = clamp(dot(pa, ba)/dot(ba, ba), 0.0, 1.0); return length(pa - ba*h); }
+      float segk(vec2 p, vec2 a, vec2 b, float k){ return k <= 0.0 ? 1e3 : seg(p, a, mix(a, b, clamp(k, 0.0, 1.0))); }
+      float arck(vec2 p, vec2 c, float r, float a0, float k){ vec2 d = p - c; float a = fract((atan(d.y, d.x) - a0)/6.28318);
+        return a <= clamp(k, 0.0, 1.0) ? abs(length(d) - r) : 1e3; }
+      float ink(float d, float w){ return clamp(w - d + 0.5, 0.0, 1.0); }
+      float dash(float x, float on){ return step(fract(x/on), 0.62); }
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; vec2 P = gl_FragCoord.xy; float t = uT;
+        vec3 c = mix(uBg, uBg2, 0.3 + 0.7*uv.y);
+        c *= 0.92 + 0.12*fbm(uv*vec2(5.0, 3.0) + 2.0);
+        vec2 gm = abs(fract(P/24.0 + 0.5) - 0.5)*24.0; vec2 gM = abs(fract(P/120.0 + 0.5) - 0.5)*120.0;
+        c += uFg*0.045*ink(min(gm.x, gm.y), 0.5) + uFg*0.09*ink(min(gM.x, gM.y), 0.7);
+        float L = 0.0, D = 0.0, pen = 0.0;
+        { float ph = fract(t/17.0 + 0.05); float k = smoothstep(0.0, 0.5, ph); float al = 1.0 - smoothstep(0.82, 1.0, ph);
+          vec2 C = vec2(250.0, 790.0);
+          float d = arck(P, C, 160.0, 1.2, k);
+          d = min(d, arck(P, C, 92.0, 2.4, k*1.6 - 0.4));
+          d = min(d, arck(P, C, 34.0, 0.0, k*2.0 - 0.8));
+          for (int i = 0; i < 6; i++){ float fi = float(i); float ai = fi*1.0472 + 0.3;
+            if (k*7.0 - 1.0 > fi) d = min(d, abs(length(P - C - 126.0*vec2(cos(ai), sin(ai))) - 13.0)); }
+          L += ink(d, 0.9)*al;
+          float dc = min(abs(P.y - C.y) + step(205.0, abs(P.x - C.x))*1e3, abs(P.x - C.x) + step(205.0, abs(P.y - C.y))*1e3);
+          D += ink(dc, 0.5)*dash(P.x + P.y, 18.0)*smoothstep(0.0, 0.08, ph)*al;
+          float pa = 1.2 + k*6.28318; pen += exp(-length(P - C - 160.0*vec2(cos(pa), sin(pa)))*0.25)*step(k, 0.999)*al; }
+        { float ph = fract(t/17.0 + 0.42); float k = smoothstep(0.0, 0.5, ph); float al = 1.0 - smoothstep(0.82, 1.0, ph);
+          vec2 C = vec2(1690.0, 820.0); float d = 1e3;
+          for (int i = 0; i < 6; i++){ float fi = float(i); float a0 = fi*1.0472 + 0.5236, a1 = a0 + 1.0472;
+            d = min(d, segk(P, C + 130.0*vec2(cos(a0), sin(a0)), C + 130.0*vec2(cos(a1), sin(a1)), k*7.0 - fi)); }
+          d = min(d, arck(P, C, 112.0, 0.0, k*1.5 - 0.5));
+          d = min(d, arck(P, C, 62.0, 3.1, k*2.0 - 1.0));
+          L += ink(d, 0.9)*al;
+          float dl = seg(P, C + vec2(-130.0, -165.0), C + vec2(130.0, -165.0));
+          dl = min(dl, min(seg(P, C + vec2(-130.0, -175.0), C + vec2(-130.0, -120.0)), seg(P, C + vec2(130.0, -175.0), C + vec2(130.0, -120.0))));
+          vec2 qa = P - C - vec2(-130.0, -165.0), qb = C + vec2(130.0, -165.0) - P;
+          float ar = min(max(abs(qa.y) - qa.x*0.3, qa.x - 14.0), max(abs(qb.y) - qb.x*0.3, qb.x - 14.0));
+          D += (ink(dl, 0.5) + clamp(0.5 - ar, 0.0, 1.0))*smoothstep(0.35, 0.5, ph)*al;
+          float s6 = clamp(k*7.0, 0.0, 5.999); float si = floor(s6); float b0 = si*1.0472 + 0.5236;
+          vec2 pp = mix(C + 130.0*vec2(cos(b0), sin(b0)), C + 130.0*vec2(cos(b0 + 1.0472), sin(b0 + 1.0472)), fract(s6));
+          pen += exp(-length(P - pp)*0.25)*step(k, 0.85)*al; }
+        { float ph = fract(t/17.0 + 0.71); float k = smoothstep(0.0, 0.55, ph); float al = 1.0 - smoothstep(0.82, 1.0, ph);
+          vec2 A = vec2(70.0, 160.0), B = vec2(470.0, 360.0);
+          float d = segk(P, A, vec2(B.x, A.y), k*4.0);
+          d = min(d, segk(P, vec2(B.x, A.y), B, k*4.0 - 1.0));
+          d = min(d, segk(P, B, vec2(A.x, B.y), k*4.0 - 2.0));
+          d = min(d, segk(P, vec2(A.x, B.y), A, k*4.0 - 3.0));
+          d = min(d, arck(P, vec2(150.0, 260.0), 40.0, 0.0, k*3.0 - 1.5));
+          d = min(d, arck(P, vec2(390.0, 260.0), 40.0, 3.14, k*3.0 - 1.8));
+          d = min(d, segk(P, vec2(230.0, 230.0), vec2(310.0, 230.0), k*3.0 - 1.6));
+          d = min(d, segk(P, vec2(230.0, 290.0), vec2(310.0, 290.0), k*3.0 - 1.6));
+          L += ink(d, 0.9)*al;
+          float dl = seg(P, vec2(A.x, 115.0), vec2(B.x, 115.0));
+          dl = min(dl, min(seg(P, vec2(A.x, 105.0), vec2(A.x, 150.0)), seg(P, vec2(B.x, 105.0), vec2(B.x, 150.0))));
+          dl = min(dl, seg(P, vec2(500.0, A.y), vec2(500.0, B.y)));
+          D += ink(dl, 0.5)*smoothstep(0.45, 0.6, ph)*al;
+          vec2 pp = k < 0.25 ? mix(A, vec2(B.x, A.y), k*4.0) : k < 0.5 ? mix(vec2(B.x, A.y), B, k*4.0 - 1.0) : k < 0.75 ? mix(B, vec2(A.x, B.y), k*4.0 - 2.0) : mix(vec2(A.x, B.y), A, k*4.0 - 3.0);
+          pen += exp(-length(P - pp)*0.25)*step(k, 0.999)*al; }
+        { float ph = fract(t/17.0 + 0.24); float k = smoothstep(0.0, 0.45, ph); float al = 1.0 - smoothstep(0.82, 1.0, ph);
+          vec2 C1 = vec2(1560.0, 560.0), C2 = vec2(1800.0, 560.0);
+          float d = segk(P, C1 + vec2(0.0, 48.0), C2 + vec2(0.0, 48.0), k*4.0);
+          d = min(d, arck(P, C2, 48.0, -1.5708, k*4.0 - 1.0));
+          d = min(d, segk(P, C2 - vec2(0.0, 48.0), C1 - vec2(0.0, 48.0), k*4.0 - 2.0));
+          d = min(d, arck(P, C1, 48.0, 1.5708, k*4.0 - 3.0));
+          d = min(d, arck(P, C1, 16.0, 0.0, k*3.0 - 1.5)); d = min(d, arck(P, C2, 16.0, 0.0, k*3.0 - 1.5));
+          L += ink(d, 0.9)*al;
+          float dc = abs(P.y - 560.0) + step(170.0, abs(P.x - 1680.0))*1e3;
+          D += ink(dc, 0.5)*dash(P.x, 22.0)*smoothstep(0.0, 0.1, ph)*al; }
+        float calm = mix(0.45, 1.0, smoothstep(0.15, 0.5, length((uv - vec2(0.5, 0.56))*vec2(1.25, 1.0))));
+        c += uFg*L*0.75*calm + uX1*D*0.5*calm + uAc*pen*0.9;
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*0.8;
+        gl_FragColor = vec4(c, 1.0); }`,
+    lissajous: `
+      float curveDist(vec2 p, vec2 A, float a, float b, float dl, float head, out float bright){
+        // x = A.x sin(a s + dl), y = A.y sin(b s); exact vertical and horizontal distance, combined
+        float dv = 1e3, dh = 1e3, sv = 0.0, sh = 0.0;
+        float as = asin(clamp(p.x/A.x, -1.0, 1.0));
+        for (int k = 0; k < 5; k++){ float fk = float(k); if (fk >= a) break;
+          float s1 = (as - dl + 6.28318*fk)/a, s2 = (3.14159 - as - dl + 6.28318*fk)/a;
+          float e1 = abs(p.y - A.y*sin(b*s1)), e2 = abs(p.y - A.y*sin(b*s2));
+          if (e1 < dv){ dv = e1; sv = s1; } if (e2 < dv){ dv = e2; sv = s2; } }
+        float bs = asin(clamp(p.y/A.y, -1.0, 1.0));
+        for (int k = 0; k < 5; k++){ float fk = float(k); if (fk >= b) break;
+          float s1 = (bs + 6.28318*fk)/b, s2 = (3.14159 - bs + 6.28318*fk)/b;
+          float e1 = abs(p.x - A.x*sin(a*s1 + dl)), e2 = abs(p.x - A.x*sin(a*s2 + dl));
+          if (e1 < dh){ dh = e1; sh = s1; } if (e2 < dh){ dh = e2; sh = s2; } }
+        dv += step(A.x, abs(p.x))*(abs(p.x) - A.x); dh += step(A.y, abs(p.y))*(abs(p.y) - A.y);
+        float bv = 0.22 + 0.78*exp(-fract((head - sv)/6.28318)*3.5);
+        float bh2 = 0.22 + 0.78*exp(-fract((head - sh)/6.28318)*3.5);
+        bright = mix(bh2, bv, dh*dh/max(dv*dv + dh*dh, 1e-4));
+        return dv*dh/max(sqrt(dv*dv + dh*dh), 1e-4); }
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; vec2 P = gl_FragCoord.xy; float t = uT;
+        vec3 c = mix(uBg, uBg2, 0.6*exp(-dot(uv - vec2(0.5), uv - vec2(0.5))*3.0));
+        vec2 gq = abs(fract((P - uRes*0.5)/vec2(192.0, 135.0) + 0.5) - 0.5)*vec2(192.0, 135.0);
+        float grid = clamp(0.8 - min(gq.x, gq.y), 0.0, 1.0);
+        vec2 sq5 = abs(fract((P - uRes*0.5)/vec2(38.4, 27.0) + 0.5) - 0.5)*vec2(38.4, 27.0);
+        float ticks = clamp(0.8 - sq5.x, 0.0, 1.0)*step(abs(P.y - uRes.y*0.5), 6.0) + clamp(0.8 - sq5.y, 0.0, 1.0)*step(abs(P.x - uRes.x*0.5), 6.0);
+        float dotg = clamp(1.6 - length(sq5), 0.0, 1.0);
+        c += uX3*(grid*0.9 + ticks*0.8 + dotg*0.3);
+        float b1, b2;
+        float d1 = curveDist(P - vec2(275.0, 600.0), vec2(215.0, 215.0), 3.0, 2.0, t*0.21, t*0.9, b1);
+        float d2 = curveDist(P - vec2(1650.0, 620.0), vec2(205.0, 205.0), 5.0, 4.0, 0.7 - t*0.13, t*0.7, b2);
+        c += uAc*(exp(-d1*d1*0.5)*0.95 + exp(-d1*0.12)*0.22)*b1;
+        c += uAc2*(exp(-d2*d2*0.5)*0.95 + exp(-d2*0.12)*0.22)*b2;
+        float calm = mix(0.4, 1.0, smoothstep(0.18, 0.6, length((uv - vec2(0.5, 0.6))*vec2(1.15, 1.25))));
+        c = mix(uBg*0.8, c, calm);
+        c *= 0.95 + 0.05*sin(P.y*2.0944);
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*1.1;
+        gl_FragColor = vec4(c, 1.0); }`,
+    eqbars: `
+      float level(float i, float t){
+        float f = i/63.0;
+        float n = noise(vec2(i*0.23, t*0.55))*0.65 + noise(vec2(i*0.71 + 7.0, t*1.05))*0.35;
+        float kick = pow(0.5 + 0.5*sin(t*1.9), 5.0)*(1.0 - f)*0.25;
+        return clamp(0.1 + (n*1.15 - 0.1)*(1.0 - 0.5*f) + kick, 0.04, 1.0); }
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; vec2 P = gl_FragCoord.xy; float t = uT;
+        vec3 c = mix(uBg2, uBg, smoothstep(0.0, 0.8, uv.y));
+        float y0 = 150.0, Hm = 400.0;
+        float side = smoothstep(0.05, 0.36, abs(uv.x - 0.5));
+        float sc = mix(0.55, 1.0, side);
+        float cen = mix(0.35, 1.0, side);
+        // smooth envelope behind
+        float fi = P.x/uRes.x*63.0;
+        float env = mix(level(floor(fi), t), level(floor(fi) + 1.0, t), smoothstep(0.0, 1.0, fract(fi)));
+        float ey = y0 + env*Hm*sc*1.12 + 30.0;
+        float below = smoothstep(ey + 2.0, ey - 2.0, P.y)*step(y0 - 30.0, P.y);
+        c += mix(uX2, uX1, (P.y - y0)/Hm)*below*0.10*smoothstep(y0 - 30.0, ey, P.y);
+        c += uX1*exp(-abs(P.y - ey)*0.35)*0.45*cen*step(y0 - 30.0, P.y);
+        // LED bars
+        float bw = uRes.x/64.0; float i = floor(P.x/bw); float lx = fract(P.x/bw);
+        float lv = level(i, t);
+        float pk = max(lv, max(level(i, t - 0.4) - 0.05, level(i, t - 0.8) - 0.16));
+        float bh = lv*Hm*sc;
+        float yy = P.y - y0;
+        float colm = step(0.12, lx)*step(lx, 0.88);
+        float segm = step(fract(yy/14.0), 0.7);
+        float on = colm*segm*step(0.0, yy)*step(yy, bh);
+        float hn = clamp(yy/Hm, 0.0, 1.0);
+        vec3 bc = mix(uAc, uAc2, smoothstep(0.15, 0.6, hn)); bc = mix(bc, uX3, smoothstep(0.62, 0.95, hn));
+        float off = colm*segm*step(0.0, yy)*step(yy, Hm*sc);
+        c += bc*0.035*off*cen;
+        c += bc*on*0.8*cen;
+        float py = pk*Hm*sc + 8.0;
+        c += uFg*colm*smoothstep(3.0, 1.0, abs(yy - py))*0.7*cen*step(0.0, yy);
+        // reflection on the floor line
+        float ry = -yy; float ron = colm*step(fract(ry/14.0), 0.7)*step(0.0, ry)*step(ry, bh*0.5);
+        c += bc*ron*0.1*cen*smoothstep(90.0, 0.0, ry);
+        // hanging mirror spectrum at the top edge, faint
+        float ty = uRes.y - P.y;
+        float tb = level(63.0 - i, t + 3.0)*150.0*side;
+        c += mix(uAc2, uAc, 0.5)*colm*step(fract(ty/10.0), 0.6)*step(ty, tb)*0.16*smoothstep(150.0, 0.0, ty);
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*0.6;
+        gl_FragColor = vec4(c, 1.0); }`,
+    hexpulse: `
+      vec4 hexc(vec2 p){ const vec2 s = vec2(1.0, 1.7320508);
+        vec4 hC = floor(vec4(p, p - vec2(0.5, 1.0))/s.xyxy) + 0.5;
+        vec4 h = vec4(p - hC.xy*s, p - (hC.zw + 0.5)*s);
+        return dot(h.xy, h.xy) < dot(h.zw, h.zw) ? vec4(h.xy, hC.xy) : vec4(h.zw, hC.zw + 0.5); }
+      float hexd(vec2 p){ p = abs(p); return max(dot(p, vec2(0.5, 0.8660254)), p.x); }
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; float t = uT;
+        vec2 p = gl_FragCoord.xy/52.0;
+        vec4 h = hexc(p); vec2 lp = h.xy; vec2 cc = p - lp;
+        float e = 0.5 - hexd(lp);
+        float w = 0.0;
+        vec3 wc = vec3(0.0);
+        vec3 cols[3] = vec3[](uAc, uAc2, uX1);
+        for (int i = 0; i < 3; i++){ float fi = float(i);
+          float per = 9.0 + fi*2.5; float ph = fract(t/per + fi*0.37); float cyc = floor(t/per + fi*0.37);
+          vec2 src = vec2(hash(vec2(cyc, fi))*36.0, hash(vec2(fi, cyc + 3.0))*20.0);
+          float r = ph*30.0;
+          float dr = length(cc - src) - r; float k = (exp(-dr*dr*1.4) + 0.2*exp(-max(-dr, 0.0)*0.6)*step(dr, 0.0))*(1.0 - ph)*smoothstep(0.0, 0.08, ph);
+          w += k; wc += cols[i]*k; }
+        float hb = hash(cc*1.37 + 0.5);
+        float breathe = pow(0.5 + 0.5*sin(t*0.45 + hb*40.0), 6.0)*step(0.9, hb);
+        float lift = clamp(w, 0.0, 1.0);
+        vec2 n2 = lp/max(hexd(lp), 1e-3);
+        float bevel = smoothstep(0.1, 0.0, e);
+        float shade = dot(normalize(lp + 1e-4), vec2(-0.55, 0.83));
+        vec3 face = mix(uBg2, uBg2*1.6, 0.5 + 0.5*(hash(cc) - 0.5));
+        face += wc*0.22 + uX2*breathe*0.07;
+        face *= 1.0 + bevel*shade*(0.35 + 0.6*lift);
+        float gap = smoothstep(0.035, 0.015, e);
+        vec3 c = mix(face, uBg*0.6 + wc*1.0 + uX2*breathe*0.45, gap);
+        c += wc*exp(-e*22.0)*0.4;
+        float calm = mix(0.18, 1.0, smoothstep(0.18, 0.62, length((uv - vec2(0.5, 0.6))*vec2(1.15, 1.25))));
+        c = mix(uBg, c, calm);
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*0.8;
+        gl_FragColor = vec4(c, 1.0); }`,
+    plexusnet: `
+      vec2 node(vec2 id, float t){ vec2 h = vec2(hash(id + 0.31), hash(id + 7.7));
+        return id + 0.5 + 0.36*vec2(sin(t*(0.11 + 0.12*h.x) + h.y*6.2832), cos(t*(0.09 + 0.12*h.y) + h.x*6.2832)); }
+      vec3 net(vec2 p, float t, float px){
+        vec2 id = floor(p);
+        vec2 n[9];
+        for (int y = 0; y < 3; y++) for (int x = 0; x < 3; x++) n[y*3 + x] = node(id + vec2(float(x) - 1.0, float(y) - 1.0), t);
+        ivec2 L[12] = ivec2[](ivec2(4, 0), ivec2(4, 1), ivec2(4, 2), ivec2(4, 3), ivec2(4, 5), ivec2(4, 6), ivec2(4, 7), ivec2(4, 8),
+          ivec2(1, 3), ivec2(1, 5), ivec2(7, 3), ivec2(7, 5));
+        float ln = 0.0, pk = 0.0, nd = 0.0;
+        for (int i = 0; i < 12; i++){
+          vec2 a = n[L[i].x], b = n[L[i].y];
+          vec2 ka = floor(a), kb = floor(b);
+          if (dot(ka, vec2(1.0, 157.0)) > dot(kb, vec2(1.0, 157.0))){ vec2 tmp = a; a = b; b = tmp; vec2 tk = ka; ka = kb; kb = tk; }
+          vec2 key = ka*1.31 + kb*2.17;
+          float len = length(b - a);
+          float al = smoothstep(1.42, 0.95, len)*step(0.3, hash(key + 4.0));
+          if (al <= 0.0) continue;
+          vec2 pa = p - a, ba = b - a; float h = clamp(dot(pa, ba)/dot(ba, ba), 0.0, 1.0);
+          float d = length(pa - ba*h)/px;
+          ln += clamp(1.1 - d, 0.0, 1.0)*al*0.5 + exp(-d*0.25)*al*0.05;
+          float hp = hash(key + 9.0);
+          if (hp > 0.45){ float sp = (0.08 + 0.12*hash(key + 2.0))/max(len, 0.3);
+            float u = fract(t*sp + hp*7.0); float dir = hp > 0.72 ? 1.0 : -1.0; u = dir > 0.0 ? u : 1.0 - u;
+            float dp = length(p - mix(a, b, u))/px;
+            float tail = clamp((h - u)*dir*-1.0, 0.0, 1.0);
+            pk += al*(exp(-dp*dp*0.08) + 0.6*exp(-d*0.7)*exp(-tail*len/px*0.025)*step(0.0, (u - h)*dir));
+          }
+        }
+        for (int i = 0; i < 9; i++){ float d = length(p - n[i])/px; float hs = hash(floor(n[i]) + 3.3);
+          nd += clamp(2.6 + 2.0*hs - d, 0.0, 1.0) + exp(-d*0.18)*0.12; }
+        return vec3(ln, pk, nd); }
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; float t = uT;
+        vec3 c = mix(uBg, uBg2, 0.25 + 0.75*uv.y);
+        c += uX3*0.5*exp(-dot(uv - vec2(0.15, 0.85), uv - vec2(0.15, 0.85))*6.0) + uX2*0.35*exp(-dot(uv - vec2(0.9, 0.2), uv - vec2(0.9, 0.2))*5.0);
+        vec3 far = net(gl_FragCoord.xy/230.0 + vec2(t*0.006, 0.0) + 40.0, t*0.7, 1.0/230.0);
+        vec3 near = net(gl_FragCoord.xy/150.0 + vec2(-t*0.01, t*0.004), t, 1.0/150.0);
+        float calm = mix(0.25, 1.0, smoothstep(0.18, 0.6, length((uv - vec2(0.5, 0.6))*vec2(1.15, 1.25))));
+        c += (uX1*far.x*0.35 + uX1*far.z*0.25 + uAc*far.y*0.35)*calm;
+        c += (uX1*near.x*0.8 + uFg*near.z*0.6 + uAc*near.y*0.9 + uAc2*near.y*near.y*0.25)*calm;
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*0.7;
+        gl_FragColor = vec4(c, 1.0); }`,
+    wireterrain: `
+      float H(float x, float z){
+        float amp = 0.28 + 1.6*smoothstep(0.5, 3.2, abs(x));
+        float r = 1.0 - abs(sin(x*0.9 + z*0.45 + sin(z*0.21)*1.7));
+        return amp*(0.45*r + 0.35*(0.5 + 0.5*sin(x*0.43 - z*0.62)) + 0.2*(0.5 + 0.5*sin(x*2.1 + z*1.3))); }
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; float t = uT;
+        float X = (gl_FragCoord.x - uRes.x*0.5)/uRes.y, Y = gl_FragCoord.y/uRes.y;
+        float hy = 0.5, f = 0.9, Hc = 1.05, dz = 0.26, z0 = 0.35;
+        float sc = t*0.55; float o = floor(sc/dz), fr = fract(sc/dz);
+        vec3 sky = mix(uBg2, uBg, smoothstep(hy, 1.0, Y));
+        sky += uAc2*exp(-abs(Y - hy)*18.0)*0.18;
+        vec2 sp = floor(gl_FragCoord.xy/2.0);
+        sky += uFg*step(0.9975, hash(sp))*smoothstep(hy + 0.05, 0.9, Y)*0.6;
+        vec3 c = sky;
+        float pyPrev = -10.0, zPrev = z0 - dz;
+        float wpx = 1.0/uRes.y;
+        for (int i = 0; i < 44; i++){ float fi = float(i);
+          float zi = z0 + (fi - fr)*dz;
+          float Z = (o + fi)*dz;
+          float wx = X*zi/f;
+          float yi = hy + (H(wx, Z) - Hc)*f/zi;
+          if (Y < yi){
+            float v = clamp((Y - pyPrev)/max(yi - pyPrev, 1e-4), 0.0, 1.0);
+            float zz = mix(zPrev, zi, v);
+            float fog = exp(-zz*0.2)*smoothstep(z0 + 43.0*dz, z0 + 30.0*dz, zz);
+            float gx = X*zz/f*2.2;
+            float lx = abs(fract(gx) - 0.5)*(f/zz)/2.2;
+            float lineH = min(yi - Y, i > 0 ? Y - pyPrev : 1.0);
+            float ln = max(smoothstep(1.6*wpx, 0.3*wpx, lineH), smoothstep(1.4*wpx, 0.2*wpx, 0.5*f/zz/2.2 - lx));
+            float hh = H(X*zz/f, zz + sc - z0);
+            vec3 lc = mix(uAc2, uAc, smoothstep(0.25, 1.5, hh));
+            float scanZ = 0.6 + mod(t*1.1, 12.0);
+            float scan = exp(-sq((zz - scanZ)*5.0));
+            float wake = exp(-max(scanZ - zz, 0.0)*1.2)*step(zz, scanZ);
+            c = mix(uBg*0.9, uX2, (0.25 + 0.5*scan)*fog) + lc*ln*fog*(0.75 + 0.6*wake) + uX1*(scan*0.35 + ln*scan*1.2)*fog;
+            break;
+          }
+          pyPrev = max(pyPrev, yi); zPrev = zi;
+        }
+        float calm = mix(0.55, 1.0, smoothstep(0.1, 0.5, length((uv - vec2(0.5, 0.56))*vec2(1.25, 1.0))));
+        c *= calm;
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*0.7;
+        gl_FragColor = vec4(c, 1.0); }`,
+    isocity: `
+      float bh(vec2 c){
+        if (mod(c.x, 5.0) < 1.0 || mod(c.y, 6.0) < 1.0) return 0.0;
+        float h = hash(c*0.71 + 3.3);
+        float dist = noise(c*0.18);
+        return h < 0.08 ? 0.0 : 0.25 + (0.4 + 2.2*dist)*pow(h, 1.6); }
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; float t = uT;
+        vec3 rd = normalize(vec3(-1.0, -0.95, -1.0));
+        vec3 rt = normalize(cross(rd, vec3(0.0, 1.0, 0.0))); vec3 up = cross(rt, rd);
+        vec2 sxy = (gl_FragCoord.xy - uRes*0.5)/uRes.y*15.0;
+        vec3 tgt = vec3(t*0.22, 0.0, -t*0.16);
+        vec3 ro = tgt - rd*30.0 + rt*sxy.x + up*sxy.y;
+        float t0 = (ro.y - 3.2)/(-rd.y); float tg = ro.y/(-rd.y);
+        vec3 p0 = ro + rd*t0;
+        vec2 cell = floor(p0.xz); vec2 st = sign(rd.xz); vec2 tD = abs(1.0/rd.xz);
+        vec2 tM = t0 + (cell + max(st, 0.0) - p0.xz)/rd.xz;
+        float hitT = tg; int kind = 0; vec3 bmin = vec3(0.0), bmax = vec3(0.0); vec2 hc = vec2(0.0);
+        for (int i = 0; i < 18; i++){
+          float tn = min(tM.x, tM.y);
+          float h = bh(cell);
+          if (h > 0.0){ float mg = 0.1;
+            vec3 b0 = vec3(cell.x + mg, 0.0, cell.y + mg), b1 = vec3(cell.x + 1.0 - mg, h, cell.y + 1.0 - mg);
+            vec3 ta = (b0 - ro)/rd, tb = (b1 - ro)/rd; vec3 n0 = min(ta, tb), f0 = max(ta, tb);
+            float tN = max(max(n0.x, n0.y), n0.z), tF = min(min(f0.x, f0.y), f0.z);
+            if (tN < tF){ hitT = tN; kind = tN == n0.y ? 1 : (tN == n0.x ? 2 : 3); bmin = b0; bmax = b1; hc = cell; break; } }
+          if (tg <= tn) break;
+          if (tM.x < tM.y){ tM.x += tD.x; cell.x += st.x; } else { tM.y += tD.y; cell.y += st.y; }
+        }
+        vec3 p = ro + rd*hitT;
+        vec3 c;
+        float hb = hash(hc + 9.1);
+        float wave = 0.5 + 0.5*sin(t*0.22 - length(hc - tgt.xz)*0.35 + hb*1.5);
+        vec3 wcol = hb > 0.6 ? uX1 : uAc2;
+        if (kind == 0){
+          vec2 g = p.xz; vec2 gc = floor(g);
+          bool rx = mod(gc.y, 6.0) < 1.0, rz = mod(gc.x, 5.0) < 1.0;
+          c = uBg*0.9;
+          if (rx || rz){ c = uBg*0.55;
+            float car = 0.0;
+            if (rx){ float lane = fract(g.y); float dirc = lane < 0.5 ? 1.0 : -1.0;
+              float ph = fract(g.x*0.35*dirc - t*0.25 + hash(vec2(gc.y, lane < 0.5 ? 1.0 : 2.0)));
+              car += smoothstep(0.08, 0.0, abs(lane - (lane < 0.5 ? 0.3 : 0.7)))*pow(ph, 30.0); }
+            if (rz){ float lane = fract(g.x); float dirc = lane < 0.5 ? 1.0 : -1.0;
+              float ph = fract(g.y*0.35*dirc - t*0.21 + hash(vec2(gc.x, lane < 0.5 ? 5.0 : 6.0)));
+              car += smoothstep(0.08, 0.0, abs(lane - (lane < 0.5 ? 0.3 : 0.7)))*pow(ph, 30.0); }
+            c += mix(uAc2, uAc, step(0.5, fract(rx ? g.y : g.x)))*car*1.2;
+          }
+        } else if (kind == 1){
+          float ed = min(min(p.x - bmin.x, bmax.x - p.x), min(p.z - bmin.z, bmax.z - p.z));
+          c = uBg2*1.25 + uX3*0.1;
+          c += uAc*smoothstep(0.035, 0.0, ed)*(0.35 + 0.65*wave)*0.8;
+        } else {
+          float along = kind == 2 ? p.z : p.x;
+          vec2 wg = vec2(along*9.0, p.y*7.0); vec2 wi = floor(wg); vec2 wf = fract(wg);
+          float win = step(0.25, wf.x)*step(wf.x, 0.75)*step(0.3, wf.y)*step(wf.y, 0.75)*step(0.5, p.y)*step(p.y, bmax.y - 0.1);
+          float hw = hash(wi + hc*13.7 + float(kind));
+          float lit = smoothstep(hw - 0.12, hw + 0.12, wave*0.9);
+          c = (kind == 2 ? uBg2*0.75 : uBg2*0.45);
+          c *= 0.55 + 0.45*smoothstep(0.0, 0.8, p.y);
+          c += wcol*win*(0.08 + 0.85*lit);
+        }
+        float calm = mix(0.35, 1.0, smoothstep(0.18, 0.6, length((uv - vec2(0.5, 0.6))*vec2(1.15, 1.25))));
+        c *= calm;
+        c = mix(c, uBg2*0.6, smoothstep(0.65, 1.0, uv.y)*0.35);
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*0.8;
+        gl_FragColor = vec4(c, 1.0); }`,
+    sonarmap: `
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; float t = uT;
+        vec2 P = (gl_FragCoord.xy - uRes*0.5)/uRes.y;
+        float r = length(P), a = atan(P.y, P.x);
+        float n = fbm(P*1.9 + vec2(3.7, 1.3));
+        float sa = -t*0.4;
+        float da = fract((a - sa)/6.28318);
+        float trail = exp(-da*4.5);
+        float beam = exp(-da*160.0) + exp(-(1.0 - da)*600.0);
+        float lv = n*10.0; float k = floor(lv); float fk = fract(lv);
+        float fw = max(fwidth(lv), 1e-3);
+        float bandLine = 1.0 - clamp(min(fk, 1.0 - fk)/(fw*1.3), 0.0, 1.0);
+        float land = step(5.6, lv);
+        vec3 water = mix(uX3, uBg2*1.9, clamp((k - 1.0)/4.0, 0.0, 1.0));
+        vec3 ground = mix(uX2, uX2*1.7 + uX1*0.15, clamp((k - 5.0)/3.0, 0.0, 1.0));
+        vec3 col = mix(water, ground, land);
+        col *= 0.88 + 0.12*fk;
+        float coast = 1.0 - clamp(abs(lv - 5.6)/(fw*1.5), 0.0, 1.0);
+        vec2 gq = abs(fract(P*6.0 + 0.5) - 0.5)/max(fwidth(P*6.0), 1e-3);
+        float grid = 1.0 - clamp(min(gq.x, gq.y)*0.8, 0.0, 1.0);
+        float vis = 0.5 + 0.5*trail;
+        col *= vis;
+        col += uX1*bandLine*(0.12 + 0.3*trail);
+        col += uFg*coast*0.25*vis;
+        col += uX1*grid*0.08;
+        float rings = 1.0 - clamp(abs(fract(r*4.0) - 0.5)*2.0/max(fwidth(r*4.0)*1.5, 1e-3), 0.0, 1.0);
+        col += uAc*rings*0.1*trail;
+        col += uAc*(beam*0.5 + trail*0.06)*smoothstep(0.02, 0.12, r);
+        vec2 bg = P*6.0; vec2 bid = floor(bg); vec2 bf = fract(bg) - 0.5;
+        float hb = hash(bid + 5.3);
+        if (hb > 0.84){ vec2 bo = (vec2(hash(bid + 1.0), hash(bid + 2.0)) - 0.5)*0.5;
+          vec2 bp = (bid + 0.5 + bo)/6.0; float ba = atan(bp.y, bp.x);
+          float bd = fract((ba - sa)/6.28318); float ping = exp(-bd*3.0);
+          float dd = length(bf - bo);
+          col += uAc2*(smoothstep(0.05, 0.02, dd)*0.9 + exp(-dd*16.0)*0.25)*ping;
+          col += uAc2*smoothstep(0.012, 0.0, abs(dd - 0.04 - bd*0.7))*ping*0.45; }
+        float calm = mix(0.45, 1.0, smoothstep(0.18, 0.6, length((uv - vec2(0.5, 0.6))*vec2(1.15, 1.25))));
+        col *= calm;
+        vec2 vv = uv - 0.5; col *= 1.0 - dot(vv, vv)*0.9;
+        gl_FragColor = vec4(col, 1.0); }`,
+    // ---- SET B (end)
+    // ---- SET C (begin)
+    // Space: black hole with lensing, accretion disk and photon ring (right side)
+    blackhole: `
+      float stf(vec2 fc, float sc, float th, float t){
+        vec2 id = floor(fc/sc); vec2 f = fract(fc/sc) - 0.5;
+        float h = hash(id + sc); if (h < th) return 0.0;
+        vec2 o = (vec2(hash(id + 3.7), hash(id + 9.1)) - 0.5)*0.5; float b = (h - th)/(1.0 - th);
+        vec2 d = (f - o)*sc; return exp(-dot(d, d)/(0.5 + 1.6*b*b))*(0.3 + 0.7*b)*(0.8 + 0.2*sin(t*(0.5 + b) + h*70.0)); }
+      vec3 disk(float rd, float u, float t){
+        float x = (rd - 0.215)/0.78;
+        float m = smoothstep(0.0, 0.025, x)*smoothstep(1.0, 0.45, x);
+        float prof = m/(0.1 + x*3.2);
+        float uu = u - t*0.05 + 2.4*log(rd);
+        float n = fbm(vec2(cos(uu), sin(uu))*1.5 + vec2(rd*16.0, rd*6.0));
+        vec3 c = mix(uAc2, uAc, smoothstep(0.0, 0.2, x)); c = mix(c, uX2, smoothstep(0.22, 0.8, x));
+        return c*prof*(0.2 + 1.6*n*n); }
+      void main(){
+        vec2 fc = gl_FragCoord.xy; vec2 uv = fc/uRes; float t = uT;
+        vec2 ctr = vec2(0.835, 0.56)*uRes;
+        vec2 p = (fc - ctr)/uRes.y; float ca = cos(0.16), sa = sin(0.16);
+        p = vec2(ca*p.x + sa*p.y, -sa*p.x + ca*p.y);
+        float r = length(p), rs = 0.145;
+        float E = rs*1.4; vec2 q = p*(1.0 - E*E/max(r*r, 1e-4));
+        vec2 qf = ctr + q*uRes.y;
+        float hz = fbm(q*1.8 + vec2(t*0.004, 2.0));
+        vec3 c = mix(uBg, uBg2, uv.y) + uX3*smoothstep(0.4, 0.9, hz)*0.8;
+        c += mix(uFg, uX1, 0.45)*(stf(qf, 11.0, 0.94, t) + 1.3*stf(qf + 37.0, 34.0, 0.9, t));
+        float vis = smoothstep(rs*0.985, rs*1.01, r);
+        c *= vis;
+        float sh = 0.16; vec2 d = vec2(p.x, p.y/sh); float rd = length(d);
+        float dop = 1.0 - 0.6*d.x/max(rd, 1e-3);
+        c += disk(rd, atan(d.y, d.x), t)*dop*mix(1.0, vis, step(0.0, p.y));
+        float ra = atan(p.y, p.x); float sy = p.y/max(r, 1e-4);
+        float wa = pow(clamp(sy*0.8 + 0.2, 0.0, 1.0), 0.8) + 0.35*pow(clamp(-sy, 0.0, 1.0), 2.0);
+        float rl = 0.215 + max(r - rs*1.03, 0.0)*2.6;
+        c += disk(rl, ra*sign(sy + 1e-4), t)*wa*(1.0 - 0.5*p.x/max(r, 1e-4))*vis*0.9;
+        c += mix(uAc2, uFg, 0.4)*exp(-sq((r - rs*1.025)/0.0035))*(0.7 - 0.35*p.x/max(r, 1e-4));
+        c += uAc*0.12*exp(-max(r - rs, 0.0)*6.0)*vis;
+        c = c/(1.0 + 0.18*max(max(c.r, c.g), c.b));
+        vec2 v = uv - vec2(0.5, 0.55); c *= 1.0 - 0.25*exp(-dot(v*vec2(1.6, 2.2), v*vec2(1.6, 2.2))*4.0);
+        gl_FragColor = vec4(c, 1.0); }`,
+    // Space: ringed gas giant peeking in from the top right corner
+    ringworld: `
+      float stf(vec2 fc, float sc, float th, float t){
+        vec2 id = floor(fc/sc); vec2 f = fract(fc/sc) - 0.5;
+        float h = hash(id + sc); if (h < th) return 0.0;
+        vec2 o = (vec2(hash(id + 3.7), hash(id + 9.1)) - 0.5)*0.5; float b = (h - th)/(1.0 - th);
+        vec2 d = (f - o)*sc; return exp(-dot(d, d)/(0.5 + 1.6*b*b))*(0.3 + 0.7*b)*(0.8 + 0.2*sin(t*(0.5 + b) + h*70.0)); }
+      float ringD(float rr){
+        float m = smoothstep(1.3, 1.36, rr)*smoothstep(2.3, 2.2, rr);
+        float g = (0.5 + 0.5*noise(vec2(rr*34.0, 1.3)))*(0.65 + 0.35*noise(vec2(rr*130.0, 7.1)));
+        g *= 1.0 - 0.9*smoothstep(0.035, 0.0, abs(rr - 1.88));
+        g *= 1.0 - 0.6*smoothstep(0.012, 0.0, abs(rr - 2.1));
+        g *= mix(0.35, 1.0, smoothstep(1.4, 1.62, rr));
+        return m*g; }
+      void main(){
+        vec2 fc = gl_FragCoord.xy; vec2 uv = fc/uRes; float t = uT;
+        vec2 ctr = vec2(0.925, 0.84)*uRes; float R = 0.33;
+        vec2 p = (fc - ctr)/uRes.y; float pr = length(p)/R;
+        vec3 c = mix(uBg, uBg2, smoothstep(0.0, 1.2, uv.y*0.5 + uv.x*0.5));
+        c += mix(uFg, uX1, 0.3)*(stf(fc, 10.0, 0.95, t) + 1.2*stf(fc + 19.0, 33.0, 0.91, t))*smoothstep(1.0, 1.05, pr);
+        float th = -0.5, ct = cos(th), st = sin(th);
+        vec2 e = vec2(ct*p.x + st*p.y, -st*p.x + ct*p.y);
+        float sb = 0.27, cb = sqrt(1.0 - sb*sb);
+        float rr = length(vec2(e.x, e.y/sb))/R;
+        float rd = ringD(rr);
+        vec3 L = normalize(vec3(-0.8, -0.3, 0.5));
+        vec3 rc = mix(uAc*0.75, uAc2, noise(vec2(rr*20.0, 4.0)))*(0.45 + 0.55*smoothstep(1.3, 2.2, rr));
+        c = mix(c, rc*0.7, rd*0.8*step(0.0, e.y)*step(1.0, pr));
+        if (pr < 1.0){
+          vec2 q = e/R; float nz = sqrt(max(1.0 - dot(q, q), 0.0)); vec3 n = vec3(q, nz);
+          float lat = asin(clamp(q.y*cb + nz*sb, -1.0, 1.0));
+          float v = lat*9.0 + 0.7*fbm(vec2(lat*7.0, q.x*1.5 - t*0.012));
+          vec3 bc = mix(uX2, uAc, 0.5 + 0.5*sin(v*2.0));
+          bc = mix(bc, uAc2, smoothstep(0.55, 1.0, sin(v*1.3 + 1.0))*0.6);
+          bc = mix(bc, uX2*0.6, smoothstep(0.7, 1.0, sin(v*0.7 + 2.0))*0.5);
+          vec3 Lr = vec3(ct*L.x + st*L.y, -st*L.x + ct*L.y, L.z);
+          float dif = smoothstep(-0.12, 0.65, dot(n, Lr));
+          vec2 e2 = e + vec2(0.0, 0.05*R) ; float rs2 = length(vec2(e2.x, e2.y/sb))/R;
+          dif *= 1.0 - 0.65*ringD(rs2)*step(e2.y, 0.0);
+          vec3 pc = bc*(0.03 + 0.95*dif)*(0.55 + 0.45*pow(nz, 0.5));
+          pc += uX1*pow(1.0 - nz, 3.0)*dif*0.9;
+          c = mix(c, pc, smoothstep(1.0, 0.993, pr));
+        }
+        c += uX1*0.28*exp(-max(pr - 1.0, 0.0)*R*26.0)*smoothstep(0.98, 1.0, pr)*clamp(-dot(normalize(p), vec2(0.85, 0.5)) + 0.4, 0.0, 1.0);
+        c = mix(c, rc, rd*0.9*step(e.y, 0.0));
+        vec2 v = uv - vec2(0.48, 0.55); c *= 1.0 - 0.3*exp(-dot(v*vec2(1.5, 2.0), v*vec2(1.5, 2.0))*4.0);
+        gl_FragColor = vec4(c, 1.0); }`,
+    // Space: tilted spiral galaxy with dust lanes and pink star-forming knots
+    spiralgalaxy: `
+      float stf(vec2 fc, float sc, float th, float t){
+        vec2 id = floor(fc/sc); vec2 f = fract(fc/sc) - 0.5;
+        float h = hash(id + sc); if (h < th) return 0.0;
+        vec2 o = (vec2(hash(id + 3.7), hash(id + 9.1)) - 0.5)*0.5; float b = (h - th)/(1.0 - th);
+        vec2 d = (f - o)*sc; return exp(-dot(d, d)/(0.5 + 1.6*b*b))*(0.3 + 0.7*b)*(0.8 + 0.2*sin(t*(0.5 + b) + h*70.0)); }
+      void main(){
+        vec2 fc = gl_FragCoord.xy; vec2 uv = fc/uRes; float t = uT;
+        vec2 ctr = vec2(0.87, 0.62)*uRes;
+        vec2 p = (fc - ctr)/uRes.y/0.72; float th = 0.42;
+        vec2 e = vec2(cos(th)*p.x + sin(th)*p.y, -sin(th)*p.x + cos(th)*p.y);
+        vec2 g = vec2(e.x, e.y/0.56); float r = length(g);
+        float rot = t*0.012; vec2 gr = vec2(cos(rot)*g.x - sin(rot)*g.y, sin(rot)*g.x + cos(rot)*g.y);
+        float a = atan(gr.y, gr.x);
+        float sp = 2.0*a - 4.2*log(r + 0.03);
+        float arm = pow(0.5 + 0.5*cos(sp), 3.0);
+        float lane = pow(0.5 + 0.5*cos(sp - 0.9), 12.0);
+        float n = fbm(gr*4.5 + 1.7), n2 = fbm(gr*24.0 - 4.0);
+        vec3 c = mix(uBg, uBg2, uv.y*0.7);
+        c += mix(uFg, uX1, 0.4)*(stf(fc, 9.0, 0.95, t) + 1.3*stf(fc + 23.0, 36.0, 0.9, t));
+        float dk = exp(-r*2.4)*smoothstep(1.05, 0.55, r);
+        vec3 sc = mix(uX2, uAc, smoothstep(0.06, 0.4, r));
+        c += sc*dk*(0.12 + 1.5*arm*(0.35 + n))*0.9;
+        c += mix(uX1, uFg, 0.3)*dk*arm*smoothstep(0.62, 0.8, n2)*0.9;
+        c += uAc2*dk*arm*smoothstep(0.66, 0.78, n2)*smoothstep(0.45, 0.6, n)*1.4;
+        c *= 1.0 - 0.75*lane*smoothstep(0.05, 0.18, r)*smoothstep(1.0, 0.3, r)*(0.4 + n);
+        c += mix(uFg, uX2, 0.35)*(exp(-r*r/0.002)*1.1 + exp(-r*8.0)*0.45);
+        c += uX3*exp(-r*1.2)*0.25;
+        vec2 v = (uv - vec2(0.5, 0.8))*vec2(2.0, 7.0); c *= 1.0 - 0.45*exp(-dot(v, v));
+        vec2 v2 = uv - vec2(0.5, 0.5); c *= 1.0 - 0.25*exp(-dot(v2*vec2(1.5, 2.2), v2*vec2(1.5, 2.2))*4.0);
+        gl_FragColor = vec4(c, 1.0); }`,
+    // Space: great comet with a straight blue ion tail and a curved golden dust tail
+    greatcomet: `
+      float stf(vec2 fc, float sc, float th, float t){
+        vec2 id = floor(fc/sc); vec2 f = fract(fc/sc) - 0.5;
+        float h = hash(id + sc); if (h < th) return 0.0;
+        vec2 o = (vec2(hash(id + 3.7), hash(id + 9.1)) - 0.5)*0.5; float b = (h - th)/(1.0 - th);
+        vec2 d = (f - o)*sc; return exp(-dot(d, d)/(0.5 + 1.6*b*b))*(0.3 + 0.7*b)*(0.8 + 0.2*sin(t*(0.5 + b) + h*70.0)); }
+      void main(){
+        vec2 fc = gl_FragCoord.xy; vec2 uv = fc/uRes; float t = uT;
+        vec2 hd = vec2(0.73, 0.38)*uRes + vec2(sin(t*0.05), cos(t*0.04))*6.0;
+        vec2 d = (fc - hd)/uRes.y; float r = length(d);
+        vec3 c = mix(uBg2, uBg, smoothstep(0.0, 1.0, uv.y));
+        c += uX3*0.5*exp(-uv.y*3.0);
+        c += mix(uFg, uX1, 0.3)*(stf(fc, 10.0, 0.95, t) + 1.3*stf(fc + 31.0, 35.0, 0.91, t));
+        vec2 u = normalize(vec2(0.55, 0.84)); vec2 w = vec2(-u.y, u.x);
+        float s = dot(d, u), q = dot(d, w);
+        float sv = smoothstep(-0.01, 0.03, s);
+        float wi = 0.006 + max(s, 0.0)*0.05;
+        float ion = fbm(vec2(s*3.0 - t*0.06, q/wi*0.9));
+        float I = exp(-sq(q/wi))*exp(-max(s, 0.0)*1.3)*sv*(0.35 + 1.1*ion*ion);
+        I += exp(-sq((q - wi*0.9)/(wi*0.35)))*exp(-max(s, 0.0)*2.2)*sv*0.35*ion;
+        float qc = q + 0.32*s*s; float wd = 0.012 + max(s, 0.0)*0.2;
+        float dn = fbm(vec2(qc/wd*2.2, s*1.6 + 3.0) + vec2(0.0, t*0.01));
+        float D = exp(-sq(qc/wd))*exp(-max(s, 0.0)*1.6)*sv*(0.45 + 0.8*dn);
+        D *= 0.75 + 0.25*sin(qc/wd*9.0 + s*4.0);
+        c += mix(uX1, uAc, 0.25)*I*0.9 + mix(uAc2, uAc, smoothstep(0.0, 0.6, s))*D*0.75;
+        c += mix(uAc2, uX1, 0.4)*exp(-r*r/0.0012)*0.8 + uFg*exp(-r*r/0.00004)*1.1;
+        float sp = exp(-abs(d.x)*uRes.y*0.5)*exp(-abs(d.y)*uRes.y*0.02) + exp(-abs(d.y)*uRes.y*0.5)*exp(-abs(d.x)*uRes.y*0.02);
+        c += uFg*sp*0.25;
+        vec2 v = uv - vec2(0.5, 0.55); c *= 1.0 - 0.25*exp(-dot(v*vec2(1.5, 2.2), v*vec2(1.5, 2.2))*4.0);
+        gl_FragColor = vec4(c, 1.0); }`,
+    // Space: hyperspace tunnel, energy walls and star streaks out of the centre
+    hyperspace: `
+      void main(){
+        vec2 fc = gl_FragCoord.xy; vec2 uv = fc/uRes; float t = uT;
+        vec2 p = (fc - vec2(0.5, 0.515)*uRes)/uRes.y;
+        float r = length(p) + 1e-4, a = atan(p.y, p.x);
+        float z = 0.3/r;
+        vec3 c = mix(uBg, uBg2, smoothstep(0.05, 0.9, r));
+        float hz = fbm(vec2(cos(a), sin(a))*1.3 + vec2(z*0.8 - t*0.09, z*0.5 - t*0.06));
+        float hz2 = fbm(vec2(cos(a), sin(a))*3.0 + vec2(z*2.0 - t*0.2, 5.0));
+        vec3 wall = mix(uX3*1.6, uAc, smoothstep(0.45, 0.8, hz));
+        wall = mix(wall, uAc2, smoothstep(0.6, 0.9, hz2)*0.6);
+        c += wall*smoothstep(0.35, 0.8, hz)*smoothstep(0.12, 0.8, r)*0.55;
+        float rings = pow(0.5 + 0.5*sin(z*9.0 - t*0.9), 6.0);
+        c += uX1*rings*0.05*smoothstep(0.15, 0.7, r);
+        for (int L = 0; L < 2; L++){ float fl = float(L);
+          float N = 140.0 + fl*96.0;
+          float s = (a/6.2832 + 0.5)*N + fl*0.37;
+          float id = floor(s); float fa = fract(s) - 0.5;
+          float h = hash(vec2(id, fl*7.0 + 1.0)); if (h < 0.3) continue;
+          fa -= (hash(vec2(id, fl + 3.0)) - 0.5)*0.5;
+          float ph = fract(z*0.45*(1.0 + h) + t*(0.05 + 0.04*h) + h*13.0);
+          float len = 0.12 + 0.2*h;
+          float seg = smoothstep(0.0, 0.01, ph)*pow(max(1.0 - ph/len, 0.0), 1.5);
+          float wf = (1.1/uRes.y)/r*N/6.2832;
+          float ln = exp(-fa*fa/(wf*wf));
+          vec3 sc = mix(uAc, uX1, hash(vec2(id, 9.0 + fl)));
+          sc = mix(sc, uX2, step(0.85, h)*0.7);
+          c += mix(sc, uFg, 0.3)*seg*ln*smoothstep(0.06, 0.5, r)*(0.4 + 0.6*h)*0.85;
+        }
+        c *= 0.55 + 0.45*smoothstep(0.08, 0.5, r);
+        vec2 hv = (uv - vec2(0.5, 0.8))*vec2(2.0, 7.0); c *= 1.0 - 0.5*exp(-dot(hv, hv));
+        gl_FragColor = vec4(c, 1.0); }`,
+    // Space: total solar eclipse in the upper right, corona streamers and a diamond ring bead
+    eclipse: `
+      float stf(vec2 fc, float sc, float th, float t){
+        vec2 id = floor(fc/sc); vec2 f = fract(fc/sc) - 0.5;
+        float h = hash(id + sc); if (h < th) return 0.0;
+        vec2 o = (vec2(hash(id + 3.7), hash(id + 9.1)) - 0.5)*0.5; float b = (h - th)/(1.0 - th);
+        vec2 d = (f - o)*sc; return exp(-dot(d, d)/(0.5 + 1.6*b*b))*(0.3 + 0.7*b)*(0.8 + 0.2*sin(t*(0.5 + b) + h*70.0)); }
+      void main(){
+        vec2 fc = gl_FragCoord.xy; vec2 uv = fc/uRes; float t = uT;
+        vec2 ctr = vec2(0.84, 0.69)*uRes; float rm = 0.115;
+        vec2 p = (fc - ctr)/uRes.y; float r = length(p), a = atan(p.y, p.x);
+        vec3 c = mix(uX3, uBg, smoothstep(0.0, 0.75, uv.y));
+        c += uX2*0.42*exp(-uv.y*9.0) + uAc*0.06*exp(-uv.y*3.5);
+        c += mix(uFg, uX1, 0.3)*stf(fc, 26.0, 0.965, t)*smoothstep(0.25, 0.6, uv.y);
+        float x = max(r - rm, 0.0); vec2 cs = vec2(cos(a), sin(a));
+        float n1 = fbm(cs*2.6 + vec2(x*0.9, t*0.008));
+        float n2 = fbm(cs*7.5 + vec2(x*2.5 - t*0.015, 3.0));
+        float lobes = 0.45 + 0.55*pow(abs(cos(a - 0.4)), 2.5);
+        float cor = exp(-x*30.0)*0.9 + exp(-x*4.5)*n1*n1*2.4*lobes + exp(-x*11.0)*smoothstep(0.45, 0.8, n2)*0.7;
+        vec3 cc = mix(uAc2, uX1, smoothstep(0.0, 0.35, x));
+        float rim = smoothstep(rm*0.995, rm*1.004, r);
+        c += cc*cor*rim*0.62;
+        float pro = smoothstep(0.62, 0.8, noise(cs*11.0 + vec2(t*0.03, 0.0)))*exp(-x*140.0);
+        c += uAc*pro*rim*1.6 + uAc*exp(-sq(x/0.004))*rim*0.5;
+        c = mix(c, uBg*0.6 + uX1*0.004*(1.0 - r/rm), 1.0 - rim);
+        vec2 bp = ctr/uRes.y + rm*1.005*vec2(cos(2.45), sin(2.45));
+        vec2 bd = fc/uRes.y - bp; float br = 0.85 + 0.15*sin(t*0.35);
+        c += uFg*(exp(-dot(bd, bd)/0.000025)*1.4 + exp(-dot(bd, bd)/0.0006)*0.35)*br;
+        c += uFg*br*0.3*(exp(-abs(bd.x)*900.0)*exp(-abs(bd.y)*25.0) + exp(-abs(bd.y)*900.0)*exp(-abs(bd.x)*25.0));
+        c += uAc2*exp(-r*2.2)*0.05*rim;
+        vec2 v = uv - vec2(0.45, 0.55); c *= 1.0 - 0.25*exp(-dot(v*vec2(1.5, 2.2), v*vec2(1.5, 2.2))*4.0);
+        gl_FragColor = vec4(c, 1.0); }`,
+    // Space: dotted holographic globe with satellites tracing orbits
+    satorbits: `
+      float stf(vec2 fc, float sc, float th, float t){
+        vec2 id = floor(fc/sc); vec2 f = fract(fc/sc) - 0.5;
+        float h = hash(id + sc); if (h < th) return 0.0;
+        vec2 o = (vec2(hash(id + 3.7), hash(id + 9.1)) - 0.5)*0.5; float b = (h - th)/(1.0 - th);
+        vec2 d = (f - o)*sc; return exp(-dot(d, d)/(0.5 + 1.6*b*b))*(0.3 + 0.7*b)*(0.8 + 0.2*sin(t*(0.5 + b) + h*70.0)); }
+      void main(){
+        vec2 fc = gl_FragCoord.xy; vec2 uv = fc/uRes; float t = uT;
+        vec2 ctr = vec2(0.12, 0.45)*uRes; float R = 0.34;
+        vec2 p = (fc - ctr)/uRes.y; float pr = length(p)/R;
+        vec3 c = mix(uBg, uBg2, uv.y*0.8);
+        c += mix(uFg, uX1, 0.4)*(stf(fc, 12.0, 0.955, t) + stf(fc + 11.0, 38.0, 0.92, t))*0.8;
+        c += uX1*0.4*exp(-max(pr - 1.0, 0.0)*R*24.0)*smoothstep(0.97, 1.0, pr);
+        vec3 Ls = normalize(vec3(0.85, 0.35, 0.3));
+        if (pr < 1.0){
+          vec2 q = p/R; float nz = sqrt(max(1.0 - dot(q, q), 0.0)); vec3 n0 = vec3(q, nz);
+          float tl = 0.4; vec3 n = vec3(cos(tl)*n0.x - sin(tl)*n0.y, sin(tl)*n0.x + cos(tl)*n0.y, n0.z);
+          float sp = t*0.03; vec3 nr = vec3(cos(sp)*n.x + sin(sp)*n.z, n.y, -sin(sp)*n.x + cos(sp)*n.z);
+          float lon = atan(nr.x, nr.z), lat = asin(clamp(nr.y, -1.0, 1.0));
+          float land = smoothstep(0.5, 0.53, fbm(nr.xy*1.7 + nr.z*vec2(1.1, -0.8) + 3.0));
+          vec2 cell = vec2(lon/6.2832*144.0, lat/3.1416*72.0);
+          float dd = length(fract(cell) - 0.5);
+          float dm = smoothstep(0.34, 0.16, dd)*smoothstep(0.0, 0.25, nz);
+          float day = smoothstep(-0.2, 0.3, dot(n0, Ls));
+          vec3 gc = (uBg2*1.3 + uX1*0.05)*(0.25 + 0.75*day);
+          gc += uAc*dm*land*(0.2 + 0.8*day)*0.85;
+          gc += uX2*dm*land*(1.0 - day)*step(0.55, hash(floor(cell)))*0.9;
+          gc += uAc*dm*(1.0 - land)*0.04*day;
+          vec2 gq = abs(fract(vec2(lon/6.2832*12.0, lat/3.1416*6.0)) - 0.5);
+          vec2 gw = fwidth(vec2(lon/6.2832*12.0, lat/3.1416*6.0));
+          float grid = max(smoothstep(gw.x*1.5, 0.0, 0.5 - gq.x), smoothstep(gw.y*1.5, 0.0, 0.5 - gq.y));
+          gc += uX1*grid*0.1*smoothstep(0.0, 0.3, nz);
+          gc += uX1*pow(1.0 - nz, 3.0)*(0.25 + 0.75*day)*0.9;
+          c = mix(c, gc, smoothstep(1.0, 0.994, pr));
+        }
+        float phs[3] = float[](0.25, -0.55, 1.05);
+        float cis[3] = float[](0.26, 0.42, 0.17);
+        for (int i = 0; i < 3; i++){ float fi = float(i);
+          float ph = phs[i], ci = cis[i];
+          float ro = R*(1.3 + 0.38*fi);
+          vec2 e = vec2(cos(ph)*p.x + sin(ph)*p.y, -sin(ph)*p.x + cos(ph)*p.y);
+          vec2 ee = vec2(e.x, e.y/ci); float th = atan(ee.y, ee.x);
+          float dl = abs(length(ee) - ro)*(ci + (1.0 - ci)*abs(cos(th)));
+          float hid = 1.0 - step(0.0, sin(th))*step(pr, 1.0);
+          float w = 1.3/uRes.y; float ln = exp(-dl*dl/(w*w));
+          c += uAc*ln*0.16*hid;
+          for (int j = 0; j < 2; j++){ float fj = float(j);
+            float ts = t*(0.16 - fi*0.035) + fi*2.1 + fj*3.1416;
+            float dth = mod(ts - th, 6.2832);
+            c += mix(uAc, uAc2, 0.3)*ln*exp(-dth*2.5)*hid*0.9;
+            vec2 sp2 = vec2(ro*cos(ts), ro*ci*sin(ts));
+            float sh = 1.0 - step(0.0, sin(ts))*step(length(sp2), R);
+            float dh = length(e - sp2)*uRes.y;
+            c += (uFg*exp(-dh*dh/4.0) + uAc*exp(-dh*dh/60.0)*0.5)*sh;
+          }
+        }
+        vec2 v = uv - vec2(0.5, 0.55); c *= 1.0 - 0.22*exp(-dot(v*vec2(1.5, 2.2), v*vec2(1.5, 2.2))*4.0);
+        gl_FragColor = vec4(c, 1.0); }`,
+    // Space: half-lit Earth rising over a cratered moon horizon
+    earthrise: `
+      float stf(vec2 fc, float sc, float th, float t){
+        vec2 id = floor(fc/sc); vec2 f = fract(fc/sc) - 0.5;
+        float h = hash(id + sc); if (h < th) return 0.0;
+        vec2 o = (vec2(hash(id + 3.7), hash(id + 9.1)) - 0.5)*0.5; float b = (h - th)/(1.0 - th);
+        vec2 d = (f - o)*sc; return exp(-dot(d, d)/(0.5 + 1.6*b*b))*(0.3 + 0.7*b)*(0.8 + 0.2*sin(t*(0.5 + b) + h*70.0)); }
+      void main(){
+        vec2 fc = gl_FragCoord.xy; vec2 uv = fc/uRes; float t = uT; float asp = uRes.x/uRes.y;
+        vec2 pp = uv*vec2(asp, 1.0);
+        vec3 c = uBg + uBg2*smoothstep(0.2, 1.0, uv.y)*0.6;
+        c += mix(uFg, uAc, 0.2)*stf(fc, 22.0, 0.95, t)*0.7;
+        vec3 Ls = normalize(vec3(0.9, 0.12, 0.4));
+        vec2 ec = vec2(0.175, 0.36)*uRes; float R = 0.15;
+        vec2 p = (fc - ec)/uRes.y; float pr = length(p)/R;
+        if (pr < 1.0){
+          vec2 q = p/R; float nz = sqrt(max(1.0 - dot(q, q), 0.0)); vec3 n = vec3(q, nz);
+          float tl = 0.35; vec3 m = vec3(cos(tl)*n.x - sin(tl)*n.y, sin(tl)*n.x + cos(tl)*n.y, n.z);
+          float sp = t*0.012; vec3 nr = vec3(cos(sp)*m.x + sin(sp)*m.z, m.y, -sin(sp)*m.x + cos(sp)*m.z);
+          float land = smoothstep(0.52, 0.57, fbm(nr.xy*1.8 + nr.z*vec2(0.9, -1.3) + 11.0));
+          float cl = fbm(vec2(nr.x*2.4 + t*0.004, nr.y*5.0) + nr.z*vec2(1.7, 0.6) + 2.0);
+          float clouds = smoothstep(0.48, 0.75, cl);
+          vec3 sf = mix(uX1, uX2, land);
+          sf = mix(sf, uAc2, clouds*0.85);
+          float nl = dot(n, Ls); float dif = smoothstep(-0.04, 0.5, nl);
+          vec3 col = sf*(0.015 + dif);
+          col += uFg*pow(max(dot(reflect(-Ls, n), vec3(0.0, 0.0, 1.0)), 0.0), 30.0)*(1.0 - land)*(1.0 - clouds)*0.45;
+          col += uAc*pow(1.0 - nz, 2.5)*smoothstep(-0.1, 0.3, nl)*0.9;
+          c = mix(c, col, smoothstep(1.0, 0.99, pr));
+        }
+        c += uAc*0.3*exp(-max(pr - 1.0, 0.0)*R*35.0)*smoothstep(0.98, 1.0, pr)*smoothstep(-0.3, 0.6, dot(normalize(p), Ls.xy));
+        float hx = pp.x - 0.5*asp;
+        float hy = 0.25 - 0.035*hx*hx + 0.012*sin(pp.x*2.6 + 0.5) + 0.006*sin(pp.x*8.3 + 1.0) + 0.002*noise(vec2(pp.x*40.0, 0.0));
+        if (uv.y < hy){
+          float dz = 1.0/(hy - uv.y + 0.025);
+          vec2 gp = vec2(hx*dz*0.7, dz);
+          float g = fbm(gp*vec2(1.6, 0.7));
+          float fine = smoothstep(28.0, 6.0, dz);
+          vec2 cg = gp*vec2(0.55, 0.32); vec2 ci = floor(cg), cf = fract(cg);
+          float sh = 0.0;
+          for (int k = 0; k < 9; k++){
+            vec2 nb = vec2(float(k - 3*(k/3)) - 1.0, float(k/3) - 1.0);
+            float h = hash(ci + nb); if (h < 0.45) continue;
+            vec2 o = nb + vec2(hash(ci + nb + 2.3), hash(ci + nb + 5.1))*0.8 + 0.1;
+            float rad = 0.12 + 0.3*(h - 0.45);
+            vec2 dv = (cf - o)/rad; float dr = length(dv);
+            sh += (-dv.x*0.9)*smoothstep(1.0, 0.85, dr)*0.5;
+            sh += dv.x*0.8*smoothstep(0.75, 1.0, dr)*smoothstep(1.35, 1.0, dr);
+          }
+          float lit = 0.22 + 0.55*g + sh*fine*0.6;
+          lit *= 0.55 + 0.45*smoothstep(0.0, hy, uv.y);
+          vec3 gc = uX3*clamp(lit, 0.02, 1.2)*0.6;
+          gc += uX3*0.3*exp(-(hy - uv.y)*70.0);
+          c = gc;
+        }
+        vec2 v = uv - vec2(0.5, 0.55); c *= 1.0 - 0.2*exp(-dot(v*vec2(1.5, 2.2), v*vec2(1.5, 2.2))*4.0);
+        gl_FragColor = vec4(c, 1.0); }`,
+    // Space: star nursery, rim-lit dust pillars in glowing gas
+    starnursery: `
+      float pil(vec2 p, float n){
+        float d = 0.0;
+        for (int i = 0; i < 3; i++){ float fi = float(i);
+          vec4 P = i == 0 ? vec4(0.3, 0.78, 0.15, 0.07) : (i == 1 ? vec4(1.63, 0.6, 0.13, -0.09) : vec4(1.39, 0.4, 0.075, 0.12));
+          float top = P.y; float h = clamp(p.y/top, 0.0, 1.0);
+          float xc = P.x + P.w*p.y + 0.03*sin(p.y*5.0 + fi*2.0) + 0.015*sin(p.y*13.0 + fi*5.0);
+          float w = P.z*(1.0 - 0.45*h)*(0.8 + 0.4*noise(vec2(p.y*5.0, fi*7.0))) + 0.025*smoothstep(0.75, 1.0, h);
+          float dx = abs(p.x - xc);
+          float sd = max(dx - w, p.y - top);
+          float ty = p.y - (top - w*0.8);
+          sd = ty > 0.0 ? length(vec2(max(dx - w*0.2, 0.0), ty)) - w*0.8 : sd;
+          sd += (n - 0.5)*0.14;
+          d = max(d, smoothstep(0.018, -0.012, sd));
+        }
+        return d; }
+      void main(){
+        vec2 fc = gl_FragCoord.xy; vec2 uv = fc/uRes; float t = uT; float asp = uRes.x/uRes.y;
+        vec2 p = uv*vec2(asp, 1.0);
+        float g1 = fbm(p*1.3 + vec2(t*0.004, 0.0));
+        float g2 = fbm(p*2.6 + g1*1.6 - vec2(3.0, t*0.003));
+        vec3 c = mix(uBg, uBg2, uv.y);
+        c = mix(c, uX1*0.5, smoothstep(0.35, 0.85, g1)*0.8);
+        c += uAc*smoothstep(0.5, 0.9, g2)*0.3*(0.4 + 0.6*uv.y);
+        c += uX2*smoothstep(0.55, 0.85, g1*g2*1.8)*0.22;
+        vec2 src = vec2(0.95*asp, 1.1);
+        c += uAc2*0.2*exp(-length(p - src)*2.2);
+        vec2 cm = (uv - vec2(0.5, 0.55))*vec2(1.4, 2.0); c *= 1.0 - 0.45*exp(-dot(cm, cm)*3.0);
+        float n = fbm(p*3.2 + vec2(0.0, t*0.004));
+        float n2 = fbm(p*11.0 + n*2.0 - vec2(0.0, t*0.006));
+        float nn = n*0.75 + n2*0.25;
+        vec2 Ld = normalize(src - p);
+        float dn = pil(p, nn), dl = pil(p + Ld*0.01, nn), dw = pil(p + Ld*0.05, nn);
+        float rim = clamp(dn - dl, 0.0, 1.0)*(0.45 + 0.9*n2);
+        float lit = clamp(dn - dw, 0.0, 1.0);
+        vec3 body = uX3*(0.25 + 0.9*n2*n) + uX2*0.12*n2;
+        body = mix(body, uAc*0.55*(0.5 + n2), lit*0.55);
+        c = mix(c, body, dn*0.93);
+        c += mix(uAc, uAc2, 0.35)*rim*1.1;
+        c += uAc2*rim*smoothstep(0.3, 0.8, uv.y)*0.35;
+        vec2 cell = fc/70.0; vec2 id = floor(cell); vec2 f = fract(cell) - 0.5;
+        float h = hash(id + 4.0);
+        vec2 o = (vec2(hash(id + 1.3), hash(id + 8.8)) - 0.5)*0.4; vec2 d = (f - o)*70.0;
+        float b = smoothstep(0.86, 1.0, h);
+        float st = exp(-dot(d, d)/(0.8 + 3.0*b)) + b*0.35*(exp(-abs(d.x)*0.7)*exp(-abs(d.y)*0.09) + exp(-abs(d.y)*0.7)*exp(-abs(d.x)*0.09));
+        vec2 c9 = fc/9.0; vec2 i9 = floor(c9); vec2 f9 = fract(c9) - 0.5 - (vec2(hash(i9), hash(i9 + 2.0)) - 0.5)*0.4;
+        float st2 = exp(-dot(f9, f9)*30.0)*step(0.95, hash(i9 + 7.0));
+        c += mix(uFg, uAc2, 0.4)*(st*step(0.8, h)*(0.6 + 0.4*sin(t*0.6 + h*40.0)) + st2*0.5)*(1.0 - dn*0.85);
+        gl_FragColor = vec4(c, 1.0); }`,
+    // Space: pulsar with sweeping lighthouse beams, dipole field lines and a remnant shell
+    pulsar: `
+      float stf(vec2 fc, float sc, float th, float t){
+        vec2 id = floor(fc/sc); vec2 f = fract(fc/sc) - 0.5;
+        float h = hash(id + sc); if (h < th) return 0.0;
+        vec2 o = (vec2(hash(id + 3.7), hash(id + 9.1)) - 0.5)*0.5; float b = (h - th)/(1.0 - th);
+        vec2 d = (f - o)*sc; return exp(-dot(d, d)/(0.5 + 1.6*b*b))*(0.3 + 0.7*b)*(0.8 + 0.2*sin(t*(0.5 + b) + h*70.0)); }
+      void main(){
+        vec2 fc = gl_FragCoord.xy; vec2 uv = fc/uRes; float t = uT;
+        vec2 ctr = vec2(0.845, 0.6)*uRes;
+        vec2 d = (fc - ctr)/uRes.y; float r = length(d);
+        vec3 c = mix(uBg, uBg2, uv.y);
+        c += mix(uFg, uX2, 0.3)*(stf(fc, 11.0, 0.95, t) + 1.2*stf(fc + 13.0, 34.0, 0.91, t));
+        float n1 = fbm(d*2.6 + vec2(t*0.004, 1.0));
+        float n2 = fbm(d*6.5 + n1*2.2 + 5.0);
+        float shell = exp(-sq((r - 0.36 - 0.12*(n1 - 0.5))/0.11));
+        c += mix(uX3*2.0, uX2*0.7, n1)*smoothstep(0.35, 0.85, n1)*exp(-r*1.8)*0.8;
+        c += uX1*smoothstep(0.52, 0.82, n2)*shell*0.5;
+        float w = t*0.42;
+        vec3 S = normalize(vec3(-0.3, 1.0, 0.3));
+        vec3 E1 = normalize(cross(S, vec3(0.0, 0.0, 1.0))); vec3 E2 = cross(S, E1);
+        float al = 0.62; vec3 B = cos(al)*S + sin(al)*(cos(w)*E1 + sin(w)*E2);
+        float bl = length(B.xy); vec2 bd = B.xy/max(bl, 1e-3); vec2 bp = vec2(-bd.y, bd.x);
+        for (int k = 0; k < 2; k++){ float sg = k == 0 ? 1.0 : -1.0;
+          float along = dot(d, bd)*sg, perp = abs(dot(d, bp));
+          float wdt = 0.003 + max(along, 0.0)*0.13;
+          float I = exp(-sq(perp/wdt))*exp(-max(along, 0.0)*1.5)*smoothstep(0.0, 0.015, along)*smoothstep(bl*1.15, bl*0.25, along);
+          float tw = 0.75 + 0.25*sin(along*40.0 - t*3.0);
+          float face = clamp(B.z*sg, 0.0, 1.0);
+          c += mix(uAc2, uAc, smoothstep(0.0, 0.5, along))*I*tw*(0.75 + 0.6*face);
+        }
+        float cth = dot(d, bd)/max(r, 1e-4); float s2 = max(1.0 - cth*cth, 0.015);
+        float V = r/s2; float fl = abs(fract(log(V)*2.4 + 0.3) - 0.5);
+        float fw = fwidth(log(V)*2.4);
+        c += uAc*smoothstep(fw*1.5, 0.0, fl)*exp(-r*6.0)*smoothstep(0.012, 0.035, r)*0.6*(0.5 + 0.5*bl);
+        float face = pow(abs(B.z), 6.0);
+        c += (uFg*(exp(-r*r/0.00005) + 0.2*exp(-r*30.0)) + uAc2*0.25*exp(-r*9.0))*(1.0 + 1.4*face);
+        vec2 v = uv - vec2(0.48, 0.55); c *= 1.0 - 0.3*exp(-dot(v*vec2(1.5, 2.2), v*vec2(1.5, 2.2))*4.0);
+        gl_FragColor = vec4(c, 1.0); }`,
+    // ---- SET C (end)
+    // ---- SET D (begin)
+    abyssrays: `
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; float asp = uRes.x/uRes.y; vec2 p = uv*vec2(asp, 1.0); float t = uT;
+        float depth = 1.0 - uv.y;
+        vec3 c = mix(uBg2*1.6, uBg, smoothstep(0.0, 0.95, depth));
+        c = mix(c, uX3, smoothstep(0.5, 1.0, depth)*0.5);
+        float sh = noise(vec2(p.x*7.0 + t*0.12, t*0.2 + p.x*1.7));
+        c += uAc2*smoothstep(0.86, 1.0, uv.y)*(0.05 + 0.12*sh);
+        vec2 src = vec2(asp*(0.5 + 0.06*sin(t*0.04)), 1.5);
+        vec2 d = p - src; float a = atan(d.x, -d.y);
+        float r = (0.5 + 0.5*sin(a*21.0 + t*0.19 + sin(a*6.0 - t*0.11)*1.6))*(0.55 + 0.45*sin(a*34.0 - t*0.15 + 1.3));
+        r += 0.7*smoothstep(0.5, 0.9, noise(vec2(a*13.0, t*0.07)));
+        float fall = exp(-depth*2.4)*(0.6 + 0.4*smoothstep(0.2, 0.9, abs(uv.x - 0.5)*2.0));
+        vec3 rc = mix(uAc, uAc2, 0.35);
+        c += rc*r*fall*0.16;
+        float lit = 0.35 + 1.6*r*exp(-depth*1.6);
+        for (int i = 0; i < 3; i++){ float fi = float(i);
+          vec2 g = p*(6.0 + fi*5.0) + vec2(0.25*sin(t*0.05 + fi*2.0), t*(0.05 + fi*0.035));
+          vec2 id = floor(g), f = fract(g) - 0.5; float h = hash(id + fi*13.0); if (h < 0.62) continue;
+          vec2 o = (vec2(hash(id + 2.3), hash(id + 7.1)) - 0.5)*0.55 + 0.06*vec2(sin(t*0.35 + h*30.0), cos(t*0.27 + h*20.0));
+          float dd = length(f - o); float sz = 0.035 + 0.05*h*(1.0 - fi*0.25);
+          c += mix(uX1, uFg, 0.45)*smoothstep(sz, sz*0.15, dd)*(0.12 + 0.09*fi)*lit*(0.6 + 0.4*sin(t*0.5 + h*40.0)); }
+        float bed = 0.07 + 0.04*noise(vec2(p.x*2.2, 3.0)) + 0.02*noise(vec2(p.x*7.0, 5.0));
+        c = mix(c, uX3*0.55, smoothstep(bed + 0.006, bed - 0.006, uv.y));
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*0.9;
+        gl_FragColor = vec4(c, 1.0); }`,
+    moonsea: `
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; float asp = uRes.x/uRes.y; vec2 p = uv*vec2(asp, 1.0); float t = uT;
+        float hz = 0.4; vec2 mc = vec2(asp*0.15, 0.73); float mr = 0.058;
+        float land = hz + 0.045*smoothstep(0.0, 0.25, p.x - asp*0.66)*(0.75 + 0.25*noise(vec2(p.x*5.0, 1.0))) + 0.02*smoothstep(0.0, 0.12, p.x - asp*0.86);
+        vec3 c;
+        if (uv.y > hz) {
+          float sy = (uv.y - hz)/(1.0 - hz); float md = length(p - mc);
+          c = mix(uBg2, uBg, smoothstep(0.0, 0.85, sy));
+          c += uAc2*exp(-md*3.5)*0.2 + uAc*exp(-md*12.0)*0.22;
+          vec2 sp = floor(gl_FragCoord.xy/2.0);
+          c += uFg*step(0.9985, hash(sp))*smoothstep(0.2, 0.6, sy)*smoothstep(0.15, 0.4, md)*0.5;
+          float mar = noise((p - mc)*38.0)*0.6 + noise((p - mc)*85.0 + 3.0)*0.4;
+          vec3 moon = uAc*(0.8 + 0.28*mar)*(1.0 - 0.25*smoothstep(0.0, mr, length(p - mc + vec2(0.02, -0.015))));
+          c = mix(c, moon, smoothstep(mr, mr - 0.003, md));
+          float cl = fbm(vec2(p.x*1.3 - t*0.008, uv.y*5.5 + 1.0));
+          float band = smoothstep(0.52, 0.8, cl)*smoothstep(0.95, 0.5, sy)*smoothstep(0.02, 0.2, sy);
+          c = mix(c, mix(uX2*1.2, uAc2*0.55, exp(-md*3.0)), band*0.55);
+          c += uX1*0.22*exp(-(uv.y - hz)*22.0);
+          if (uv.y < land) c = mix(uX3, uX2*0.5, smoothstep(hz, land, uv.y)*0.0) + uX1*0.05*exp(-(uv.y - hz)*40.0);
+        } else {
+          float dy = hz - uv.y; float z = 1.0/(dy + 0.025);
+          float fade = smoothstep(0.0, 0.1, dy);
+          vec2 q = vec2((p.x - asp*0.5)*z, z*2.2);
+          float n1 = noise(q*vec2(0.9, 1.0) + vec2(t*0.06, -t*0.45));
+          float n2 = noise(q*vec2(2.3, 2.0) + vec2(-t*0.05, -t*0.7) + 5.0);
+          float wv = mix(0.5, n1*0.62 + n2*0.38, fade);
+          vec3 sea = mix(uX1*0.4, uX3*0.9, smoothstep(0.0, 0.3, dy))*(0.7 + 0.6*wv);
+          float col = exp(-sq((p.x - mc.x)/(0.035 + dy*0.32)));
+          sea += uAc*smoothstep(0.56, 0.8, wv)*col*1.0 + uAc2*col*0.07*(1.0 - dy*2.0);
+          sea += uX1*0.25*exp(-dy*28.0);
+          c = sea;
+        }
+        vec2 v = uv - vec2(0.5, 0.45); c *= 1.0 - dot(v, v)*0.8;
+        gl_FragColor = vec4(c, 1.0); }`,
+    pinemist: `
+      float pines(vec2 p, float seed, float dens, float base, float hmin, float hmax){
+        float cx = p.x*dens, id = floor(cx), m = 0.0, aa = dens/uRes.y*1.6;
+        float b = base + 0.025*sin(p.x*1.3 + seed) + 0.012*sin(p.x*3.7 + seed*2.0);
+        float y = (p.y - b)*dens;
+        for (int k = -1; k <= 1; k++){
+          float cid = id + float(k); float r = hash(vec2(cid, seed));
+          float th = mix(hmin, hmax, r*r)*dens;
+          float ctr = cid + 0.5 + (hash(vec2(cid, seed + 7.0)) - 0.5)*0.6;
+          float u = clamp(y/th, 0.0, 1.0);
+          float w = (0.3 + 0.14*r)*(1.0 - u)*(1.0 - 0.38*fract(u*(5.0 + 3.0*r) + r)) + 0.02;
+          m = max(m, smoothstep(w + aa, w - aa, abs(cx - ctr))*smoothstep(th + aa, th - aa, y)); }
+        return max(m, smoothstep(aa, -aa, y)); }
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; float asp = uRes.x/uRes.y; vec2 p = uv*vec2(asp, 1.0); float t = uT;
+        vec3 c = mix(uBg2*1.25, uBg, smoothstep(0.3, 1.0, uv.y));
+        vec2 sun = vec2(asp*0.74, 0.43);
+        c += uAc*0.32*exp(-length((p - sun)*vec2(0.6, 1.6))*3.0) + uAc*0.5*exp(-length(p - sun)*14.0);
+        float ridge = 0.42 + 0.1*fbm(vec2(p.x*0.9 + 2.0, 0.7));
+        c = mix(c, mix(uX2, uX1, 0.55), smoothstep(ridge + 0.003, ridge - 0.003, uv.y)*0.55);
+        for (int i = 0; i < 5; i++){ float fi = float(i); float z = fi/4.0;
+          vec2 q = p + vec2(t*0.002*(1.0 + fi*1.5) + fi*3.7, 0.0);
+          float m = pines(q, fi*11.0 + 1.0, mix(26.0, 4.2, z), mix(0.36, -0.02, z), mix(0.04, 0.32, z), mix(0.1, 0.62, z));
+          vec3 lc = mix(mix(uX1, uX2, 0.4)*1.05, uBg*0.4, pow(z, 0.7));
+          c = mix(c, lc, m);
+          float mb = mix(0.36, -0.02, z) + 0.06;
+          float fg = noise(vec2(q.x*(1.5 + fi*0.4) - t*0.02*(1.0 + fi), uv.y*4.0 + fi*5.0));
+          float mist = smoothstep(mb + 0.12, mb - 0.06, uv.y)*(0.35 + 0.65*fg)*(0.5 - z*0.28);
+          c = mix(c, mix(uX1, uAc2, 0.35) + uAc*0.15*exp(-length(p - sun)*2.5), mist); }
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*0.7;
+        gl_FragColor = vec4(c, 1.0); }`,
+    canopy: `
+      float sdLeaf(vec2 q, float r, float d){ q = abs(q); float b = sqrt(r*r - d*d);
+        return ((q.y - b)*d > q.x*b) ? length(q - vec2(0.0, b)) : length(q - vec2(-d, 0.0)) - r; }
+      float leaves(vec2 p, float sc, float seed, float blur, float t){
+        vec2 g = p*sc, id = floor(g); float m = 0.0;
+        for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++){
+          vec2 cid = id + vec2(float(x), float(y)); float h = hash(cid + seed);
+          if (h < 0.18) continue;
+          vec2 o = cid + 0.5 + (vec2(hash(cid + seed + 1.7), hash(cid + seed + 4.3)) - 0.5)*0.8;
+          float a = h*6.2831 + 0.18*sin(t*(0.45 + 0.3*h) + h*20.0);
+          o += 0.05*vec2(sin(t*0.5 + h*9.0), cos(t*0.4 + h*7.0));
+          vec2 q = g - o; q = mat2(cos(a), -sin(a), sin(a), cos(a))*q;
+          float s = 0.75 + 0.5*hash(cid + seed + 9.1);
+          float d = sdLeaf(q/s, 0.62, 0.42)*s;
+          m = max(m, smoothstep(blur, -blur, d)); }
+        return m; }
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; float asp = uRes.x/uRes.y; vec2 p = uv*vec2(asp, 1.0); float t = uT;
+        vec3 wall = mix(uBg, uBg2, 0.35 + 0.65*noise(p*9.0)*noise(p*31.0 + 4.0));
+        vec2 ld = normalize(vec2(1.0, -0.55));
+        float across = dot(p - vec2(asp*0.5, 0.5), vec2(-ld.y, ld.x));
+        float beam = smoothstep(0.34, 0.06, abs(abs(across) - 0.52));
+        float hm = exp(-sq((uv.x - 0.5)/0.28) - sq((uv.y - 0.8)/0.09));
+        float cm = smoothstep(0.18, 0.62, length((uv - vec2(0.5, 0.5))*vec2(1.5, 1.0)));
+        float sway = 0.03*sin(t*0.23) + 0.015*sin(t*0.61 + 1.0);
+        float far = leaves(p + vec2(sway*1.6, 0.0), 6.5, 3.0, 0.12, t*0.8);
+        float near = leaves(p + vec2(sway, sway*0.4) + 7.0, 3.6, 11.0, 0.035, t);
+        float light = beam*(1.0 - 0.8*far)*(1.0 - 0.92*near)*(0.2 + 0.8*cm)*(1.0 - 0.6*hm);
+        vec3 c = wall*(0.7 + 0.3*cm);
+        vec3 sunc = mix(uAc, uAc2, 0.3 + 0.3*sin(p.x*0.8 + t*0.03));
+        c += sunc*light*0.62;
+        c = mix(c, c*mix(vec3(1.0), uX1*2.0, 0.35), (far*0.6 + near*0.4)*beam);
+        float fl = smoothstep(0.62, 0.75, noise(p*5.0 + vec2(t*0.05, -t*0.03)))*beam*(1.0 - near);
+        c += uAc2*fl*0.18*cm;
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*0.6;
+        gl_FragColor = vec4(c, 1.0); }`,
+    flurry: `
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; float asp = uRes.x/uRes.y; vec2 p = uv*vec2(asp, 1.0); float t = uT;
+        vec3 c = mix(uBg2*1.15, uBg, smoothstep(0.05, 1.0, uv.y));
+        vec2 lamp = vec2(asp*0.07, 0.97);
+        c += uAc*0.3*exp(-length(p - lamp)*2.4) + uX1*0.16*exp(-length(p - vec2(asp*0.97, 0.28))*2.2);
+        float hl = 0.2 + 0.05*noise(vec2(p.x*1.6, 2.0));
+        c = mix(c, uX3*1.2, smoothstep(hl + 0.004, hl - 0.004, uv.y)*0.5);
+        float gy = 0.095 + 0.022*sin(p.x*2.3 + 1.0) + 0.012*sin(p.x*5.3);
+        vec3 snowg = mix(uX2*0.8, uAc2*0.3, smoothstep(gy - 0.1, gy, uv.y)) + uAc*0.12*exp(-length(p - vec2(asp*0.07, 0.1))*3.0);
+        c = mix(c, snowg, smoothstep(gy + 0.003, gy - 0.003, uv.y));
+        float cm = smoothstep(0.2, 0.75, length((uv - vec2(0.5, 0.55))*vec2(1.4, 1.0)));
+        for (int i = 0; i < 5; i++){ float fi = float(i); float z = fi/4.0;
+          float sc = mix(24.0, 3.0, z); float sp = mix(0.035, 0.15, z);
+          vec2 g = p*sc + vec2(t*0.02*sc*(0.5 + z), t*sp*sc);
+          vec2 id = floor(g), f = fract(g) - 0.5; float h = hash(id + fi*17.3);
+          if (h < mix(0.55, 0.8, z)) continue;
+          vec2 o = (vec2(hash(id + 3.7), hash(id + 9.1)) - 0.5)*0.3; o.x += 0.11*sin(t*(0.5 + h) + h*40.0);
+          float r = mix(0.07, 0.2, z)*(0.6 + 0.4*h); float d = length(f - o);
+          float flake = smoothstep(r, r*mix(0.55, 0.05, z), d);
+          vec3 sc3 = mix(mix(uAc2, uFg, 0.5), uAc, exp(-length(p - lamp)*2.0)*0.6);
+          c += sc3*flake*mix(0.3, 0.42, z)*mix(1.0, cm, z*0.9)*mix(0.7, 1.0, z); }
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*0.6;
+        gl_FragColor = vec4(c, 1.0); }`,
+    stainedglass: `
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; float asp = uRes.x/uRes.y; vec2 p = uv*vec2(asp, 1.0); float t = uT;
+        vec2 g = p*5.2, id = floor(g), f = fract(g); vec2 mr = vec2(0.0), mb = vec2(0.0); float md = 8.0;
+        for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++){
+          vec2 b = vec2(float(x), float(y)); vec2 h = vec2(hash(id + b), hash(id + b + 19.7));
+          vec2 r = b + 0.5 + 0.36*sin(t*0.06 + 6.2831*h) - f; float d = dot(r, r);
+          if (d < md){ md = d; mr = r; mb = b; } }
+        float ed = 8.0;
+        for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++){
+          vec2 b = mb + vec2(float(x), float(y)); vec2 h = vec2(hash(id + b), hash(id + b + 19.7));
+          vec2 r = b + 0.5 + 0.36*sin(t*0.06 + 6.2831*h) - f;
+          if (dot(mr - r, mr - r) > 1e-5) ed = min(ed, dot(0.5*(mr + r), normalize(r - mr))); }
+        vec2 cid = id + mb; float h = hash(cid*1.31 + 4.0);
+        vec3 cols[5] = vec3[](uAc, uAc2, uX1, uX2, uX3);
+        vec3 gc = cols[int(h*5.0) % 5];
+        float tex = 0.82 + 0.18*noise(p*22.0 + h*10.0) + 0.04*sin((p.x*0.7 + p.y)*70.0 + h*30.0);
+        vec2 lp = vec2(asp*(0.5 + 0.45*sin(t*0.03)), 0.5 + 0.38*cos(t*0.023));
+        float light = 0.13 + 1.15*exp(-dot(p - lp, p - lp)*1.6);
+        float hm = exp(-sq((uv.x - 0.5)/0.28) - sq((uv.y - 0.8)/0.09));
+        float cm = mix(0.28, 1.0, smoothstep(0.15, 0.7, length((uv - vec2(0.5, 0.5))*vec2(1.5, 1.0))));
+        vec3 glass = gc*tex*light*(0.55 + 0.45*sqrt(1.0 - clamp(md*1.6, 0.0, 1.0)))*(0.85 + 0.15*sin(t*0.2 + h*20.0))*cm*(1.0 - 0.5*hm);
+        float lead = smoothstep(0.03, 0.05, ed);
+        vec3 lc = uBg*0.6 + uFg*0.06*smoothstep(0.03, 0.0, abs(ed - 0.012));
+        vec3 c = mix(lc, glass*0.6 + uBg*0.4, lead);
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*0.7;
+        gl_FragColor = vec4(c, 1.0); }`,
+    blackmarble: `
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; float asp = uRes.x/uRes.y; vec2 p = uv*vec2(asp, 1.0)*1.1; float t = uT*0.012;
+        vec2 q = vec2(fbm(p*1.2 + vec2(t, 0.0)), fbm(p*1.2 + vec2(5.2, 1.3) - t));
+        float n = fbm(p*1.6 + 2.4*q + vec2(0.0, t*0.6));
+        float v1 = p.x*0.9 + p.y*1.3 + n*4.2;
+        float vein = pow(1.0 - abs(sin(v1*3.1416*1.1)), 28.0);
+        float vein2 = pow(1.0 - abs(sin((p.x*1.7 - p.y*0.6 + q.y*5.0)*3.1416*1.6)), 60.0);
+        vec3 c = mix(uBg, uBg2*1.25, smoothstep(0.25, 0.8, n));
+        c = mix(c, uX3*1.2, smoothstep(0.55, 0.85, q.x)*0.35);
+        float cm = mix(0.35, 1.0, smoothstep(0.15, 0.65, length((uv - vec2(0.5, 0.5))*vec2(1.5, 1.0))));
+        float glint = 0.6 + 0.4*sin(v1*2.0 - uT*0.25);
+        cm *= 1.0 - 0.45*exp(-sq((uv.x - 0.5)/0.28) - sq((uv.y - 0.8)/0.09));
+        c += uAc*vein*(0.55 + 0.45*glint)*cm*smoothstep(0.25, 0.6, q.y + 0.2);
+        c += uAc2*vein2*0.35*cm;
+        c += uX1*0.05*smoothstep(0.6, 0.9, n);
+        float sw = exp(-sq((uv.x - uv.y*0.5) - mod(uT*0.03, 2.2) + 0.6)*10.0);
+        c += uFg*0.035*sw;
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*0.8;
+        gl_FragColor = vec4(c, 1.0); }`,
+    opart: `
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; float asp = uRes.x/uRes.y; vec2 p = uv*vec2(asp, 1.0); float t = uT;
+        vec2 c1 = vec2(asp*0.5 + 0.42*sin(t*0.029), 0.5 + 0.25*cos(t*0.023));
+        vec2 c2 = vec2(asp*0.5 + 0.42*sin(t*0.021 + 2.1), 0.5 + 0.25*cos(t*0.033 + 1.0));
+        float k = 40.0; float d1 = length(p - c1), d2 = length(p - c2);
+        float s1 = d1*k, s2 = d2*k;
+        float w1 = fwidth(s1)*1.2, w2 = fwidth(s2)*1.2;
+        float l1 = smoothstep(0.78 - w1, 0.78 + w1, abs(fract(s1) - 0.5)*2.0);
+        float l2 = smoothstep(0.78 - w2, 0.78 + w2, abs(fract(s2) - 0.5)*2.0);
+        float x = l1 + l2 - 2.0*l1*l2; float both = l1*l2;
+        float beat = 0.5 + 0.5*cos((d1 - d2)*k*6.2831);
+        vec3 hue = mix(uAc, uAc2, 0.5 + 0.5*sin(d1*2.5 - t*0.06));
+        hue = mix(hue, uX1, smoothstep(0.6, 1.0, sin(d2*2.0 + t*0.05))*0.5);
+        float cm = mix(0.32, 1.0, smoothstep(0.12, 0.7, length((uv - vec2(0.5, 0.5))*vec2(1.5, 1.0))));
+        vec3 c = mix(uBg, uBg2, uv.y);
+        float hm = exp(-sq((uv.x - 0.5)/0.28) - sq((uv.y - 0.8)/0.09));
+        cm *= 1.0 - 0.5*hm;
+        c += hue*(x*0.07 + both*0.55)*cm + mix(uX2, hue, 0.5)*beat*0.06*cm;
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*0.6;
+        gl_FragColor = vec4(c, 1.0); }`,
+    kaleido: `
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; float t = uT;
+        vec2 p = (gl_FragCoord.xy - 0.5*uRes)/uRes.y;
+        float r = length(p), a = atan(p.y, p.x) + t*0.015;
+        float seg = 6.2831/10.0; a = mod(a, seg); a = abs(a - seg*0.5);
+        vec2 q = vec2(cos(a), sin(a))*r*0.95 + vec2(0.05*sin(t*0.04), 0.04*cos(t*0.031));
+        vec2 k = vec2(0.82 + 0.06*sin(t*0.021), 0.55 + 0.06*cos(t*0.017));
+        float tr = 1e3, tr2 = 1e3; float acc = 0.0;
+        for (int i = 0; i < 5; i++){
+          q = abs(q)/clamp(dot(q, q), 0.08, 10.0) - k;
+          tr = min(tr, abs(q.y)); tr2 = min(tr2, length(q - vec2(0.3, 0.2))); acc += exp(-abs(q.x)*6.0); }
+        float lines = exp(-tr*22.0), dots = exp(-tr2*9.0);
+        vec3 c = mix(uBg, uBg2, smoothstep(0.0, 0.8, r));
+        vec3 col = mix(uAc, uAc2, smoothstep(0.1, 0.9, fract(acc*0.18 + r*0.4 - t*0.01)));
+        c += col*lines*0.32 + uX1*dots*0.16 + uX2*acc*0.02;
+        float ring = smoothstep(0.22, 0.75, r);
+        c = mix(uBg*0.9, c, 0.15 + 0.85*ring);
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*0.5;
+        gl_FragColor = vec4(c, 1.0); }`,
+    truchetflow: `
+      float trDist(vec2 f, float fl){ f.x *= fl; return abs(min(length(f - 0.5), length(f + 0.5)) - 0.5); }
+      void main(){
+        vec2 uv = gl_FragCoord.xy/uRes; float asp = uRes.x/uRes.y; vec2 p = uv*vec2(asp, 1.0); float t = uT;
+        vec2 g = p*11.0 + vec2(t*0.04, t*0.025);
+        vec2 id = floor(g), f = fract(g) - 0.5; float h = hash(id);
+        float ph = t*0.025 + h*9.0; float st = mod(floor(ph), 2.0); float tr = smoothstep(0.9, 1.0, fract(ph));
+        float f0 = ((h < 0.5) != (st > 0.5)) ? -1.0 : 1.0;
+        float wdt = 0.07;
+        float d0 = trDist(f, f0), d1 = trDist(f, -f0);
+        float tube = mix(sqrt(clamp(1.0 - sq(d0/wdt), 0.0, 1.0)), sqrt(clamp(1.0 - sq(d1/wdt), 0.0, 1.0)), tr);
+        float glow = mix(exp(-d0*14.0), exp(-d1*14.0), tr);
+        float pulse = pow(0.5 + 0.5*sin(dot(p, vec2(1.0, 0.6))*2.2 - t*0.3), 5.0);
+        float region = noise(p*0.9 + vec2(t*0.015, -t*0.01));
+        vec3 lc = mix(uAc, uAc2, smoothstep(0.3, 0.7, region));
+        float cm = mix(0.3, 1.0, smoothstep(0.12, 0.7, length((uv - vec2(0.5, 0.5))*vec2(1.5, 1.0))));
+        vec3 c = mix(uBg, uBg2, uv.y*0.8);
+        float hm = exp(-sq((uv.x - 0.5)/0.28) - sq((uv.y - 0.8)/0.09)); cm *= 1.0 - 0.5*hm;
+        c += uX2*tube*0.3;
+        c += lc*(tube*0.12 + glow*0.06)*cm + mix(lc, uX1, 0.35)*pulse*(tube*0.55 + glow*0.25)*cm;
+        vec2 v = uv - 0.5; c *= 1.0 - dot(v, v)*0.6;
+        gl_FragColor = vec4(c, 1.0); }`,
+    // ---- SET D (end)
   };
   function shader(opts) {
     const kind = FRAG[opts.kind] ? opts.kind : "silk";

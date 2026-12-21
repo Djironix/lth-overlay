@@ -3,10 +3,14 @@
 Visas tinklo darbas - vienoje darbo gijoje; UI gija tik deda darbus į eilę (connect, set_program_scene,
 setup_stream, sync_sources) ir gauna būseną per Qt signalą. Niekas neblokuoja UI.
 
-setup_stream sukuria (arba atnaujina) vieną sceną „LTH Stream“ su dviem šaltiniais: ekranas („LTH Screen“,
-apačioje) ir LTH puslapis („LTH Graphics“, /stream/program, viršuje); „LTH Camera“ - tik jei kamerą rodo OBS.
-Puslapis pats seka sceną (intro / starting / live / brb / outro); sync_sources tik perdėlioja ekraną ir kamerą
-pagal dabartinę sceną (sutraukiama: ne dažniau kaip kas 150 ms). Žmogaus šaltinių nelietė.
+setup_stream sukuria (arba atnaujina) vieną sceną „LTH Stream“: apačioje du vaizdo šaltiniai - iRacing UI
+programos langas („LTH iRacing UI“, window capture; Starting soon / BRB žaidimo rėme) ir simuliatorius
+(„LTH Game“, game capture; Live per visą ekraną), virš jų „LTH Camera“ (tik jei kamerą rodo OBS), viršuje
+LTH puslapis („LTH Graphics“, /stream/program). Intro / Outro - nė vieno vaizdo šaltinio.
+Puslapis pats seka sceną (intro / starting / live / brb / outro); sync_sources tik perdėlioja vaizdo šaltinius
+ir kamerą pagal dabartinę sceną (sutraukiama: ne dažniau kaip kas 150 ms). Žmogaus šaltinių nelietė.
+Senas „LTH Screen“ (monitor capture) neištrinamas - setup_stream jį išjungia, sync_sources nebeįjungia
+(nebent naujų šaltinių scenoje dar nėra - tada jis valdomas kaip anksčiau).
 """
 from __future__ import annotations
 
@@ -28,12 +32,38 @@ from . import wsclient
 DEFAULT_PORT = 4455
 SCENES = ("intro", "starting", "live", "brb", "outro")
 STREAM_SCENE = "LTH Stream"
-SCREEN = "LTH Screen"
+SCREEN = "LTH Screen"  # senas (iki 2026-12) vienas ekrano šaltinis - tik migracijai
+UI = "LTH iRacing UI"  # iRacing UI programos langas: Starting soon / BRB
+GAME = "LTH Game"  # simuliatorius: Live
+CAPTURES = (UI, GAME)
 CAMERA = "LTH Camera"
 GRAPHICS = "LTH Graphics"
 CANVAS = (1920, 1080)
 DEFAULT_GAME = (560, 300, 800, 450)
 SYNC_GAP_S = 0.15
+
+# OBS lango atpažinimas (pavadinimas, klasė, exe). Abu šaltiniai ieško pagal exe (priority 2),
+# todėl pavadinimas / klasė svarbūs tik kol langas dar neatidarytas.
+UI_WINDOW = ("iRacing UI", "Chrome_WidgetWin_1", "iRacingUI.exe")  # naujoji UI - Electron programa
+GAME_WINDOW = ("iRacing.com Simulator", "SimWinClass", "iRacingSim64DX11.exe")
+PRIORITY_EXE = 2  # OBS: 0 - klasė, 1 - pavadinimas, 2 - exe
+WGC = 2  # window_capture „method“: Windows 10 (WGC) - Electron / GPU langai nebūna juodi
+
+
+def obs_window(title: str, cls: str, exe: str) -> str:
+    """OBS „window“ nustatymas: pavadinimas:klasė:exe (OBS koduoja # ir : kaip #22 ir #3A)."""
+    enc = lambda v: v.replace("#", "#22").replace(":", "#3A")  # noqa: E731
+    return ":".join(enc(v) for v in (title, cls, exe))
+
+
+def capture_settings() -> dict:
+    """Naujų vaizdo šaltinių rūšis ir nustatymai: {vardas: (inputKind, inputSettings)}."""
+    return {
+        UI: ("window_capture", {"window": obs_window(*UI_WINDOW), "priority": PRIORITY_EXE, "method": WGC,
+                                "cursor": False}),
+        GAME: ("game_capture", {"capture_mode": "window", "window": obs_window(*GAME_WINDOW),
+                                "priority": PRIORITY_EXE, "capture_cursor": False}),
+    }
 
 
 def auth_string(password: str, salt: str, challenge: str) -> str:
@@ -77,8 +107,9 @@ def _rect(v):
 
 
 def source_plan(layout: dict, state: dict) -> dict:
-    """Ekrano ir kameros vieta dabartinei scenai (taip pat kaip engine.js gameRect / camRect).
-    -> {SCREEN: (stačiakampis | None, įjungtas), CAMERA: (stačiakampis, įjungtas)}"""
+    """Vaizdo šaltinių ir kameros vieta dabartinei scenai (taip pat kaip engine.js gameRect / camRect).
+    -> {UI | GAME | SCREEN | CAMERA: (stačiakampis | None, įjungtas)}
+    UI - Starting soon / BRB žaidimo rėme; GAME - Live per visą ekraną; SCREEN (senas) - abu atvejai."""
     scene = state.get("scene")
     if scene not in SCENES:
         scene = "starting"
@@ -86,13 +117,13 @@ def source_plan(layout: dict, state: dict) -> dict:
     over = (state.get("layout") or {}).get(scene) if isinstance(state.get("layout"), dict) else None
     over = over if isinstance(over, dict) else {}
     g = over.get("game") if isinstance(over.get("game"), dict) else {}
+    ui = game = (None, False)
     if scene == "live":
-        screen = ((0, 0, cw, ch), True)
+        game = ((0, 0, cw, ch), True)
     elif scene in ("starting", "brb"):
         r = _rect(g.get("rect")) or game_rect(layout, scene) or DEFAULT_GAME
-        screen = (tuple(r), not g.get("hidden"))
-    else:
-        screen = (None, False)
+        ui = (tuple(r), not g.get("hidden"))
+    screen = game if scene == "live" else ui
     cam = state.get("camera") if isinstance(state.get("camera"), dict) else {}
     o = over.get("cam") if isinstance(over.get("cam"), dict) else {}
     if o.get("hidden") is not None:
@@ -100,7 +131,8 @@ def source_plan(layout: dict, state: dict) -> dict:
     else:
         hidden = scene in ("intro", "outro") or cam.get("show") is False
     r = _rect(o.get("rect")) or camera_rect(layout, cam)
-    return {SCREEN: screen, CAMERA: (tuple(r), cam.get("source", "lth") == "obs" and not hidden)}
+    return {UI: ui, GAME: game, SCREEN: screen,
+            CAMERA: (tuple(r), cam.get("source", "lth") == "obs" and not hidden)}
 
 
 def rect_transform(rect, canvas_in, canvas_out) -> dict:
@@ -207,7 +239,8 @@ class ObsConnection:
 
     # ---- scenos paruošimas ----
     def setup_stream(self, base_url: str, layout: dict, state: dict, windows: bool | None = None) -> dict:
-        """Scena „LTH Stream“: ekranas apačioje, (OBS kamera), LTH grafika viršuje; ji tampa programos scena."""
+        """Scena „LTH Stream“: iRacing UI ir žaidimas apačioje, (OBS kamera), LTH grafika viršuje;
+        ji tampa programos scena. Senas „LTH Screen“ išjungiamas (neištrinamas)."""
         ver = self.request("GetVersion")
         if windows is None:
             plat = str(ver.get("platform") or "").lower()
@@ -224,15 +257,23 @@ class ObsConnection:
                 raise ObsError(f"A source named \"{sname}\" already exists")
             self.request("CreateScene", {"sceneName": sname})
             report["created"].append(sname)
-        items = {it.get("sourceName"): it.get("sceneItemId")
-                 for it in self.request("GetSceneItemList", {"sceneName": sname}).get("sceneItems", [])}
+        listed = self.request("GetSceneItemList", {"sceneName": sname}).get("sceneItems", [])
+        items = {it.get("sourceName"): it.get("sceneItemId") for it in listed}
         where = source_plan(layout, state)
         plan = []  # (vardas, rūšis, nustatymai, transformacija, įjungtas) - iš apačios į viršų
-        rect, on = where[SCREEN]
-        if windows or SCREEN in inputs:
-            plan.append((SCREEN, "monitor_capture", {}, rect_transform(rect or full, canvas_in, canvas_out), on))
-        else:
-            report["notes"].append(f"Add your screen as a source named \"{SCREEN}\".")
+        how = {UI: "a window capture of the iRacing UI", GAME: "a game capture of iRacing"}
+        for name, (kind, settings) in capture_settings().items():
+            rect, on = where[name]
+            if windows or name in inputs:
+                plan.append((name, kind, settings, rect_transform(rect or full, canvas_in, canvas_out), on))
+            else:
+                report["notes"].append(f"Add {how[name]} named \"{name}\".")
+        old = next((it for it in listed if it.get("sourceName") == SCREEN), None)
+        if old is not None and any(p[0] in CAPTURES for p in plan):  # migracija: senas ekranas lieka, bet išjungtas
+            if old.get("sceneItemEnabled", True):
+                report["notes"].append(f"Turned off the old \"{SCREEN}\".")
+            self.request("SetSceneItemEnabled", {"sceneName": sname, "sceneItemId": old.get("sceneItemId"),
+                                                 "sceneItemEnabled": False})
         cam_obs = (state.get("camera") or {}).get("source", "lth") == "obs"
         if cam_obs:
             rect, on = where[CAMERA]
@@ -269,27 +310,30 @@ class ObsConnection:
                 report["created"].append(name)
             self.request("SetSceneItemTransform", {"sceneName": sname, "sceneItemId": ids[name],
                                                    "sceneItemTransform": tr})
-        # tvarka: ekranas apačioje, kamera virš žmogaus šaltinių, grafika - viršuje
+        # tvarka: vaizdo šaltiniai apačioje (UI, po juo žaidimas), kamera virš žmogaus šaltinių, grafika - viršuje
         n = len(self.request("GetSceneItemList", {"sceneName": sname}).get("sceneItems", []))
         for name, *_ in plan:
             self.request("SetSceneItemIndex", {"sceneName": sname, "sceneItemId": ids[name],
-                                               "sceneItemIndex": 0 if name == SCREEN else n - 1})
+                                               "sceneItemIndex": 0 if name in CAPTURES else n - 1})
         self.request("SetCurrentProgramScene", {"sceneName": sname})
         return report
 
     def sync_sources(self, layout: dict, state: dict) -> int:
-        """Ekranas ir kamera „LTH Stream“ scenoje pagal dabartinę sceną. Nieko nekuria. -> kiek pakeista."""
+        """Vaizdo šaltiniai ir kamera „LTH Stream“ scenoje pagal dabartinę sceną. Nieko nekuria.
+        Senas „LTH Screen“ laikomas išjungtas, jei scenoje jau yra nauji šaltiniai. -> kiek pakeista."""
         try:
             listed = self.request("GetSceneItemList", {"sceneName": STREAM_SCENE}).get("sceneItems", [])
         except ObsError:
             return 0  # scenos dar nėra
         mine = [(it.get("sourceName"), it.get("sceneItemId")) for it in listed
-                if it.get("sourceName") in (SCREEN, CAMERA)]
+                if it.get("sourceName") in (UI, GAME, SCREEN, CAMERA)]
         if not mine:
             return 0
         canvas_out = self.canvas()
         canvas_in = tuple((layout.get("canvas") or CANVAS)[:2])
         where = source_plan(layout, state)
+        if any(name in CAPTURES for name, _ in mine):
+            where[SCREEN] = (None, False)  # migruota: senas ekranas lieka išjungtas
         for name, iid in mine:
             rect, on = where[name]
             if rect is not None:

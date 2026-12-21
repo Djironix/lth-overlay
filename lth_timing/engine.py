@@ -46,6 +46,7 @@ from .weather import WeatherTracker
 POINT_SPACING_M = 50.0
 HISTORY_LAPS = 4
 STALE_AFTER_S = 0.25
+OFF_MIN_S = 0.8  # tiek ilgai už trasos, kad lentelėse rodytume OFF
 MAX_EXTRAPOLATE_S = 3.0
 # Packet loss / lag: iRacing pozicija sustingsta, po to šoka pirmyn arba atgal („rubber band“). Rodoma pozicija
 # nešokinėja: skirtumas tarp spėtos ir naujos pozicijos išlyginamas per ~SMOOTH_TAU_S. Didesni šuoliai
@@ -213,6 +214,8 @@ class TimingEngine:
         self.in_world = np.zeros(n, dtype=bool)
         self.on_pit = np.zeros(n, dtype=bool)
         self.surface = np.full(n, SURF_NOT_IN_WORLD, dtype=np.int64)
+        # „OFF“ tik kai iRacing laiko mašiną už trasos ilgiau nei OFF_MIN_S (bordiūras / trumpas pervažiavimas - ne)
+        self.off_since = np.full(n, np.nan)
         self.pit_stops = np.zeros(n, dtype=np.int64)
         self.pit_exit_lap = np.full(n, -1, dtype=np.int64)
         # iRacing nuresetina CarIdxBestLapTime / LastLapTime / LapCompleted, kai mašina grįžta į garažą
@@ -306,6 +309,9 @@ class TimingEngine:
         if surface is None:
             surface = np.where(pct >= 0, 3, -1)
         self.surface[:] = surface
+        is_off = self.surface == SURF_OFF_TRACK
+        self.off_since[~is_off] = np.nan
+        self.off_since[is_off & np.isnan(self.off_since)] = t
         on_pit = f.CarIdxOnPitRoad
         if on_pit is not None:
             exited = self.on_pit & ~on_pit
@@ -789,7 +795,8 @@ class TimingEngine:
                 r.status = "garage" if self.known[c] or surf == SURF_NOT_IN_WORLD else "out"
             elif self.on_pit[c]:
                 r.status = "pit"
-            elif surf == SURF_OFF_TRACK:
+            elif surf == SURF_OFF_TRACK and np.isfinite(self.off_since[c]) and \
+                    self._prev_proc_t - self.off_since[c] >= OFF_MIN_S:
                 r.status = "off"
             else:
                 r.status = "track"
