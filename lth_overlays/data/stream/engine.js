@@ -126,12 +126,12 @@
   const SL_URL = /^https:\/\/([a-z0-9-]+\.)*streamlabs\.com\//i;
   // a real widget link: streamlabs.com/.../alert-box/... or .../chat-box/... ending in the long widget token
   // (not the dashboard or a help page - those show Streamlabs' "Page not found" on stream)
-  function slWidget(url, kind) {
-    url = String(url || "").trim();
-    if (!SL_URL.test(url) || /\/dashboard/i.test(url)) return false;
-    const path = url.replace(/^https:\/\/[^/]+/i, "").split(/[?#]/)[0];
-    return path.includes(kind) && /\/[A-Za-z0-9_-]{16,}\/?$/.test(path);
-  }
+  const SL_RE = {
+    "alert-box": /^https:\/\/(?:www\.|beta\.)?streamlabs\.com\/(?:alert-box\/v\d+|widgets\/frame\/alertbox)\/[A-Za-z0-9_-]{8,512}\/?(?:[?#].*)?$/i,
+    "chat-box": /^https:\/\/(?:www\.|beta\.)?streamlabs\.com\/(?:widgets\/)?chat-box(?:\/v\d+)?\/[A-Za-z0-9_-]{8,512}\/?(?:[?#].*)?$/i,
+  };
+  function slWidget(url, kind) { return SL_RE[kind].test(String(url || "").trim()); }
+
   const APP = /\/stream\/\w+/.test(location.pathname);  // served by the app (not the demo folder)
   function chatRect() {
     if (isHidden("chat", true) && !editing) return null;
@@ -348,7 +348,7 @@
   function syncCamera(visible) {
     camVisible = visible;
     const c = state.camera || {};
-    const want = visible && c.source === "lth" && !PREVIEW && !(document.hidden && !IN_OBS);
+    const want = visible && c.source === "lth" && !PREVIEW && !window.LTH_NO_CAM && !(document.hidden && !IN_OBS);
     const v = camVideoEl();
     v.style.transform = c.mirror ? "scaleX(-1)" : "";
     camSlotErr();

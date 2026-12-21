@@ -112,6 +112,30 @@ def public_state(state: dict) -> dict:
     return out
 
 
+_SL_RE = {
+    "alert-box": r"^https://(?:www\.|beta\.)?streamlabs\.com/(?:alert-box/v\d+|widgets/frame/alertbox)/[A-Za-z0-9_-]{8,512}/?(?:[?#].*)?$",
+    "chat-box": r"^https://(?:www\.|beta\.)?streamlabs\.com/(?:widgets/)?chat-box(?:/v\d+)?/[A-Za-z0-9_-]{8,512}/?(?:[?#].*)?$",
+}
+
+
+def clean_widget_url(url: str) -> str:
+    """Įklijuota nuoroda: be tarpų / kabučių, http -> https, twitchalerts.com -> streamlabs.com. Žetono raidžių nekeičiam."""
+    import re
+    u = (url or "").strip().strip("\"'").strip()
+    u = re.sub(r"^http://", "https://", u, flags=re.I)
+    return re.sub(r"^https://(www\.)?twitchalerts\.com/", "https://streamlabs.com/", u, flags=re.I)
+
+
+def widget_problem(url: str, kind: str) -> str:
+    """Streamlabs valdiklio nuoroda (kaip engine.js slWidget). "" - tinka arba tuščia; kitaip - ką pasakyti."""
+    import re
+    url = clean_widget_url(url)
+    if not url or re.match(_SL_RE[kind], url, re.I):
+        return ""
+    what = "Alert Box" if kind == "alert-box" else "Chat Box"
+    return f"Not a {what} link. In Streamlabs open {what} and press Click to copy Widget URL."
+
+
 # ---------------------------------------------------------------- failai
 def load_layout(path: str | None = None) -> dict:
     path = path or os.path.join(DATA_DIR, "layout.json")
@@ -596,6 +620,8 @@ class StreamPackage(QObject):
 
     def set(self, path: str, value) -> bool:
         """Vienas laukas (taškais atskirtas kelias). Nepasikeitė - nieko nedaro."""
+        if path in ("streamlabs.alert_url", "streamlabs.chat_url") and isinstance(value, str):
+            value = clean_widget_url(value)
         keys = path.split(".")
         d = self.state
         for k in keys[:-1]:
@@ -656,6 +682,7 @@ class StreamPackage(QObject):
         for k, v in new.items():
             v = copy.deepcopy(v)
             if k == "streamlabs":
+                v = {f: clean_widget_url(x) if f in ("alert_url", "chat_url") else x for f, x in v.items()}
                 v = {**(st.get("streamlabs") or {}), **v}
             elif k == "brand":
                 cur = str((st.get("brand") or {}).get("logo") or "")

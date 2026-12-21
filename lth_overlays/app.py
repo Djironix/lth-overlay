@@ -1015,7 +1015,7 @@ def render_screenshot(oapp: OverlayApp, path: str, sim_seconds: float = 300):
 # ---- kelios kopijos (seni aplankai Downloads ir pan.) ----
 def fix_autostart(exe: str | None) -> bool:
     """Run įrašas rodo į seną kopiją (pvz. 0.4.0 aplanką) - perrašom į šią. Į naujesnę ar tokią pačią - neliečiam."""
-    if not exe:
+    if not exe or win32.is_packaged():
         return False
     target = win32.autostart_target()
     if not target or _same_path(target, exe):
@@ -1080,8 +1080,16 @@ def older_copies() -> list:
     inst = read_instance()
     out = []
     for pid, root in win32.lth_processes():
-        if inst.get("pid") == pid:
+        if "\\windowsapps\\" in root.lower():  # Microsoft Store kopija - ne mūsų reikalas
+            continue
+        if inst.get("pid") == pid and _same_path(str(inst.get("root") or ""), root):
             ver, polite = str(inst.get("version") or "0"), True
+        elif not _same_path(root, own_root()):
+            # kitas aplankas: versija iš disko (dar tik startuoja arba senesnė nei 0.8.3)
+            disk = install_version(root)
+            if disk is not None and _vers(disk) >= _vers(VERSION):
+                continue
+            ver, polite = None, False
         else:
             ver, polite = None, False
         if ver is not None and _vers(ver) >= _vers(VERSION):
@@ -1101,10 +1109,12 @@ def take_over(single):
         if polite:
             win32.request_quit(pid)
     lock = None
-    for _ in range(20):  # 0.8.3+ užsidaro pats (iki 5 s)
-        if not any(p for p, *_ in old if p in {q for q, _ in win32.lth_processes()}):
-            break
-        time.sleep(0.25)
+    if any(polite for *_, polite in old):
+        for _ in range(20):  # 0.8.3+ užsidaro pats (iki 5 s)
+            alive = {q for q, _ in win32.lth_processes()}
+            if not any(p in alive for p, *_ in old):
+                break
+            time.sleep(0.25)
     alive = {q for q, _ in win32.lth_processes()}
     for pid, *_ in old:
         if pid in alive:
@@ -1161,6 +1171,7 @@ def main(argv=None):
                     QMessageBox.information(None, "LTH Overlays",
                                             "LTH Overlays is already running (icon next to the clock).")
             return 0
+        write_instance()  # iškart: kita kopija, paleista kol ši kraunasi, žinos versiją ir jos neuždarys
 
     _install_excepthook()
     config = Config(args.config)

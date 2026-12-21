@@ -37,11 +37,11 @@ header .seg button{min-height:32px;padding:5px 12px}
   <div class="seg mode" id="mode" role="group" aria-label="Mode"><button data-m="live" class="on" title="What's on air, chat and events">Live</button><button data-m="edit" title="Change the screens">Edit</button></div>
 </header>
 <style>
-.app{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:10px;padding:10px;width:100%;max-width:2000px;margin:0 auto;
+.app{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:10px;padding:10px;width:100%;margin:0 auto;
   flex:1;min-height:0}
 @media(max-width:1300px){.app{grid-template-columns:minmax(0,1fr) 360px}}
 @media(min-width:1700px){.app{grid-template-columns:minmax(0,1fr) 420px}}
-.stage{background:var(--p);border:1px solid var(--line);border-radius:10px;padding:10px;display:flex;flex-direction:column;justify-content:center;min-height:0;container-type:inline-size}
+.stage{background:var(--p);border:1px solid var(--line);border-radius:10px;padding:10px;display:flex;flex-direction:column;justify-content:flex-start;min-height:0;container-type:inline-size}
 /* the screen takes the room left above the element buttons and stays 16:9 */
 .scwrap{flex:1 1 auto;min-height:0;max-height:calc(100cqw * 9 / 16);container-type:size;display:flex;align-items:flex-start;justify-content:center}
 .screen{position:relative;width:min(100cqw,100cqh*16/9);aspect-ratio:16/9;overflow:hidden;border-radius:6px;background:#000;flex:none}
@@ -78,6 +78,11 @@ body.live #scenes button.on::before{content:"";display:inline-block;width:8px;he
   .scwrap{flex:none;height:auto;max-height:none;container-type:normal}
   .screen{width:100%}
   aside{height:min(70vh,640px)}
+}
+@media(max-aspect-ratio:1/1) and (min-height:1200px){
+  body{display:flex;min-height:100vh}
+  .app{flex:1 0 auto;grid-template-rows:auto minmax(420px,1fr)}
+  aside{height:auto;min-height:420px}
   body.live .livebar{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
   header{position:sticky;top:0}
 }
@@ -276,7 +281,11 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     fn(S); api.replace(S); save(); layers();
   }
   function buttons() { $("undo").disabled = !undo.length; $("redo").disabled = !redo.length; }
-  function restore(json) { S = JSON.parse(json); sel = api.selected; api.replace(S); save(); buttons(); renderAll(); }
+  function restore(json) {  // undo / redo change the design, never what's on air right now
+    const keep = {scene: S.scene, countdown: S.countdown};
+    S = Object.assign(JSON.parse(json), keep); sel = api.selected; api.replace(S); save(); buttons(); renderAll();
+  }
+  function liveSet(fn) { if (!S) return; fn(S); if (api) api.replace(S); save(); }  // on-air changes: no undo step
   function doUndo() { if (!undo.length || !api) return; redo.push(JSON.stringify(S)); restore(undo.pop()); }
   function doRedo() { if (!redo.length || !api) return; undo.push(JSON.stringify(S)); restore(redo.pop()); }
   const scene = () => view;
@@ -337,7 +346,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
   }
   $("scenes").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b || !api) return;
-    if (mode === "live") { if (S.scene !== b.dataset.k) change((s) => { s.scene = b.dataset.k; }); sceneTabs(); return; }  // on air now
+    if (mode === "live") { if (S.scene !== b.dataset.k) liveSet((s) => { s.scene = b.dataset.k; }); sceneTabs(); return; }  // on air now
     view = b.dataset.k; sel = null;
     if (!APP) { S.scene = view; save(); }  // in the app the on-air screen is switched from the Stream tab
     api.setScene(view, !editing); sceneTabs(); layers(); paneEl(); if (pane === "me") paneMe();
@@ -356,6 +365,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     mode = m === "live" && APP ? "live" : "edit";
     document.body.classList.toggle("live", mode === "live");
     $("mode").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.m === mode));
+    try { fr.contentWindow.LTH_NO_CAM = mode === "live"; } catch (e) { /* not loaded yet */ }
     if (mode === "live") {
       if (!pv.getAttribute("src")) pv.src = "program?preview=1";
       setEditing(false); fit(); feed();
@@ -365,28 +375,31 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
       if (S) { view = S.scene && SCENES.some(([k]) => k === S.scene) ? S.scene : view; if (api) api.setScene(view, false); }
       setEditing(true);
     }
-    sceneTabs();
+    if (api && S) api.replace(S);  // the editor drops / takes the camera
+    sceneTabs(); tickCd();
   }
   const ago = (t) => { const s = Math.max(0, Date.now() / 1000 - t); return s < 60 ? "now" : s < 3600 ? Math.floor(s / 60) + "m" : Math.floor(s / 3600) + "h"; };
   const who = (d) => d ? `<b>${esc(d.name)}</b><u>${esc(d.amount || "")}</u>` : "<b>–</b><u></u>";
   const one = (v) => `<b>${v ? esc(v) : "–"}</b><u></u>`;
   function tiles(j) {
-    const end = +((S && S.countdown && S.countdown.end_ms) || 0), left = Math.max(0, end - Date.now());
-    const cd = end && left ? `${Math.floor(left / 60000)}:${String(Math.floor(left / 1000) % 60).padStart(2, "0")}` : "–";
     $("livebar").innerHTML =
       `<div class="tile${j.live ? " on" : ""}"><i>${j.live ? "Live" : "Offline"}</i><b>${j.viewers == null ? "–" : esc(j.viewers)}</b><u style="color:var(--dim)">viewers</u></div>` +
       `<div class="tile"><i>Last donation</i>${who(j.last_donation)}</div>` +
       `<div class="tile"><i>Top donor</i>${who(j.top_donor)}</div>` +
       `<div class="tile"><i>Last follow</i>${one(j.last_follow)}</div>` +
       `<div class="tile"><i>Last sub</i>${one(j.last_sub)}</div>`;
-    const html = `<i>Countdown</i><b>${cd}</b>${[2, 5, 10].map((m) => `<button data-m="${m}" title="${m} minutes">${m}</button>`).join("")}<button data-m="0">Off</button>`;
-    if ($("cd").innerHTML !== html) $("cd").innerHTML = html;
   }
-  setInterval(() => { if (mode === "live" && lastFeed) tiles(lastFeed); }, 1000);  // countdown ticks
+  $("cd").innerHTML = `<i>Countdown</i><b id="cdt">–</b>${[2, 5, 10].map((m) => `<button data-m="${m}" title="${m} minutes">${m}</button>`).join("")}<button data-m="0">Off</button>`;
+  function tickCd() {
+    const end = +((S && S.countdown && S.countdown.end_ms) || 0), left = Math.max(0, end - Date.now());
+    $("cdt").textContent = end && left ? `${Math.floor(left / 60000)}:${String(Math.floor(left / 1000) % 60).padStart(2, "0")}` : "–";
+  }
+  setInterval(() => { if (mode === "live") tickCd(); }, 500);
   $("cd").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b || !S) return;
     const m = +b.dataset.m;
-    change((s) => { s.countdown = {end_ms: m ? Date.now() + m * 60000 : 0}; });
+    liveSet((s) => { s.countdown = {end_ms: m ? Date.now() + m * 60000 : 0}; });
+    tickCd();
   });
   function chat(c) {
     const box = $("chat");
@@ -424,6 +437,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
   $("redo").addEventListener("click", doRedo);
   document.addEventListener("keydown", (e) => {
     if (e.target.matches("input,select,textarea")) return;
+    if (mode === "live") return;
     if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)) { e.preventDefault(); (e.key.toLowerCase() === "y" || e.shiftKey ? doRedo : doUndo)(); }
   });
   function layers() {
@@ -659,7 +673,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     const slCheck = () => {
       const chk = (id, kind, what) => {
         const v = $(id).value.trim(), el = $(id + "-e");
-        el.textContent = v && !api.slWidget(v, kind) ? `Not a ${what} link. In Streamlabs open ${what}, then copy the Widget URL at the top.` : "";
+        el.textContent = v && !api.slWidget(v.replace(/^["']|["']$/g, "").replace(/^http:/i, "https:"), kind) ? `Not a ${what} link. In Streamlabs open ${what} and press Click to copy Widget URL.` : "";
       };
       chk("c-alert", "alert-box", "Alert Box"); chk("c-chat", "chat-box", "Chat Box");
     };

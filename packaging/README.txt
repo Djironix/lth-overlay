@@ -1,4 +1,4 @@
-LTH Overlays 0.8.4
+LTH Overlays 0.8.5
 ==================
 
 In-house iRacing overlays for the LTH community. 35 widgets, all set up from one Control
@@ -7,6 +7,14 @@ Sectors, Session, Race engineer, Flags, Radar, Overtake alert, Rejoin indicator,
 Pit helper, Pit commands, Pit window, Incidents, Stint, Formation, Radio, Fuel, Dash,
 Inputs, G-force, Tyres, Car setting changes, Engine warnings, Track map, Flat track map,
 Weather, Rain Master, Garage cover, Stream chat, Connection and Performance.
+
+New in 0.8.5
+------------
+- Studio Live: undo no longer changes what's on air; countdown buttons always react.
+- Studio Live keeps the camera free for OBS (the editor uses it only in Edit).
+- Streamlabs links: exact check in Stream > Settings and in the Studio, with a hint what to copy.
+- Fixed: a second start while LTH Overlays was still loading could close the first one.
+- Studio fills big screens; tall screens use the whole height.
 
 New in 0.8.4
 ------------

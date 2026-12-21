@@ -21,7 +21,7 @@ from ..obs import STREAM_SCENES, STREAM_TITLES
 from ..registry import WIDGETS
 from .. import webview
 from ..streampkg import _LOGO_RE, BAR_ITEMS, LOGO_MAX, MEDIA_DEFAULTS, MEDIA_MAX, UploadError, default_logo, load_themes
-from ..streampkg import thumb_path
+from ..streampkg import thumb_path, widget_problem
 from .components import (Card, ColorButton, Combo, FlowGrid, NumberField, Pill, Segmented, SettingRow, SliderField,
                          Toggle, button, clear_layout, divider, hbox, label)
 from .pages import Page
@@ -441,18 +441,29 @@ class StreamSettings(Page):
                                   width=None)
         self.e_token = self._line("streamlabs.socket_token", "Settings > API Settings > API Tokens", secret=True,
                                   width=None)
+        self.alert_err = label("", None, wrap=True)
+        self.alert_err.setStyleSheet("color: #ff8a7a;")
+        self.alert_err.setVisible(False)
         for title, e in (("Alert Box URL", self.e_alert), ("Socket API token", self.e_token)):
             col = QVBoxLayout()
             col.setSpacing(6)
             col.addWidget(label(title))
             col.addWidget(self._with_eye(e))
+            if e is self.e_alert:
+                col.addWidget(self.alert_err)
             sl.add(col)
         self.e_chat = self._line("streamlabs.chat_url", "https://streamlabs.com/widgets/chat-box/...", width=None)
         col = QVBoxLayout()
         col.setSpacing(6)
         col.addWidget(label("Chat box URL"))
         col.addWidget(self.e_chat)
+        self.chat_err = label("", None, wrap=True)
+        self.chat_err.setStyleSheet("color: #ff8a7a;")
+        self.chat_err.setVisible(False)
+        col.addWidget(self.chat_err)
         col.addWidget(label("Empty: uses the Stream chat widget", "faint"))
+        for e, lab, kind in ((self.e_alert, self.alert_err, "alert-box"), (self.e_chat, self.chat_err, "chat-box")):
+            e.textChanged.connect(lambda t, lab=lab, kind=kind: self._widget_hint(lab, t, kind))
         sl.add(col)
         b_sl = button("Open Streamlabs API settings", "ghost", "chevron_right")
         b_sl.clicked.connect(lambda: QDesktopServices.openUrl(
@@ -544,6 +555,12 @@ class StreamSettings(Page):
         e.editingFinished.connect(lambda p=path: self._flush(p))
         e._path = path
         return e
+
+    @staticmethod
+    def _widget_hint(lab, text, kind):
+        msg = widget_problem(text, kind)
+        lab.setText(msg)
+        lab.setVisible(bool(msg))
 
     def _with_eye(self, edit):
         b = QPushButton()
@@ -1249,6 +1266,9 @@ class StreamPage(QWidget):
             return
         if self.view is not None or not webview.available():
             self.fallback.setVisible(self.view is None)
+            if self.view is None and not webview.available() and not self.engine_row.isVisible():
+                self.fallback_msg.setText("Studio isn't available in this build.")
+                self.fallback_msg.setVisible(True)
             return
         self._making = True
         try:
@@ -1263,7 +1283,10 @@ class StreamPage(QWidget):
             self.fallback.setVisible(True)
             return
         view = webview.make_view(self.studio, self.ctx.obs.studio_url(), camera=True)
-        if view is None:  # WebEngine neįsikėlė - lieka naršyklė
+        if view is None:  # WebEngine neįsikėlė
+            self.fallback_msg.setText("Studio could not start. Restart LTH Overlays; if it keeps happening, "
+                                      "download the full package again.")
+            self.fallback_msg.setVisible(True)
             self.fallback.setVisible(True)
             return
         self.view = view

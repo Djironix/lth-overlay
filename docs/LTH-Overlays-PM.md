@@ -1,6 +1,6 @@
 # LTH Overlays — produkto ir darbų planas (handoff)
 
-Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.4** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
+Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.5** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
 
 ---
 
@@ -27,6 +27,14 @@ Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.4** · Toliau: Windows pati
    - Antivirusams draugiškai: jokio PyInstaller one-file, UPX, klaviatūros hook'ų, admin teisių ar kodo atsisiuntimo.
 
 ---
+
+## v0.8.5 — patikros pataisymai (2026-12-21)
+- Studio: undo/redo nekeičia scene/countdown (eteris); Live pakeitimai be undo žingsnio; Ctrl+Z Live režime ignoruojamas;
+  countdown mygtukai kuriami vieną kartą; redaktoriaus kamera Live režime išjungta (LTH_NO_CAM), kad OBS turėtų kamerą.
+- Streamlabs: tikslūs šablonai (alert-box/vN/<žetonas>, widgets/frame/alertbox, (widgets/)chat-box(/vN)/<žetonas>),
+  `clean_widget_url` (tarpai, kabutės, http->https, twitchalerts.com). Klaidos tekstas ir Settings laukuose.
+- Kopijos: instance.json rašomas iškart gavus mutex; kito aplanko procesas be įrašo tikrinamas pagal disko versiją;
+  Store (WindowsApps) neliečiamas; pid tikrinamas kartu su aplanku; laukiama tik jei kas nors uždaromas tvarkingai.
 
 ## v0.8.4 — Studio tik programoje, kamera (2026-12-21)
 - /stream/studio reikalauja `?k=<ObsServer.studio_key>` (naujas kiekvieną paleidimą) - naršyklei 403. Nebėra

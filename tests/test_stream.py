@@ -2045,3 +2045,25 @@ def test_stream_page_offers_studio_engine(oapp, qapp, monkeypatch):
     monkeypatch.setattr(U, "runtime_id", lambda: "")
     page._engine_refresh()
     assert not page.engine_row.isVisibleTo(page)
+
+
+def test_streamlabs_widget_links():
+    from lth_overlays.streampkg import clean_widget_url, widget_problem
+    tok, long_tok = "0A1B2C3D4E5F60718293", "AB" * 125
+    for u in (f"https://streamlabs.com/alert-box/v3/{tok}", f"https://streamlabs.com/alert-box/v3/{long_tok}",
+              f"https://streamlabs.com/alert-box/v3/{tok}?follows=1&donations=1&mute=1",
+              f"https://www.streamlabs.com/widgets/frame/alertbox/{tok}", f" http://streamlabs.com/alert-box/v3/{tok} ",
+              f'"https://twitchalerts.com/alert-box/v3/{tok}"'):
+        assert widget_problem(u, "alert-box") == "", u
+    for u in (f"https://streamlabs.com/widgets/chat-box/v1/{tok}", f"https://streamlabs.com/chat-box/v1/{tok}",
+              f"https://streamlabs.com/widgets/chat-box/{tok}"):
+        assert widget_problem(u, "chat-box") == "", u
+    for u, kind in (("https://streamlabs.com/dashboard#/alertbox", "alert-box"),
+                    ("https://streamlabs.com/widgets/alert-box", "alert-box"),
+                    ("https://streamlabs.com/alert-box/v3/••••••••••", "alert-box"),
+                    (f"https://streamlabs.com/widgets/chat-box/v1/{tok}", "alert-box"),
+                    (f"https://streamlabs.com/alert-box/v3/{tok}", "chat-box"),
+                    (f"https://evil.example/alert-box/v3/{tok}", "alert-box")):
+        assert widget_problem(u, kind).startswith("Not a"), u
+    assert clean_widget_url(f" 'http://streamlabs.com/alert-box/v3/{tok}?A=1' ") == \
+        f"https://streamlabs.com/alert-box/v3/{tok}?A=1"  # žetono / užklausos raidės nekeičiamos
