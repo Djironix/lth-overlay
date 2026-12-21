@@ -64,10 +64,61 @@ def check_release(rep: str) -> dict | None:
     assets = {a.get("name", ""): a.get("browser_download_url", "") for a in data.get("assets") or []}
     zip_name = f"LTH-Overlays-{ver}-update.zip"
     body = str(data.get("body") or "")
-    m = re.search(r"runtime:\s*([A-Za-z0-9_.-]+)", body)
+    # runtime-base: nuo 0.8.2 (WebEngine - atskiras priedas); runtime: - senesni išleidimai
+    m = re.search(r"runtime-base:[ \t]*([A-Za-z0-9_.-]+)", body) or re.search(r"runtime:[ \t]*([A-Za-z0-9_.-]+)", body)
+    web = f"LTH-Overlays-webengine-{base_runtime(runtime_id())}.zip"
     return {"version": ver, "notes": body.strip(), "page": data.get("html_url") or f"https://github.com/{rep}/releases",
             "zip_url": assets.get(zip_name), "sha_url": assets.get(zip_name + ".sha256"),
-            "full_url": assets.get(f"LTH-Overlays-{ver}-win64.zip"), "runtime": m.group(1) if m else ""}
+            "full_url": assets.get(f"LTH-Overlays-{ver}-win64.zip"), "runtime": m.group(1) if m else "",
+            "web_url": assets.get(web), "web_sha_url": assets.get(web + ".sha256"),
+            "web_size": next((int(a.get("size") or 0) for a in data.get("assets") or [] if a.get("name") == web), 0)}
+
+
+def base_runtime(rid: str) -> str:
+    """0.8.1 pilni paketai turėjo -web žymę; Qt WebEngine dabar - atskiras priedas, todėl ji nesvarbi."""
+    return rid[:-4] if rid.endswith("-web") else rid
+
+
+def _fetch_verified(url: str, sha_url: str, path: str, progress) -> str:
+    """Parsiunčia failą ir patikrina SHA-256 (iš .sha256 failo). Grąžina sha."""
+    with _get(sha_url) as r:
+        sha = r.read().decode("utf-8", "replace").split()[0].strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", sha):
+        raise ValueError("bad checksum file")
+    h = hashlib.sha256()
+    with _get(url, timeout=60) as r, open(path + ".part", "wb") as out:
+        total = int(r.headers.get("Content-Length") or 0)
+        done = 0
+        while True:
+            chunk = r.read(1 << 16)
+            if not chunk:
+                break
+            out.write(chunk)
+            h.update(chunk)
+            done += len(chunk)
+            if total:
+                progress(done / total)
+    if h.hexdigest() != sha:
+        os.remove(path + ".part")
+        raise ValueError("the download is damaged (checksum mismatch)")
+    os.replace(path + ".part", path)
+    return sha
+
+
+def _write_pending(folder: str, extra: dict):
+    """pending.json papildomas (programos atnaujinimas ir Studio variklis gali laukti kartu)."""
+    path = os.path.join(folder, "pending.json")
+    data = {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    data.update(extra)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(data, fh)
 
 
 class Updater:
@@ -84,6 +135,10 @@ class Updater:
         self._result = None  # iš gijos: ("check"|"download", ok, duomenys)
         self._thread = None
         self._started = time.monotonic()
+        self.engine_state = "idle"  # Studio variklis: idle, downloading, ready, error
+        self.engine_progress = 0.0
+        self.engine_error = ""
+        self._eresult = None
 
     # ---- ar galima ----
     def enabled(self) -> bool:
@@ -98,6 +153,10 @@ class Updater:
 
     # ---- kviečiama iš UI laikmačio (~1 s) ----
     def tick(self):
+        if self._eresult is not None:
+            kind, ok, data = self._eresult
+            self._eresult = None
+            self._finish(kind, ok, data)
         if self._result is not None:
             kind, ok, data = self._result
             self._result = None
@@ -137,7 +196,7 @@ class Updater:
         """Naujai versijai reikia kito Python / Qt rinkinio - tada tik pilnas zip iš GitHub."""
         if not self.info:
             return False
-        rt, mine = self.info.get("runtime") or "", runtime_id()
+        rt, mine = base_runtime(self.info.get("runtime") or ""), base_runtime(runtime_id())
         return bool(rt and mine and rt != mine) or not self.info.get("zip_url") or not self.info.get("sha_url")
 
     def download(self):
@@ -151,37 +210,53 @@ class Updater:
         def work():
             try:
                 os.makedirs(folder, exist_ok=True)
-                with _get(info["sha_url"]) as r:
-                    sha = r.read().decode("utf-8", "replace").split()[0].strip().lower()
-                if not re.fullmatch(r"[0-9a-f]{64}", sha):
-                    raise ValueError("bad checksum file")
                 path = os.path.join(folder, f"LTH-Overlays-{info['version']}-update.zip")
-                h = hashlib.sha256()
-                with _get(info["zip_url"], timeout=60) as r, open(path + ".part", "wb") as out:
-                    total = int(r.headers.get("Content-Length") or 0)
-                    done = 0
-                    while True:
-                        chunk = r.read(1 << 16)
-                        if not chunk:
-                            break
-                        out.write(chunk)
-                        h.update(chunk)
-                        done += len(chunk)
-                        if total:
-                            self.progress = done / total
-                if h.hexdigest() != sha:
-                    os.remove(path + ".part")
-                    raise ValueError("the download is damaged (checksum mismatch)")
-                os.replace(path + ".part", path)
-                with open(os.path.join(folder, "pending.json"), "w", encoding="utf-8") as fh:
-                    json.dump({"zip": path, "sha256": sha, "version": info["version"]}, fh)
+                sha = _fetch_verified(info["zip_url"], info["sha_url"], path, lambda f: setattr(self, "progress", f))
+                _write_pending(folder, {"zip": path, "sha256": sha, "version": info["version"]})
                 self._result = ("download", True, path)
             except Exception as e:  # noqa: BLE001
                 self._result = ("download", False, str(e))
         self._thread = threading.Thread(target=work, daemon=True, name="lth-update-download")
         self._thread.start()
 
+    # ---- Qt WebEngine priedas (Studio programos viduje) ----
+    def engine_missing(self) -> bool:
+        """Supakuotas diegimas be Qt WebEngine (0.8.0 ir mažu atnaujinimu atnaujinti diegimai)."""
+        from . import webview, win32
+        return bool(runtime_id()) and not win32.is_packaged() and not webview.available()
+
+    def download_engine(self):
+        """Parsiunčia Studio variklį (~100 MB) iš naujausio išleidimo ir paleidžia programą iš naujo."""
+        if self.engine_state in ("downloading", "ready") or not self.repo:
+            return
+        self.engine_state, self.engine_progress, self.engine_error = "downloading", 0.0, ""
+        folder = os.path.join(app_dir(), "updates")
+
+        def work():
+            try:
+                info = check_release(self.repo)
+                if not info or not info.get("web_url") or not info.get("web_sha_url"):
+                    raise ValueError("no Studio engine in the latest release")
+                os.makedirs(folder, exist_ok=True)
+                path = os.path.join(folder, info["web_url"].rsplit("/", 1)[-1])
+                sha = _fetch_verified(info["web_url"], info["web_sha_url"], path,
+                                      lambda f: setattr(self, "engine_progress", f))
+                _write_pending(folder, {"addon": path, "addon_sha256": sha})
+                self._eresult = ("engine", True, path)
+            except Exception as e:  # noqa: BLE001
+                self._eresult = ("engine", False, str(e))
+        threading.Thread(target=work, daemon=True, name="lth-engine-download").start()
+
     def _finish(self, kind, ok, data):
+        if kind == "engine":
+            if ok:
+                self.engine_state = "ready"
+                self.ctx.notify("Studio engine downloaded - restarting")
+                self.restart()
+            else:
+                self.engine_state, self.engine_error = "error", data
+                self.ctx.notify(f"Studio engine: {data}")
+            return
         if kind == "check":
             if not ok:
                 self.state, self.error = "error", data

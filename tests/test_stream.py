@@ -1801,7 +1801,12 @@ def _build_dist():
 
 def test_build_runtime_and_web_files(tmp_path, monkeypatch):
     bd = _build_dist()
-    assert bd.runtime_id(True) == bd.runtime_id(False) + "-web" and bd.runtime_id(False).startswith("py3.13")
+    assert bd.runtime_id().startswith("py3.13") and not bd.runtime_id().endswith("-web")
+    # 0.8.0 / 0.8.1 programos skaito tik „runtime:“ - kol bazė ta pati, jos nėra (mažas atnaujinimas visiems)
+    import re
+    assert bd.release_runtime_lines(bd.LEGACY_RUNTIME) == f"runtime-base: {bd.LEGACY_RUNTIME}\n"
+    assert not re.search(r"runtime:\s*([A-Za-z0-9_.-]+)", bd.release_runtime_lines(bd.LEGACY_RUNTIME))
+    assert "runtime: py3.14.0-qt6.13.0" in bd.release_runtime_lines("py3.14.0-qt6.13.0")
     assert bd.WEB_PACKAGES == [f"PySide6-Addons=={bd.QT}", f"PySide6-WebEngine=={bd.QT}.140"]
     assert bd.PACKAGES[0] == f"PySide6-Essentials=={bd.QT}"
     for need in ("QtWebEngineProcess.exe", "QtWebEngineWidgets.pyd", "QtQuick.pyd", "Qt6WebEngineCore.dll",
@@ -1826,11 +1831,135 @@ def test_build_runtime_and_web_files(tmp_path, monkeypatch):
     assert left == ["PySide6/Qt6Core.dll"]
 
 
-def test_old_install_gets_full_download_for_web_runtime(monkeypatch):
+def test_updates_ignore_web_suffix(monkeypatch):
     from lth_overlays import updater as U
     up = U.Updater.__new__(U.Updater)
-    up.info = {"version": "0.8.1", "runtime": "py3.13.18-qt6.12.0-web", "zip_url": "u", "sha_url": "s"}
-    monkeypatch.setattr(U, "runtime_id", lambda: "py3.13.18-qt6.12.0")  # 0.8.0 diegimas be WebEngine
-    assert up.needs_full()
-    monkeypatch.setattr(U, "runtime_id", lambda: "py3.13.18-qt6.12.0-web")
+    up.info = {"version": "0.8.2", "runtime": "py3.13.18-qt6.12.0", "zip_url": "u", "sha_url": "s"}
+    for mine in ("py3.13.18-qt6.12.0", "py3.13.18-qt6.12.0-web"):  # 0.8.0 ir 0.8.1 pilni paketai
+        monkeypatch.setattr(U, "runtime_id", lambda m=mine: m)
+        assert not up.needs_full()
+    up.info["runtime"] = "py3.13.18-qt6.12.0-web"  # 0.8.1 išleidimas
     assert not up.needs_full()
+    up.info["runtime"] = "py3.14.0-qt6.13.0"
+    assert up.needs_full()
+
+
+def test_check_release_reads_runtime_base_and_engine(monkeypatch):
+    import io
+    import json as _json
+    from lth_overlays import updater as U
+    monkeypatch.setattr(U, "runtime_id", lambda: "py3.13.18-qt6.12.0")
+    rel = {"tag_name": "v0.8.2", "html_url": "p", "body": "Notes\n\nruntime-base: py3.13.18-qt6.12.0\n",
+           "assets": [{"name": n, "browser_download_url": "https://x/" + n, "size": 7}
+                      for n in ("LTH-Overlays-0.8.2-update.zip", "LTH-Overlays-0.8.2-update.zip.sha256",
+                                "LTH-Overlays-webengine-py3.13.18-qt6.12.0.zip",
+                                "LTH-Overlays-webengine-py3.13.18-qt6.12.0.zip.sha256")]}
+
+    class R(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+    monkeypatch.setattr(U, "_get", lambda url, timeout=15.0: R(_json.dumps(rel).encode()))
+    info = U.check_release("a/b")
+    assert info["runtime"] == "py3.13.18-qt6.12.0"
+    assert info["web_url"].endswith("webengine-py3.13.18-qt6.12.0.zip") and info["web_sha_url"].endswith(".sha256")
+    assert info["web_size"] == 7
+    monkeypatch.setattr(U, "runtime_id", lambda: "py3.13.18-qt6.12.0-web")  # tas pats variklis
+    assert U.check_release("a/b")["web_url"]
+    monkeypatch.setattr(U, "runtime_id", lambda: "py3.14.0-qt6.13.0")  # kitas Qt - svetimas variklis netinka
+    assert U.check_release("a/b")["web_url"] is None
+
+
+def test_pending_keeps_update_and_engine(tmp_path):
+    from lth_overlays import updater as U
+    U._write_pending(str(tmp_path), {"zip": "z", "sha256": "a" * 64, "version": "0.8.2"})
+    U._write_pending(str(tmp_path), {"addon": "w", "addon_sha256": "b" * 64})
+    import json as _json
+    d = _json.loads((tmp_path / "pending.json").read_text())
+    assert d == {"zip": "z", "sha256": "a" * 64, "version": "0.8.2", "addon": "w", "addon_sha256": "b" * 64}
+
+
+def test_boot_installs_studio_engine(tmp_path, monkeypatch):
+    import hashlib
+    import zipfile
+    import lth_boot
+    root = tmp_path / "LTH Overlays"
+    app = root / "app"
+    app.mkdir(parents=True)
+    pys = root / "python" / "Lib" / "site-packages" / "PySide6"
+    pys.mkdir(parents=True)
+    (pys / "Qt6Core.dll").write_bytes(b"core")
+    data = tmp_path / "data"
+    monkeypatch.setattr(lth_boot, "data_dir", lambda: str(data))
+    (data / "updates").mkdir(parents=True)
+    z = data / "updates" / "LTH-Overlays-webengine-x.zip"
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("python/Lib/site-packages/PySide6/QtWebEngineWidgets.pyd", b"w")
+        zf.writestr("python/Lib/site-packages/PySide6/resources/icudtl.dat", b"i")
+        zf.writestr("python/Lib/site-packages/PySide6/../../evil.txt", b"e")  # išeina iš PySide6 - praleidžiama
+        zf.writestr("app/lth_overlays/x.py", b"a")  # ne variklio dalis - praleidžiama
+    sha = hashlib.sha256(z.read_bytes()).hexdigest()
+    (data / "updates" / "pending.json").write_text(_json_dump({"addon": str(z), "addon_sha256": sha}))
+    assert lth_boot.apply_pending(str(app)) is None  # programos versija nesikeičia
+    assert (pys / "QtWebEngineWidgets.pyd").read_bytes() == b"w"
+    assert (pys / "resources" / "icudtl.dat").read_bytes() == b"i"
+    assert (pys / "Qt6Core.dll").read_bytes() == b"core"
+    assert not (root / "python" / "Lib" / "evil.txt").exists() and not (app / "lth_overlays").exists()
+    assert not (root / "python" / "_addon").exists() and not z.exists()
+    assert not (data / "updates" / "pending.json").exists()
+    # sugadintas failas - nieko neliečia
+    (pys / "QtWebEngineWidgets.pyd").unlink()
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("python/Lib/site-packages/PySide6/QtWebEngineWidgets.pyd", b"w")
+    (data / "updates" / "pending.json").write_text(_json_dump({"addon": str(z), "addon_sha256": "0" * 64}))
+    lth_boot.apply_pending(str(app))
+    assert not (pys / "QtWebEngineWidgets.pyd").exists()
+    # be pagrindinio modulio - ne variklis
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("python/Lib/site-packages/PySide6/Qt6Other.dll", b"o")
+    assert not lth_boot.apply_addon(str(z), hashlib.sha256(z.read_bytes()).hexdigest(), str(app))
+    assert not (pys / "Qt6Other.dll").exists()
+
+
+def _json_dump(d):
+    import json as _json
+    return _json.dumps(d)
+
+
+def test_stream_page_offers_studio_engine(oapp, qapp, monkeypatch):
+    from lth_overlays import updater as U
+    from lth_overlays import webview
+    oapp.obs.cfg["port"] = _free_port()
+    monkeypatch.setattr(webview, "available", lambda: False)
+    monkeypatch.setattr(U, "runtime_id", lambda: "py3.13.18-qt6.12.0")  # supakuotas 0.8.0 diegimas
+    calls = []
+    monkeypatch.setattr(oapp.updater, "download_engine", lambda: (calls.append(1),
+                                                                  setattr(oapp.updater, "engine_state", "downloading")))
+    oapp.open_control_center()
+    cc = oapp.control
+    cc.go("stream")
+    page = cc._pages["stream"]
+    page.set_mode("studio")
+    qapp.processEvents()
+    assert page.engine_row.isVisibleTo(page) and "100 MB" in page.engine_msg.text()
+    page.b_engine.click()
+    assert calls == [1] and not page.b_engine.isEnabled()
+    oapp.updater.engine_progress = 0.42
+    page.tick(oapp.engine.latest)
+    assert page.engine_msg.text() == "Downloading… 42%"
+    oapp.updater.engine_state, oapp.updater.engine_error = "error", "HTTP 404"
+    page.tick(oapp.engine.latest)
+    assert page.b_engine.isEnabled() and page.b_engine.text() == "Retry" and "HTTP 404" in page.engine_msg.text()
+    import os
+    if os.environ.get("LTH_SHOT"):
+        oapp.updater.engine_state = "idle"
+        page.tick(oapp.engine.latest)
+        cc.resize(1280, 760)
+        qapp.processEvents()
+        cc.grab().save(os.environ["LTH_SHOT"])
+    # kūrimo aplinkoje (be runtime.txt) - nesiūloma
+    monkeypatch.setattr(U, "runtime_id", lambda: "")
+    page._engine_refresh()
+    assert not page.engine_row.isVisibleTo(page)

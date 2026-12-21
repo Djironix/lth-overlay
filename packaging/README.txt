@@ -1,4 +1,4 @@
-LTH Overlays 0.8.1
+LTH Overlays 0.8.2
 ==================
 
 In-house iRacing overlays for the LTH community. 35 widgets, all set up from one Control
@@ -8,6 +8,12 @@ Pit helper, Pit commands, Pit window, Incidents, Stint, Formation, Radio, Fuel, 
 Inputs, G-force, Tyres, Car setting changes, Engine warnings, Track map, Flat track map,
 Weather, Rain Master, Garage cover, Stream chat, Connection and Performance.
 
+New in 0.8.2
+------------
+- 0.8.0 updates to this version with the normal in-app update, no full download needed.
+- To show the Studio inside the app: Stream > Studio > Download (one time, about 100 MB).
+  The app restarts by itself. Until then the Studio opens in your browser.
+
 New in 0.8.1
 ------------
 - Studio now runs inside the app (Stream > Studio). It uses about 200 MB of memory while open.
@@ -16,7 +22,6 @@ New in 0.8.1
   (donations, superchats, follows, subs). Optional preview.
 - New installs start with a sample logo and neutral texts instead of LTH branding.
 - Settings button is now a wrench.
-- This version needs the full download once (it adds the browser engine for the Studio).
 
 New in 0.8.0
 ------------

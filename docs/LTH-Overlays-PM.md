@@ -1,6 +1,6 @@
 # LTH Overlays — produkto ir darbų planas (handoff)
 
-Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.1** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
+Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.2** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
 
 ---
 
@@ -27,6 +27,14 @@ Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.1** · Toliau: Windows pati
    - Antivirusams draugiškai: jokio PyInstaller one-file, UPX, klaviatūros hook'ų, admin teisių ar kodo atsisiuntimo.
 
 ---
+
+## v0.8.2 — 0.8.1 per atnaujinimą, Studio variklis atskirai (2026-12-21)
+- Qt WebEngine nebeįeina į runtime žymę: išleidime `runtime-base: <py-qt>`; senos programos (0.8.0/0.8.1) skaito tik
+  `runtime:`, todėl kol bazė `py3.13.18-qt6.12.0`, ta eilutė nerašoma (build_dist `LEGACY_RUNTIME`) ir abi atsinaujina
+  mažu zip. Bazei pasikeitus `runtime:` vėl rašoma -> seniems pilnas atsisiuntimas.
+- Variklis: `LTH-Overlays-webengine-<runtime>.zip` (+ .sha256, WEB_KEEP failai). Stream > Studio > Download ->
+  updater.download_engine() -> pending.json `addon` -> paleidžiant lth_boot.apply_addon() išskleidžia į
+  python/Lib/site-packages/PySide6 (pirma į python/_addon, QtWebEngineWidgets/QtQuick perkeliami paskutiniai).
 
 ## v0.8.1 — Studio programoje, Stream Control (2026-12-21)
 - `webview.py` (QtWebEngine, off-the-record profilis, leidimai atmesti; QtQuick importuojamas prieš WebEngine, kitaip

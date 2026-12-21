@@ -1155,6 +1155,18 @@ class StreamPage(QWidget):
         self.fallback_msg = label("", "faint", wrap=True)
         self.fallback_msg.setVisible(False)
         self.fallback.add(self.fallback_msg)
+        # 0.8.0 diegimai po mažo atnaujinimo: Studio variklio (Qt WebEngine) dar nėra
+        self.engine_row = QWidget()
+        self.b_engine = button("Download", "primary", "download")
+        self.b_engine.clicked.connect(self._get_engine)
+        self.engine_msg = label("", "faint", wrap=True)
+        el = QHBoxLayout(self.engine_row)
+        el.setContentsMargins(0, 8, 0, 0)
+        el.setSpacing(16)
+        el.addWidget(_wrap(vbox_(label("Show Studio here", "h3"), self.engine_msg)), 1)
+        el.addWidget(self.b_engine, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.fallback.add(self.engine_row)
+        self._engine_refresh()
         self.fallback.setVisible(not webview.available())
         sl.addWidget(self.fallback)
         sl.addStretch(1)
@@ -1250,6 +1262,37 @@ class StreamPage(QWidget):
     def tick(self, snap):
         if self.mode.value == "settings":
             self.settings.tick(snap)
+        elif self.engine_row.isVisible():
+            self._engine_refresh()
+
+    # ---- Studio variklis ----
+    def _updater(self):
+        u = getattr(self.ctx, "updater", None)
+        return u if u is not None and hasattr(u, "engine_missing") else None
+
+    def _engine_refresh(self):
+        u = self._updater()
+        show = u is not None and u.engine_missing()
+        self.engine_row.setVisible(show)
+        if not show:
+            return
+        st = u.engine_state
+        if st == "downloading":
+            self.engine_msg.setText(f"Downloading… {int(u.engine_progress * 100)}%")
+        elif st == "ready":
+            self.engine_msg.setText("Restarting…")
+        elif st == "error":
+            self.engine_msg.setText(f"Didn't work: {u.engine_error}")
+        else:
+            self.engine_msg.setText("One-time download, about 100 MB. The app restarts when it's done.")
+        self.b_engine.setEnabled(st not in ("downloading", "ready"))
+        self.b_engine.setText("Retry" if st == "error" else "Download")
+
+    def _get_engine(self):
+        u = self._updater()
+        if u is not None:
+            u.download_engine()
+            self._engine_refresh()
 
     def showEvent(self, e):
         super().showEvent(e)

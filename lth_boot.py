@@ -54,19 +54,75 @@ def _rm(path):
             pass
 
 
+ADDON_PREFIX = "python/Lib/site-packages/PySide6/"
+
+
+def apply_addon(zpath: str, sha: str, app: str = APP) -> bool:
+    """Studio variklis (Qt WebEngine): failai tik į python/Lib/site-packages/PySide6/ šalia app aplanko.
+    Qt dar neįkeltas (run.py tai daro prieš importuodamas programą). Pirma viskas išskleidžiama į
+    laikiną aplanką, tik tada perkeliama - nutrūkus pusiaukelėje, PySide6 lieka nepaliestas."""
+    root = os.path.dirname(os.path.abspath(app))
+    site = os.path.join(root, *ADDON_PREFIX.split("/"))
+    stage = os.path.join(root, "python", "_addon")
+    if not os.path.isdir(site):
+        _log("studio engine: no PySide6 folder - skipped")
+        return False
+    if not os.path.isfile(zpath) or _sha256(zpath) != sha.lower():
+        _log("studio engine: file missing or checksum mismatch - skipped")
+        _rm(zpath)
+        return False
+    _rm(stage)
+    try:
+        names = []
+        with zipfile.ZipFile(zpath) as z:
+            for m in z.infolist():
+                name = m.filename.replace("\\", "/")
+                if not name.startswith(ADDON_PREFIX) or name.endswith("/") or ".." in name.split("/"):
+                    continue
+                rel = name[len(ADDON_PREFIX):]
+                dst = os.path.join(stage, *rel.split("/"))
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with z.open(m) as src, open(dst, "wb") as out:
+                    shutil.copyfileobj(src, out)
+                names.append(rel)
+        if "QtWebEngineWidgets.pyd" not in names:
+            raise ValueError("not a Studio engine package")
+        # Python moduliai, pagal kuriuos programa sprendžia, ar variklis yra, - paskutiniai
+        last = ("QtWebEngineWidgets.pyd", "QtQuick.pyd")
+        for rel in sorted(names, key=lambda n: n in last):
+            dst = os.path.join(site, *rel.split("/"))
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            os.replace(os.path.join(stage, *rel.split("/")), dst)
+        _log(f"studio engine installed ({len(names)} files)")
+        return True
+    except Exception as e:  # noqa: BLE001
+        _log(f"studio engine failed: {e!r}")
+        return False
+    finally:
+        _rm(stage)
+        _rm(zpath)
+
+
 def apply_pending(app: str = APP) -> str | None:
-    """Pritaiko laukiantį atnaujinimą. Grąžina naują versiją arba None."""
+    """Pritaiko laukiantį atnaujinimą (ir/ar Studio variklį). Grąžina naują versiją arba None."""
     pend = os.path.join(data_dir(), "updates", "pending.json")
     if not os.path.isfile(pend):
         return None
     try:
         with open(pend, encoding="utf-8") as fh:
             info = json.load(fh)
-        zpath, sha, ver = info["zip"], info["sha256"].lower(), info["version"]
-    except (OSError, ValueError, KeyError):
+        if not isinstance(info, dict):
+            raise ValueError("pending.json")
+    except (OSError, ValueError):
         _rm(pend)
         return None
     _rm(pend)  # vieną kartą - net jei nepavyks, nesisuksim ratu
+    if info.get("addon"):
+        apply_addon(str(info["addon"]), str(info.get("addon_sha256") or ""), app)
+    try:
+        zpath, sha, ver = info["zip"], info["sha256"].lower(), info["version"]
+    except (KeyError, AttributeError):
+        return None
     if not os.path.isfile(zpath) or _sha256(zpath) != sha:
         _log(f"update {ver}: file missing or checksum mismatch - skipped")
         return None

@@ -17,8 +17,9 @@ in-app updater when the Python / Qt runtime did not change (runtime.txt).
 
 Qt WebEngine (Studio and the Stream Control preview inside the app): PySide6-Addons + PySide6-WebEngine are
 downloaded separately and only the files in WEB_KEEP are copied in (no Qt 3D, Multimedia, Charts, QML plugins,
-debug paks or other locales). The runtime id gets a "-web" suffix, so installs without WebEngine are told to
-download the full zip once instead of the small update zip. --no-web builds the old, smaller package.
+debug paks or other locales). The same files also go into dist/LTH-Overlays-webengine-<runtime>.zip (+ .sha256):
+installs without WebEngine (0.8.0 and small updates from it) download it once from the Stream tab.
+--no-web builds the old, smaller package.
 """
 from __future__ import annotations
 
@@ -82,13 +83,27 @@ PRUNE_PY = ["Lib/test", "Lib/idlelib", "Lib/tkinter", "Lib/turtledemo", "Lib/ens
 APP_ITEMS = ["run.py", "lth_boot.py", "lth_timing", "lth_overlays", "tools/diagnose.py"]
 
 
-def runtime_id(web: bool = True) -> str:
+def runtime_id() -> str:
     """Python + paketų rinkinio žymė. Pasikeitus - programos atnaujinimui reikia pilno zip.
-    -web: su Qt WebEngine (senesni diegimai be jo gauna „Full download required“, o ne mažą zip)."""
+    Qt WebEngine į ją neįeina: diegimai be jo atsinaujina mažu zip, o variklį (Studio programoje)
+    parsisiunčia atskirai - LTH-Overlays-webengine-<runtime>.zip (žr. lth_boot.apply_addon)."""
     import re
     py = re.search(r"cpython-([\d.]+)", PY_URL).group(1)
     qt = next((p.split("==")[1] for p in PACKAGES if p.startswith("PySide6")), "x")
-    return f"py{py}-qt{qt}" + ("-web" if web else "")
+    return f"py{py}-qt{qt}"
+
+
+# 0.8.0 ir 0.8.1 programos skaito tik „runtime:“ eilutę ir lygina ją su savo runtime.txt griežtai
+# (0.8.1 pilnas paketas turi „-web“ galūnę). Kol bazė ta pati, tos eilutės nerašom - abu atsinaujina mažu zip;
+# bazei pasikeitus („runtime:“ su nauja reikšme) - jiems reikės pilno zip, kaip ir turi būti.
+LEGACY_RUNTIME = "py3.13.18-qt6.12.0"
+
+
+def release_runtime_lines(rid: str) -> str:
+    lines = [f"runtime-base: {rid}"]
+    if rid != LEGACY_RUNTIME:
+        lines.append(f"runtime: {rid}")
+    return "\n".join(lines) + "\n"
 
 
 def log(*a):
@@ -168,7 +183,7 @@ def main():
     ap.add_argument("--no-web", action="store_true", help="without Qt WebEngine (Studio opens in the browser)")
     args = ap.parse_args()
     web = not args.no_web
-    rid = runtime_id(web)
+    rid = runtime_id()
 
     cache = os.path.join(ROOT, "packaging", ".cache")
     target = os.path.join(args.out, "LTH Overlays")
@@ -234,7 +249,21 @@ def main():
         fh.write(f"{h}  {os.path.basename(upath)}\n")
     with open(os.path.join(args.out, "runtime.txt"), "w", encoding="utf-8") as fh:
         fh.write(rid + "\n")
+    with open(os.path.join(args.out, "release-runtime.txt"), "w", encoding="utf-8") as fh:
+        fh.write(release_runtime_lines(rid))
     log(f"update zip {os.path.getsize(upath) / 1048576:.1f} MB -> {upath}")
+
+    # Studio variklio priedas: diegimams be Qt WebEngine (atsisiunčiamas iš Stream skirtuko)
+    if web:
+        wpath = os.path.join(args.out, f"LTH-Overlays-webengine-{rid}.zip")
+        rm(wpath)
+        with zipfile.ZipFile(wpath, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+            for rel in WEB_KEEP:
+                z.write(os.path.join(site, "PySide6", *rel.split("/")), "python/Lib/site-packages/PySide6/" + rel)
+        h = hashlib.sha256(open(wpath, "rb").read()).hexdigest()
+        with open(wpath + ".sha256", "w", encoding="utf-8") as fh:
+            fh.write(f"{h}  {os.path.basename(wpath)}\n")
+        log(f"studio engine zip {os.path.getsize(wpath) / 1048576:.1f} MB -> {wpath}")
 
     log(f"folder size {size_mb(target):.0f} MB")
     zpath = os.path.join(args.out, f"LTH-Overlays-{VERSION}-win64.zip")
