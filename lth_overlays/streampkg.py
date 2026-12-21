@@ -79,7 +79,7 @@ def defaults(driver_name: str = "") -> dict:
         "texts": {"intro": "", "starting": "Starting soon", "brb": "Be right back", "outro": "Thanks for watching",
                   "live_tag": "LIVE"},
         "camera": {"show": True, "name": "", "corner": "br", "size": "m", "source": "lth", "device": "",
-                   "mirror": False},
+                   "device_name": "", "mirror": False},
         "countdown": {"end_ms": 0},
         "bar": {"show": True, "pos": "bottom", "items": ["viewers", "last_donation", "top_donor", "last_follow"]},
         "streamlabs": {"alert_url": "", "socket_token": "", "chat_url": ""},
@@ -270,7 +270,7 @@ def _check_rect(v, what):
 STUDIO_KEYS = ("theme", "scene", "brand", "texts", "camera", "countdown", "bar", "layout", "style", "custom",
                "media", "streamlabs")
 _STR_FIELDS = {"brand": ("title", "subtitle", "logo", "accent", "accent2"),
-               "camera": ("name", "corner", "size", "source", "device"), "bar": ("pos",)}
+               "camera": ("name", "corner", "size", "source", "device", "device_name"), "bar": ("pos",)}
 _BOOL_FIELDS = {"camera": ("show", "mirror"), "bar": ("show",)}
 
 
@@ -549,6 +549,7 @@ class StreamPackage(QObject):
         self._call.connect(self._do_call, Qt.ConnectionType.QueuedConnection)
         self.files_dir = None  # None - programos nustatymų katalogas
         self.cameras = []  # [{id, name}] iš naršyklės šaltinio (POST /stream/devices)
+        self.obs_camera_error = ""  # OBS naršyklės šaltinis negavo kameros (pvz. OBS paleistas be leidimo)
         self._stamp_last = 0
         self._cond = threading.Condition()
         self._cache = (0, b"{}")
@@ -864,9 +865,18 @@ class StreamPackage(QObject):
         out = []
         for c in cams[:32]:
             if isinstance(c, dict) and isinstance(c.get("id"), str) and isinstance(c.get("name", ""), str):
-                out.append({"id": c["id"][:300], "name": (c.get("name") or "Camera")[:120]})
-        if out != self.cameras:
+                out.append({"id": c["id"][:300], "name": (c.get("name") or "")[:120]})  # "" - naršyklė dar nežino vardo
+        err = data.get("error") if isinstance(data.get("error"), str) else ""
+        changed = False
+        if data.get("obs") is True:  # tik OBS puslapis praneša, ar kamera eina eteryje
+            err = err[:200]
+            if err != self.obs_camera_error:
+                self.obs_camera_error = err
+                changed = True
+        if out != self.cameras and (out or data.get("obs") is True):
             self.cameras = out
+            changed = True
+        if changed:
             self.status_changed.emit()
         return len(out)
 
@@ -914,6 +924,7 @@ class StreamPackage(QObject):
         except Exception:  # noqa: BLE001
             chat_live = False
         out["live"] = out["viewers"] is not None or chat_live
+        out["obs_camera_error"] = self.obs_camera_error
         return out
 
     def twitch_channel(self) -> str:
@@ -951,6 +962,25 @@ class StreamPackage(QObject):
             self._events.append(entry)
         self.event_added.emit()
         return True
+
+    def feed(self) -> dict:
+        """Studio (Live): chat, įvykiai, skaičiai. UI gijoje (chat centro konfigūravimas)."""
+        from .control.stream_control import chat_source
+        out = self.live_info()
+        hub = getattr(self.ctx, "chat", None)
+        tw, yt = chat_source(self.ctx.config.data)
+        configured = bool(tw.strip() or yt.strip()) and hub is not None
+        msgs, status = [], {}
+        if configured:
+            hub.configure(tw, yt)
+            hub.touch()
+            _seq, msgs, status = hub.snapshot(150)
+        out["chat"] = {"configured": configured, "status": {k: str(v) for k, v in (status or {}).items()},
+                       "messages": [{"id": str(m.mid), "t": m.ts, "p": m.platform, "a": m.author, "c": m.color,
+                                     "x": m.text, "k": m.kind} for m in msgs]}
+        out["events"] = self.recent_events()[:40]
+        out["has_token"] = bool((self.get("streamlabs.socket_token", "") or "").strip())
+        return out
 
     def recent_events(self) -> list:
         """Įvykiai, naujausi pirmi (kopijos)."""

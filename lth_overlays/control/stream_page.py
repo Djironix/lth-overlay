@@ -1,6 +1,7 @@
 """Stream puslapis: viršuje jungiklis Studio | Settings.
 
-Studio - /stream/studio programos viduje (Qt WebEngine; vaizdas kuriamas tik kai rodomas ir sunaikinamas išėjus).
+Studio - /stream/studio tik programos viduje (Qt WebEngine; vaizdas kuriamas tik kai rodomas ir sunaikinamas išėjus;
+naršyklėje neatsidaro - reikia rakto). Be WebEngine - vienkartinis atsisiuntimas.
 Be WebEngine - mygtukas, atidarantis studiją naršyklėje.
 Settings - scenos eteryje, temos, prekės ženklas, kamera, medija, info juosta, Streamlabs, OBS.
 Visi pakeitimai eina per StreamPackage.set - OBS naršyklės šaltiniai atsinaujina iškart (long-poll).
@@ -267,14 +268,6 @@ class StreamSettings(Page):
         self._media_busy = set()
         self._media_sig = None
         self._cams_sig = None
-
-        # ---- studija naršyklėje ----
-        b_studio = button("Open in browser", None, "layers")
-        b_studio.clicked.connect(self._open_studio)
-        studio = Card()
-        studio.add(hbox(_wrap(vbox_(label("Studio", "h2"), label("Move, resize and recolour everything.",
-                                                                  "muted"))), None, b_studio, spacing=16))
-        self.content.addWidget(studio)
 
         # ---- eteryje ----
         b_prev = button("Preview", None, "eye")
@@ -641,13 +634,9 @@ class StreamSettings(Page):
 
     def _camera_device(self, dev):
         if not getattr(self, "_syncing", False):
+            name = next((c.get("name", "") for c in self.pkg.cameras or [] if c.get("id") == dev), "") if dev else ""
             self.pkg.set("camera.device", dev)
-
-    def _open_studio(self):
-        if not self._ensure_server():
-            self.center.toast(self.ctx.obs.error or "Local server is off")
-            return
-        QDesktopServices.openUrl(QUrl(f"{self.ctx.obs.base_url()}/stream/studio"))
+            self.pkg.set("camera.device_name", name)
 
     def _start_obs(self):
         if not obslaunch.supported():
@@ -666,14 +655,51 @@ class StreamSettings(Page):
         if exe != saved:
             self.pkg.set("obs_exe", exe)
         if obslaunch.obs_running():
-            self.center.toast("Close OBS first, then press Start OBS.")
+            from PySide6.QtWidgets import QMessageBox
+            q = QMessageBox.question(self, "Start OBS", "OBS is running. Restart it so it can use the camera?\n"
+                                     "If you're streaming or recording, OBS asks first.")
+            if q != QMessageBox.StandardButton.Yes:
+                return
+            self._restart_obs(exe)
             return
         try:
             obslaunch.start_obs(exe)
         except OSError as e:
             self.center.toast(f"Could not start OBS ({e.strerror or e})")
             return
+        self.pkg.obs_camera_error = ""  # naujas OBS praneš pats
+        self._sync_status()
         self.center.toast("Starting OBS")
+
+    def _restart_obs(self, exe):
+        if getattr(self, "_restarting", None) is not None:
+            return
+        import threading
+        box = {"done": False, "err": ""}
+
+        def work():
+            box["err"] = obslaunch.restart_obs(exe)
+            box["done"] = True
+        self._restarting = box
+        self.b_start.setEnabled(False)
+        self.b_start.setText("Restarting OBS…")
+        threading.Thread(target=work, daemon=True, name="lth-obs-restart").start()
+        t = QTimer(self)
+
+        def check():
+            if not box["done"]:
+                return
+            t.stop()
+            t.deleteLater()
+            self._restarting = None
+            self.b_start.setEnabled(True)
+            self.b_start.setText("Start OBS")
+            if not box["err"]:
+                self.pkg.obs_camera_error = ""
+                self._sync_status()
+            self.center.toast(box["err"] or "OBS restarted")
+        t.timeout.connect(check)
+        t.start(300)
 
     # ---- medija ----
     def _media_scenes(self):
@@ -1045,15 +1071,18 @@ class StreamSettings(Page):
     def _fill_cameras(self, force=False):
         cams = [c for c in (self.pkg.cameras or []) if c.get("id")]
         cur = str(self.pkg.get("camera.device", "") or "")
+        cname = str(self.pkg.get("camera.device_name", "") or "")
+        if cur and cname and not any(c["id"] == cur for c in cams):  # išsaugota kitoje naršyklėje - pagal vardą
+            cur = next((c["id"] for c in cams if c["name"] == cname), cur)
         sig = (tuple((c["id"], c["name"]) for c in cams), cur)
         if sig == self._cams_sig and not force:
             return
         self._cams_sig = sig
         opts = {"": "Default camera"}
-        for c in cams:
-            opts.setdefault(c["id"], c["name"])
+        for i, c in enumerate(cams):
+            opts.setdefault(c["id"], c["name"] or f"Camera {i + 1}")
         if cur and cur not in opts:
-            opts[cur] = "Saved camera"
+            opts[cur] = cname or "Saved camera"
         self.c_dev.blockSignals(True)
         self.c_dev.clear()
         self.c_dev._keys = list(opts)
@@ -1080,6 +1109,10 @@ class StreamSettings(Page):
         self.b_disconnect.setVisible(active)
         self.b_setup.setEnabled(ws.connected and not getattr(self, "_setup_busy", False))
         self._fill_cameras()
+        err = self.pkg.obs_camera_error if self.pkg.get("camera.source", "lth") == "lth" else ""
+        if obslaunch.supported():
+            self.start_note.setText(f"OBS can't show the camera: {err.replace(' in LTH Overlays', '')}." if err else "")
+            self.start_note.setVisible(bool(err))
 
     def on_show(self):
         if not self._themes_loaded:
@@ -1095,7 +1128,7 @@ class StreamSettings(Page):
 
 # ---------------------------------------------------------------- Stream skirtukas: Studio | Settings
 NOTE_STUDIO = "Studio uses about 200 MB of memory while open."
-NOTE_BROWSER = "Studio opens in your browser."
+NOTE_ENGINE = "Studio needs a one-time download."
 
 
 class StreamPage(QWidget):
@@ -1110,6 +1143,7 @@ class StreamPage(QWidget):
         self.center = center
         self.ctx = center.ctx
         self.view = None
+        self._making = False
         self.settings = StreamSettings(center)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -1136,7 +1170,7 @@ class StreamPage(QWidget):
         self.b_control.clicked.connect(self._open_control)
         row.addWidget(self.b_control, 0, Qt.AlignmentFlag.AlignVCenter)
         hv.addLayout(row)
-        self.note = label(NOTE_STUDIO if webview.available() else NOTE_BROWSER, "faint")
+        self.note = label(NOTE_STUDIO if webview.available() else NOTE_ENGINE, "faint")
         hv.addWidget(self.note)
         outer.addLayout(head_row)
 
@@ -1147,11 +1181,6 @@ class StreamPage(QWidget):
         sl.setContentsMargins(32, 4, 32, 16)
         sl.setSpacing(0)
         self.fallback = Card()
-        b_open = button("Open studio", "primary", "layers")
-        b_open.clicked.connect(self.settings._open_studio)
-        self.fallback.add(hbox(_wrap(vbox_(label("Studio", "h2"), label("Move, resize and recolour everything.",
-                                                                      "muted"))), None, b_open,
-                               spacing=16))
         self.fallback_msg = label("", "faint", wrap=True)
         self.fallback_msg.setVisible(False)
         self.fallback.add(self.fallback_msg)
@@ -1163,7 +1192,7 @@ class StreamPage(QWidget):
         el = QHBoxLayout(self.engine_row)
         el.setContentsMargins(0, 8, 0, 0)
         el.setSpacing(16)
-        el.addWidget(_wrap(vbox_(label("Show Studio here", "h3"), self.engine_msg)), 1)
+        el.addWidget(_wrap(vbox_(label("Studio", "h2"), self.engine_msg)), 1)
         el.addWidget(self.b_engine, 0, Qt.AlignmentFlag.AlignVCenter)
         self.fallback.add(self.engine_row)
         self._engine_refresh()
@@ -1188,7 +1217,7 @@ class StreamPage(QWidget):
         m = self._ui_cfg().get("view")
         if m in ("studio", "settings"):
             return m
-        return "studio" if webview.available() else "settings"
+        return "studio"
 
     def set_mode(self, m):
         if m not in ("studio", "settings"):
@@ -1216,25 +1245,37 @@ class StreamPage(QWidget):
 
     # ---- studijos vaizdas ----
     def _ensure_view(self):
+        if self._making:  # kuriant pirmą WebEngine vaizdą Qt perkuria langą (hide/show) - antro nekuriam
+            return
         if self.view is not None or not webview.available():
             self.fallback.setVisible(self.view is None)
             return
+        self._making = True
+        try:
+            self._make_view()
+        finally:
+            self._making = False
+
+    def _make_view(self):
         if not self.settings._ensure_server():
             self.fallback_msg.setText(self.ctx.obs.error or "Local server is off")
             self.fallback_msg.setVisible(True)
             self.fallback.setVisible(True)
             return
-        view = webview.make_view(self.studio, f"{self.ctx.obs.base_url()}/stream/studio")
+        view = webview.make_view(self.studio, self.ctx.obs.studio_url(), camera=True)
         if view is None:  # WebEngine neįsikėlė - lieka naršyklė
             self.fallback.setVisible(True)
             return
         self.view = view
         self.fallback.setVisible(False)
+        self.fallback_msg.setVisible(False)
         lay = self.studio.layout()
         lay.insertWidget(0, view, 1)
         lay.setStretch(lay.count() - 1, 0)
 
     def _drop_view(self, now=False):
+        if self._making and not now:
+            return
         v, self.view = self.view, None
         if v is not None:
             self.studio.layout().removeWidget(v)

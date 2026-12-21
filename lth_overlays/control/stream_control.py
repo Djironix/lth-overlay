@@ -917,7 +917,7 @@ class StreamControl(QWidget):
         if not self._ensure_server():
             self.preview.note.setText(getattr(self.ctx.obs, "error", "") or "Local server is off")
             return
-        self._view = webview.make_view(self.preview.box, f"{self.ctx.obs.base_url()}/stream/program", muted=True,
+        self._view = webview.make_view(self.preview.box, f"{self.ctx.obs.base_url()}/stream/program?preview=1", muted=True,
                                       fit=True)
         if self._view is None:
             self.preview.note.setText("Preview is not available in this build.")

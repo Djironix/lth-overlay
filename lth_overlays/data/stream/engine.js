@@ -13,6 +13,8 @@
   const SCENES = ["intro", "starting", "live", "brb", "outro"];
   let scene = window.LTH_SCENE || qs.get("scene") || (location.pathname.match(/\/stream\/(\w+)/) || [])[1] || "starting";
   const FOLLOW = scene === "program" || scene === "auto";  // one browser source that follows the app's scene
+  const IN_OBS = !!window.obsstudio;  // OBS browser source (the only place that should hold the camera on air)
+  const PREVIEW = qs.get("preview") === "1";  // the app's small preview: never opens the camera
   if (!SCENES.includes(scene)) scene = "starting";
 
   const FONT_FILES = {
@@ -122,6 +124,14 @@
     return [x, y, w, h];
   }
   const SL_URL = /^https:\/\/([a-z0-9-]+\.)*streamlabs\.com\//i;
+  // a real widget link: streamlabs.com/.../alert-box/... or .../chat-box/... ending in the long widget token
+  // (not the dashboard or a help page - those show Streamlabs' "Page not found" on stream)
+  function slWidget(url, kind) {
+    url = String(url || "").trim();
+    if (!SL_URL.test(url) || /\/dashboard/i.test(url)) return false;
+    const path = url.replace(/^https:\/\/[^/]+/i, "").split(/[?#]/)[0];
+    return path.includes(kind) && /\/[A-Za-z0-9_-]{16,}\/?$/.test(path);
+  }
   const APP = /\/stream\/\w+/.test(location.pathname);  // served by the app (not the demo folder)
   function chatRect() {
     if (isHidden("chat", true) && !editing) return null;
@@ -185,8 +195,8 @@
     if (!r) return "";
     const up = cls === "cam" && r[1] + r[3] > H / 2 ? " up" : "";
     const own = cls === "cam" && (state.camera || {}).source === "lth";
-    const ph = own ? '<div class="camslot">' + (DEMO ? '<div class="ph">CAMERA</div>' : "") + "</div>"
-      : DEMO || editing ? `<div class="ph">${cls === "cam" ? "CAMERA" : "GAME"}</div>` : "";
+    const ph = own ? '<div class="camslot">' + (DEMO || PREVIEW ? '<div class="ph">CAMERA</div>' : "") + "</div>"
+      : DEMO || PREVIEW || editing ? `<div class="ph">${cls === "cam" ? "CAMERA" : "GAME"}</div>` : "";
     return `<div class="frame el ${cls}${up}" data-el="${cls}" style="left:${r[0]}px;top:${r[1]}px;width:${r[2]}px;height:${r[3]}px;${styleVars(cls)}">` + ph +
       '<i class="c tl"></i><i class="c tr"></i><i class="c bl"></i><i class="c br"></i>' + (inner || "") + "</div>";
   }
@@ -263,7 +273,7 @@
     const chr = chatRect();
     if (chr) {
       const cu = (state.streamlabs || {}).chat_url || "";
-      const inner = SL_URL.test(cu) ? `<iframe class="chatf" src="${esc(cu)}" scrolling="no"></iframe>`
+      const inner = slWidget(cu, "chat-box") ? `<iframe class="chatf" src="${esc(cu)}" scrolling="no"></iframe>`
         : APP && !DEMO ? `<iframe class="chatf" src="${BASE}/../w/chat?fit=1" scrolling="no"></iframe>`
         : '<div class="chatdemo">' + [["alex_r", "gg, that save"], ["mika", "what tyre pressures?"], ["jonas_k", "P3 incoming"], ["sam", "LET'S GO"]]
           .map(([n, m]) => `<p><b>${esc(n)}</b> ${esc(m)}</p>`).join("") + "</div>";
@@ -271,7 +281,7 @@
     }
     // Streamlabs alert box: a 1920x1080 page scaled into its box
     const al = (state.streamlabs && state.streamlabs.alert_url) || "";
-    const alr = alertRect(), alOk = SL_URL.test(al);
+    const alr = alertRect(), alOk = slWidget(al, "alert-box");
     if (alr && (alOk || editing)) {
       const k = alr[2] / W;
       h = `<div class="el alertbox${alOk ? "" : " hid"}" data-el="alerts" style="left:${alr[0]}px;top:${alr[1]}px;width:${alr[2]}px;height:${alr[3]}px">` +
@@ -310,7 +320,7 @@
 
   // ------------------------------------------------------------------ camera captured by the page itself
   // (OBS needs to be started with --enable-media-stream; the app's "Start OBS" button does that)
-  let camVideo = null, camStream = null, camDev = null, camErr = "", camBusy = false;
+  let camVideo = null, camStream = null, camDev = null, camErr = "", camBusy = false;  // camDev: "id|name" asked for
   function camVideoEl() {
     if (!camVideo) {
       camVideo = document.createElement("video");
@@ -323,40 +333,76 @@
     camStream = null; camDev = null;
     if (camVideo) camVideo.srcObject = null;
   }
+  function camSlotErr() { const sl = ui.querySelector(".camslot"); if (sl) sl.dataset.err = PREVIEW ? "" : camErr; }
+  // Device ids differ between browsers (Chrome, the app, OBS), so the camera is found again by its name.
+  function pickDevice(c) {
+    const id = c.device || "", name = c.device_name || "";
+    if (!id && !name) return Promise.resolve("");
+    return cameras().then((list) => {
+      if (id && list.some((d) => d.id === id)) return id;
+      const m = name && list.find((d) => d.name === name);
+      return m ? m.id : "";  // not in this browser (or no names yet): the default camera
+    });
+  }
+  let camVisible = false, camFail = null, rePicked = "";
   function syncCamera(visible) {
+    camVisible = visible;
     const c = state.camera || {};
-    const want = visible && c.source === "lth";
+    const want = visible && c.source === "lth" && !PREVIEW && !(document.hidden && !IN_OBS);
     const v = camVideoEl();
     v.style.transform = c.mirror ? "scaleX(-1)" : "";
-    const err = ui.querySelector(".camslot");
-    if (err) err.dataset.err = camErr;
+    camSlotErr();
     if (!want) { if (camStream) stopCam(); return; }
-    const dev = c.device || "";
-    if (camStream && camDev === dev) return;
+    const key = (c.device || "") + "|" + (c.device_name || "");
+    if (camStream && camDev === key) return;
     if (camBusy) return;
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { camErr = "Start OBS with the Start OBS button in LTH Overlays to show the camera"; const sl = ui.querySelector(".camslot"); if (sl) sl.dataset.err = camErr; return; }
+    if (camFail && camFail.key === key && Date.now() - camFail.t < 5000) return;  // don't hammer a busy camera on every redraw
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setCamErr(IN_OBS ? "OBS was started without camera access. Press Start OBS in LTH Overlays" : "This browser can't use the camera");
+      return;
+    }
     camBusy = true;
     stopCam();
-    navigator.mediaDevices.getUserMedia({audio: false, video: {deviceId: dev ? {exact: dev} : undefined,
-      width: {ideal: 1920}, height: {ideal: 1080}, frameRate: {ideal: 30}}})
-      .then((s) => { camStream = s; camDev = dev; camErr = ""; v.srcObject = s; v.play().catch(() => {}); reportCameras(); })
+    pickDevice(c).then((dev) => navigator.mediaDevices.getUserMedia({audio: false, video: {deviceId: dev ? {exact: dev} : undefined,
+      width: {ideal: 1920}, height: {ideal: 1080}, frameRate: {ideal: 30}}}))
+      .then((s) => {
+        if (!camVisible || (document.hidden && !IN_OBS)) { s.getTracks().forEach((t) => t.stop()); return; }  // no longer wanted
+        camStream = s; camDev = key; v.srcObject = s; v.play().catch(() => {});
+        camErr = ""; camFail = null; camSlotErr(); reportCameras();
+        // first run: names appear only after the camera is allowed - the saved camera may be another one
+        const want2 = c.device || c.device_name ? pickDevice(c) : Promise.resolve(null);
+        want2.then((d) => {
+          const now = (s.getVideoTracks()[0] || {getSettings: () => ({})}).getSettings().deviceId;
+          if (d && now && d !== now && camStream === s && rePicked !== key) { rePicked = key; stopCam(); syncCamera(camVisible); }
+        });
+      })
       .catch((e) => {
         const n = e && e.name;
-        camErr = n === "NotAllowedError" || n === "SecurityError" ? "Start OBS with the Start OBS button in LTH Overlays to show the camera"
-          : n === "NotReadableError" ? "The camera is used by another app" : "Camera not found";
+        camFail = {key, t: Date.now()};
+        setCamErr(n === "NotAllowedError" || n === "SecurityError"
+          ? (IN_OBS ? "OBS was started without camera access. Press Start OBS in LTH Overlays" : "Camera access was blocked")
+          : n === "NotReadableError" || n === "AbortError" ? "The camera is used by another app"
+            : n === "NotFoundError" || n === "OverconstrainedError" ? "Camera not found" : "The camera didn't start (" + (n || "error") + ")");
       })
-      .finally(() => { camBusy = false; const sl = ui.querySelector(".camslot"); if (sl) sl.dataset.err = camErr; });
+      .finally(() => { camBusy = false; camSlotErr(); });
   }
+  function setCamErr(t) {
+    const changed = t !== camErr;
+    camErr = t;
+    camSlotErr();
+    if (changed) reportCameras();
+  }
+  document.addEventListener("visibilitychange", () => { if (!IN_OBS) { if (document.hidden) stopCam(); else syncCamera(camVisible); } });
   function cameras() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return Promise.resolve([]);
     return navigator.mediaDevices.enumerateDevices()
-      .then((ds) => ds.filter((d) => d.kind === "videoinput").map((d, i) => ({id: d.deviceId, name: d.label || `Camera ${i + 1}`})))
+      .then((ds) => ds.filter((d) => d.kind === "videoinput").map((d) => ({id: d.deviceId, name: d.label || ""})))
       .catch(() => []);
   }
-  function reportCameras() {  // the app shows the list in the Stream tab
-    if (DEMO) return;
+  function reportCameras() {  // the app shows the list and any camera problem (from OBS) in the Stream tab
+    if (DEMO || PREVIEW || !APP) return;
     cameras().then((list) => fetch(`${BASE}/devices`, {method: "POST", headers: {"Content-Type": "application/json", "X-LTH-Studio": "1"},
-      body: JSON.stringify({cameras: list})}).catch(() => {}));
+      body: JSON.stringify({cameras: list, error: camErr, obs: IN_OBS})}).catch(() => {}));
   }
 
   // ------------------------------------------------------------------ background animations
@@ -1791,7 +1837,7 @@
       return elementsFor(scene).map((id) => {
         const d = (DEF[scene] || {})[id];
         const hidden = id === "cam" ? !camRect() : id === "game" ? !gameRect() : id === "chat" ? isHidden("chat", true)
-          : id === "alerts" ? !SL_URL.test((state.streamlabs || {}).alert_url || "") || isHidden("alerts", false)
+          : id === "alerts" ? !slWidget((state.streamlabs || {}).alert_url, "alert-box") || isHidden("alerts", false)
           : id === "bar" ? isHidden("bar", false) || !(state.bar || {}).show : isHidden(id, d && d[3]);
         return {id, name: elName(id), hidden, custom: !EL_NAMES[id]};
       });
@@ -1800,6 +1846,7 @@
     defaults: () => JSON.parse(JSON.stringify(DEFAULT_STATE)),
     fonts: () => Object.keys(FONT_FILES).sort(),
     cameras,
+    slWidget,
     get cameraError() { return camErr; },
   };
   build();

@@ -594,7 +594,7 @@ def test_package_defaults_set_and_private_fields():
     assert st["brand"]["title"] == "Your Channel" and st["brand"]["subtitle"] == ""
     assert st["brand"]["socials"] == ["twitch.tv/yourname", "youtube.com/@yourname", "discord.gg/yourserver"]
     assert st["camera"] == {"show": True, "name": "", "corner": "br", "size": "m", "source": "lth", "device": "",
-                            "mirror": False}
+                            "device_name": "", "mirror": False}
     assert st["layout"] == {} and st["style"] == {} and st["custom"] == {} and st["media"] == {}
     assert st["brand"]["palette"] == {} and st["obs_exe"] == ""
     assert st["bar"] == {"show": True, "pos": "bottom",
@@ -628,7 +628,14 @@ def test_package_defaults_set_and_private_fields():
     # nėra žinių - null
     li = pkg.live_info()
     assert li == {"viewers": None, "last_donation": None, "top_donor": None, "last_follow": None, "last_sub": None,
-                  "live": False}
+                  "live": False, "obs_camera_error": ""}
+    # OBS praneša, kad kameros negavo; kitas puslapis (naršyklė) - nieko nekeičia
+    pkg.set_cameras({"cameras": [], "error": "OBS was started without camera access", "obs": True})
+    assert pkg.live_info()["obs_camera_error"] == "OBS was started without camera access"
+    pkg.set_cameras({"cameras": [{"id": "a", "name": "C922"}], "error": "Camera not found"})
+    assert pkg.obs_camera_error.startswith("OBS was") and pkg.cameras == [{"id": "a", "name": "C922"}]
+    pkg.set_cameras({"cameras": [{"id": "b", "name": "C922"}], "error": "", "obs": True})
+    assert pkg.obs_camera_error == "" and pkg.cameras[0]["id"] == "b"
     assert pkg.twitch_channel() == ""
     pkg.stop()
 
@@ -799,7 +806,7 @@ def test_http_stream_routes(oapp, server, monkeypatch):
     r4, b4 = _get(port, "/stream/live.json")
     assert r4.status == 200 and r4.getheader("Content-Type") == "application/json"
     assert json.loads(b4) == {"viewers": None, "last_donation": None, "top_donor": None, "last_follow": None,
-                              "last_sub": None, "live": False}
+                              "last_sub": None, "live": False, "obs_camera_error": ""}
     # kelio apsauga
     for bad in ("/stream/assets/../obs.py", "/stream/assets/../../lth_overlays/obs.py",
                 "/stream/assets/%2e%2e/%2e%2e/obs.py", "/stream/assets/..%2f..%2fobs.py",
@@ -1166,9 +1173,11 @@ def test_program_studio_and_fit_routes(oapp, server, tmp_path, monkeypatch):
     assert r.status == 200 and b == b"<html>scene</html>" and r.getheader("Content-Type").startswith("text/html")
     r, _ = _get(port, "/stream/program/?x=1")
     assert r.status == 301 and r.getheader("Location") == "/stream/program?x=1"
-    assert _get(port, "/stream/studio")[0].status == 404
+    k = oapp.obs.studio_key
+    assert _get(port, "/stream/studio")[0].status == 403  # naršyklei - ne
+    assert _get(port, f"/stream/studio?k={k}")[0].status == 404
     (d / "studio.html").write_text("<html>studio</html>")
-    r, b = _get(port, "/stream/studio")
+    r, b = _get(port, f"/stream/studio?k={k}")
     assert r.status == 200 and b == b"<html>studio</html>" and r.getheader("Access-Control-Allow-Origin") is None
     r, _ = _get(port, "/stream/studio/")
     assert r.status == 301 and r.getheader("Location") == "/stream/studio"
@@ -1346,10 +1355,8 @@ def test_stream_page_studio_logo_camera_media_obs(oapp, qapp, monkeypatch, tmp_p
     monkeypatch.setattr(cc, "toast", lambda t: toasts.append(t))
     opened = []
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda u: opened.append(u.toString()))
-    # studija: įjungia serverį ir atidaro /stream/studio
     oapp.obs.cfg["port"] = _free_port()
-    page._open_studio()
-    assert oapp.obs.running() and opened[-1] == f"{oapp.obs.base_url()}/stream/studio"
+    assert page._ensure_server() and oapp.obs.running()
     # logotipas per failo langą
     logo = tmp_path / "team.png"
     logo.write_bytes(_png(8, 8))
@@ -1426,8 +1433,15 @@ def test_stream_page_studio_logo_camera_media_obs(oapp, qapp, monkeypatch, tmp_p
     monkeypatch.setattr(obslaunch, "obs_running", lambda: True)
     started = []
     monkeypatch.setattr(obslaunch, "start_obs", lambda exe: started.append(exe))
+    from PySide6.QtWidgets import QMessageBox
+    restarted = []
+    monkeypatch.setattr(page, "_restart_obs", lambda exe: restarted.append(exe))
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.No)
+    page._start_obs()  # OBS veikia - atsisakė perkrauti
+    assert not started and not restarted
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
     page._start_obs()
-    assert toasts[-1] == "Close OBS first, then press Start OBS." and not started
+    assert restarted == ["C:/OBS/bin/64bit/obs64.exe"] and not started
     assert pkg.get("obs_exe") == "C:/OBS/bin/64bit/obs64.exe"
     monkeypatch.setattr(obslaunch, "obs_running", lambda: False)
     page._start_obs()
@@ -1707,65 +1721,6 @@ class _FakeView:
         self.w.deleteLater()
 
 
-def test_stream_page_studio_switch(oapp, qapp, monkeypatch):
-    from lth_overlays import webview
-    from lth_overlays.control import stream_page as sp
-    oapp.obs.cfg["port"] = _free_port()
-    monkeypatch.setattr(webview, "available", lambda: False)
-    oapp.open_control_center()
-    cc = oapp.control
-    cc.go("stream")
-    qapp.processEvents()
-    page = cc._pages["stream"]
-    # be WebEngine: pradžioje Settings, Studio - mygtukas naršyklei
-    assert page.mode.value == "settings" and page.stack.currentWidget() is page.settings
-    assert page.note.text() == sp.NOTE_BROWSER
-    page.set_mode("studio")
-    assert page.view is None and page.fallback.isVisibleTo(page)
-    assert oapp.config.data["stream_ui"]["view"] == "studio"
-    page.set_mode("settings")
-    # su WebEngine (imitacija): vaizdas kuriamas rodant, naikinamas išeinant
-    monkeypatch.setattr(webview, "available", lambda: True)
-    views = []
-
-    def make(holder, url, muted=False, fit=False):
-        v = _FakeView(url)
-        views.append(v)
-        return v.w
-    monkeypatch.setattr(webview, "make_view", make)
-    destroyed = []
-    monkeypatch.setattr(webview, "destroy_view", lambda v, now=False: destroyed.append((v, now)))
-    page.set_mode("studio")
-    qapp.processEvents()
-    assert len(views) == 1 and views[0].url == f"{oapp.obs.base_url()}/stream/studio" and oapp.obs.running()
-    assert page.view is views[0].w and not page.fallback.isVisibleTo(page)
-    page.on_show()
-    assert len(views) == 1  # antro nekuria
-    cc.go("drivers")
-    qapp.processEvents()
-    assert destroyed and destroyed[-1] == (views[0].w, False) and page.view is None
-    cc.go("stream")
-    qapp.processEvents()
-    assert len(views) == 2 and page.view is views[1].w
-    page.set_mode("settings")
-    assert destroyed[-1][0] is views[1].w and page.view is None and page.stack.currentWidget() is page.settings
-    page.set_mode("studio")
-    qapp.processEvents()
-    assert len(views) == 3
-    page.release()
-    assert destroyed[-1] == (views[2].w, True)
-    # make_view nepavyko - lieka naršyklės mygtukas
-    monkeypatch.setattr(webview, "make_view", lambda *a, **k: None)
-    page.set_mode("settings")
-    page.set_mode("studio")
-    assert page.view is None and page.fallback.isVisibleTo(page)
-    # Stream Control mygtukas
-    page.b_control.click()
-    assert oapp.stream_control.isVisible()
-    oapp.stream_control.hide()
-    page.set_mode("settings")
-
-
 def test_webview_helpers(monkeypatch):
     from PySide6.QtCore import QUrl
     from lth_overlays import webview
@@ -1926,6 +1881,133 @@ def test_boot_installs_studio_engine(tmp_path, monkeypatch):
 def _json_dump(d):
     import json as _json
     return _json.dumps(d)
+
+
+def test_restart_obs_closes_then_starts(monkeypatch):
+    from lth_overlays import obslaunch as L
+    state = {"running": True, "polls": 0}
+    calls = []
+
+    def run(args, **k):
+        import types
+        calls.append(os.path.basename(args[0]).lower())
+        if args[0].lower().endswith("taskkill.exe"):
+            assert "/F" not in args  # tvarkingai, ne per jėgą
+            return types.SimpleNamespace(returncode=0, stdout="")
+        state["polls"] += 1
+        if state["polls"] > 3:
+            state["running"] = False
+        return types.SimpleNamespace(returncode=0, stdout='"obs64.exe","1"' if state["running"] else "")
+    started = []
+    err = L.restart_obs("C:/OBS/bin/64bit/obs64.exe", run=run, popen=lambda a, **k: started.append(a), sleep=lambda s: None)
+    assert err == "" and calls[1] == "taskkill.exe" and started == [["C:/OBS/bin/64bit/obs64.exe", L.FLAG]]
+    state.update(running=True, polls=-1000)  # neužsidaro
+    started.clear()
+    err = L.restart_obs("C:/OBS/bin/64bit/obs64.exe", wait_s=2, run=run, popen=lambda a, **k: started.append(a),
+                        sleep=lambda s: None)
+    assert err.startswith("OBS didn't close") and not started
+
+
+def test_stream_page_studio_switch(oapp, qapp, monkeypatch):
+    from lth_overlays import webview
+    from lth_overlays.control import stream_page as sp
+    oapp.obs.cfg["port"] = _free_port()
+    monkeypatch.setattr(webview, "available", lambda: False)
+    oapp.open_control_center()
+    cc = oapp.control
+    cc.go("stream")
+    qapp.processEvents()
+    page = cc._pages["stream"]
+    # be WebEngine: Studio skiltis rodo tik atsisiuntimą (naršyklės nebėra)
+    assert page.mode.value == "studio" and page.note.text() == sp.NOTE_ENGINE
+    assert page.view is None and page.fallback.isVisibleTo(page)
+    page.set_mode("settings")
+    assert oapp.config.data["stream_ui"]["view"] == "settings"
+    # su WebEngine (imitacija): vaizdas kuriamas rodant, naikinamas išeinant
+    monkeypatch.setattr(webview, "available", lambda: True)
+    views = []
+
+    def make(holder, url, muted=False, fit=False, camera=False):
+        assert camera  # Studio gali naudoti kamerą
+        v = _FakeView(url)
+        views.append(v)
+        return v.w
+    monkeypatch.setattr(webview, "make_view", make)
+    destroyed = []
+    monkeypatch.setattr(webview, "destroy_view", lambda v, now=False: destroyed.append((v, now)))
+    page.set_mode("studio")
+    qapp.processEvents()
+    assert len(views) == 1 and views[0].url == oapp.obs.studio_url() and "?k=" in views[0].url and oapp.obs.running()
+    assert page.view is views[0].w and not page.fallback.isVisibleTo(page)
+    page.on_show()
+    assert len(views) == 1  # antro nekuria
+    cc.go("drivers")
+    qapp.processEvents()
+    assert destroyed and destroyed[-1] == (views[0].w, False) and page.view is None
+    cc.go("stream")
+    qapp.processEvents()
+    assert len(views) == 2 and page.view is views[1].w
+    page.set_mode("settings")
+    assert destroyed[-1][0] is views[1].w and page.view is None and page.stack.currentWidget() is page.settings
+    page.set_mode("studio")
+    qapp.processEvents()
+    assert len(views) == 3
+    page.release()
+    assert destroyed[-1] == (views[2].w, True)
+    # make_view nepavyko - lieka kortelė
+    monkeypatch.setattr(webview, "make_view", lambda *a, **k: None)
+    page.set_mode("settings")
+    page.set_mode("studio")
+    assert page.view is None and page.fallback.isVisibleTo(page)
+    # Stream Control mygtukas
+    page.b_control.click()
+    assert oapp.stream_control.isVisible()
+    oapp.stream_control.hide()
+    page.set_mode("settings")
+
+
+
+
+def test_studio_view_made_once_when_window_is_recreated(oapp, qapp, monkeypatch):
+    """Pirmas WebEngine vaizdas perkuria langą (hide + show) - Studio neturi atsirasti du kartus."""
+    from lth_overlays import webview
+    oapp.obs.cfg["port"] = _free_port()
+    monkeypatch.setattr(webview, "available", lambda: True)
+    oapp.open_control_center()
+    cc = oapp.control
+    views = []
+    holder = {}
+
+    def make(holder_w, url, muted=False, fit=False, camera=False):
+        v = _FakeView(url)
+        views.append(v)
+        holder["page"].hide()  # kaip Qt, perkuriantis langą kuriant vaizdą
+        holder["page"].show()
+        return v.w
+    monkeypatch.setattr(webview, "make_view", make)
+    monkeypatch.setattr(webview, "destroy_view", lambda v, now=False: None)
+    import lth_overlays.control.stream_page as sp
+    orig = sp.StreamPage.__init__
+
+    def init(self, center):
+        holder["page"] = self
+        orig(self, center)
+    monkeypatch.setattr(sp.StreamPage, "__init__", init)
+    cc.go("stream")
+    page = holder["page"]
+    page.set_mode("studio")
+    qapp.processEvents()
+    assert len(views) == 1 and page.view is views[0].w
+
+
+def test_studio_only_with_key(oapp, server):
+    port = server
+    r, b = _get(port, "/stream/studio")
+    assert r.status == 403 and b"Stream &gt; Studio" in b
+    r, b = _get(port, "/stream/studio?k=wrong")
+    assert r.status == 403
+    r, b = _get(port, f"/stream/studio?k={oapp.obs.studio_key}")
+    assert r.status == 200 and b"Stream studio" in b
 
 
 def test_stream_page_offers_studio_engine(oapp, qapp, monkeypatch):

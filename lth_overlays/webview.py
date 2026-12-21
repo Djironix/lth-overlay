@@ -50,6 +50,11 @@ def is_local(url: QUrl) -> bool:
                                                  and url.host().lower() in LOCAL_HOSTS)
 
 
+def camera_origin_ok(url: QUrl) -> bool:
+    """Kamera - tik mūsų serverio puslapiui (http://127.0.0.1:<port>)."""
+    return url.scheme() == "http" and url.host().lower() in LOCAL_HOSTS
+
+
 def _open_external(url: QUrl) -> bool:
     if url.scheme() in ("http", "https") and not is_local(url):
         from PySide6.QtGui import QDesktopServices
@@ -106,15 +111,27 @@ def _make_classes():
             return False
 
     class LocalPage(QWebEnginePage):
-        def __init__(self, profile, parent):
+        def __init__(self, profile, parent, camera=False):
             super().__init__(profile, parent)
             self.external_opened = []  # testams
+            self.camera = bool(camera)  # Studio: kamera leidžiama tik vietiniam puslapiui; visa kita - ne
             if hasattr(self, "permissionRequested"):
-                self.permissionRequested.connect(lambda perm: perm.deny())
+                self.permissionRequested.connect(self._permission)
             elif hasattr(self, "featurePermissionRequested"):  # senesnis Qt
-                self.featurePermissionRequested.connect(
-                    lambda origin, feat: self.setFeaturePermission(
-                        origin, feat, QWebEnginePage.PermissionPolicy.PermissionDeniedByUser))
+                self.featurePermissionRequested.connect(self._feature)
+
+        def _permission(self, perm):
+            from PySide6.QtWebEngineCore import QWebEnginePermission
+            if (self.camera and perm.permissionType() == QWebEnginePermission.PermissionType.MediaVideoCapture
+                    and camera_origin_ok(perm.origin())):
+                perm.grant()
+            else:
+                perm.deny()
+
+        def _feature(self, origin, feat):
+            ok = self.camera and feat == QWebEnginePage.Feature.MediaVideoCapture and camera_origin_ok(origin)
+            P = QWebEnginePage.PermissionPolicy
+            self.setFeaturePermission(origin, feat, P.PermissionGrantedByUser if ok else P.PermissionDeniedByUser)
 
         def acceptNavigationRequest(self, url, nav_type, is_main):  # noqa: N802
             if is_local(url):
@@ -130,7 +147,7 @@ def _make_classes():
             pass
 
     class LocalView(QWebEngineView):
-        def __init__(self, parent=None, muted=False):
+        def __init__(self, parent=None, muted=False, camera=False):
             super().__init__(parent)
             # profilis be vardo = off-the-record (niekas nerašoma į diską); tėvas - laikiklis, ne vaizdas,
             # kad būtų sunaikintas po puslapio
@@ -143,7 +160,7 @@ def _make_classes():
                     QWebEngineProfile.PersistentPermissionsPolicy.AskEveryTime)
             prof.downloadRequested.connect(lambda item: item.cancel())
             self.profile_ = prof
-            page = LocalPage(prof, self)
+            page = LocalPage(prof, self, camera=camera)
             page.setAudioMuted(bool(muted))
             self.setPage(page)
             self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -204,7 +221,7 @@ addEventListener("resize",fit);fit();
 </script></body></html>"""
 
 
-def make_view(holder, url: str, muted: bool = False, fit: bool = False):
+def make_view(holder, url: str, muted: bool = False, fit: bool = False, camera: bool = False):
     """QWebEngineView su vietiniu puslapiu. holder - ilgiau gyvenantis valdiklis (profilio tėvas). None - nepavyko.
     fit - 1920x1080 puslapis sumažinamas iki vaizdo dydžio (peržiūra)."""
     if not available():
@@ -213,7 +230,7 @@ def make_view(holder, url: str, muted: bool = False, fit: bool = False):
         cls = _make_classes()["LocalView"]
     except ImportError:  # pvz. QApplication sukurtas be AA_ShareOpenGLContexts arba trūksta modulio
         return None
-    view = cls(holder, muted=muted)
+    view = cls(holder, muted=muted, camera=camera)
     if fit:
         base, _, name = url.rpartition("/")
         view.setHtml(FIT_PAGE % name, QUrl(base + "/"))

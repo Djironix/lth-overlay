@@ -1,7 +1,8 @@
 """OBS paleidimas su --enable-media-stream (Windows): be jo naršyklės šaltinis negauna kameros.
 
 obs64.exe ieškom registre (HKLM\\SOFTWARE\\OBS Studio, taip pat WOW6432Node) ir įprastuose Program Files
-keliuose; nerastą žmogus parenka pats (išsaugoma stream_pkg.obs_exe). Jei OBS jau veikia - antro nepaleidžiam.
+keliuose; nerastą žmogus parenka pats (išsaugoma stream_pkg.obs_exe). Jei OBS jau veikia - pasiūlom jį perkrauti:
+close_obs() tvarkingai uždaro (taskkill be /F - kaip lango uždarymas), tada paleidžiam su FLAG.
 Jokio shell, jokios konsolės, procesas atskirtas nuo programos.
 """
 from __future__ import annotations
@@ -96,3 +97,34 @@ def start_obs(exe: str, popen=subprocess.Popen):
     args, cwd = launch_args(exe)
     return popen(args, cwd=cwd, close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                  stderr=subprocess.DEVNULL, creationflags=DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
+
+
+def close_obs(run=subprocess.run) -> bool:
+    """Tvarkingai uždaro OBS (kaip paspaudus X; transliuojant OBS pats paklaus). True - komanda išsiųsta."""
+    root = os.environ.get("SystemRoot") or "C:\\Windows"
+    try:
+        r = run([os.path.join(root, "System32", "taskkill.exe"), "/IM", EXE], capture_output=True, text=True,
+                timeout=10, creationflags=CREATE_NO_WINDOW, stdin=subprocess.DEVNULL)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0
+
+
+def restart_obs(exe: str, wait_s: float = 20.0, run=subprocess.run, popen=subprocess.Popen, sleep=None) -> str:
+    """Uždaro OBS ir paleidžia su kameros leidimu. Grąžina "" arba klaidos tekstą (darbo gijai)."""
+    import time
+    sleep = sleep or time.sleep
+    if obs_running(run) and not close_obs(run):
+        return "Could not close OBS"
+    t = 0.0
+    while obs_running(run):
+        if t >= wait_s:
+            return "OBS didn't close. Close it yourself, then press Start OBS"
+        sleep(0.5)
+        t += 0.5
+    sleep(1.0)  # OBS baigia rašyti nustatymus
+    try:
+        start_obs(exe, popen)
+    except OSError as e:
+        return f"Could not start OBS ({e.strerror or e})"
+    return ""

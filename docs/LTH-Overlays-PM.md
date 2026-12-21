@@ -1,6 +1,6 @@
 # LTH Overlays — produkto ir darbų planas (handoff)
 
-Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.3** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
+Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.4** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
 
 ---
 
@@ -27,6 +27,19 @@ Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.3** · Toliau: Windows pati
    - Antivirusams draugiškai: jokio PyInstaller one-file, UPX, klaviatūros hook'ų, admin teisių ar kodo atsisiuntimo.
 
 ---
+
+## v0.8.4 — Studio tik programoje, kamera (2026-12-21)
+- /stream/studio reikalauja `?k=<ObsServer.studio_key>` (naujas kiekvieną paleidimą) - naršyklei 403. Nebėra
+  „Open studio“ naršyklėje. Studio vaizdas: `make_view(..., camera=True)` - leidžiama tik MediaVideoCapture
+  http://127.0.0.1 puslapiui. Dvigubo vaizdo klaida: pirmas WebEngine vaizdas perkuria langą (hide/show) ->
+  `_ensure_view` pakartotinai; dabar `_making` sargas.
+- Kamera: deviceId skiriasi kiekvienoje naršyklėje (Chrome / Qt / OBS CEF) -> saugomas ir `camera.device_name`,
+  `pickDevice()` randa pagal vardą. ?preview=1 (Stream Control) kameros neatidaro. OBS puslapis (window.obsstudio)
+  praneša klaidą per /stream/devices {error, obs:true} -> `pkg.obs_camera_error` (live.json, Stream skirtukas).
+- Studio Live režimas (numatytas): /stream/program?preview=1 peržiūra, scenų mygtukai keičia eterį, countdown
+  antraštėje, dešinėje chat + įvykiai, apačioje skaičiai - iš /stream/feed.json (`StreamPackage.feed`, UI gijoje).
+  Edit - redaktorius. Streamlabs nuorodos tikrinamos (`slWidget`: alert-box / chat-box + ilgas žetonas, ne dashboard).
+- Start OBS, kai OBS veikia: `obslaunch.restart_obs` (taskkill be /F, laukia iki 20 s, paleidžia su FLAG).
 
 ## v0.8.3 — senos kopijos nebeperima paleidimo (2026-12-21)
 - Priežastis: 0.4.0 pirmą kartą paleista įrašė Run raktą į savo aplanką (Downloads\LTH-Overlays-0.4.0-win64);

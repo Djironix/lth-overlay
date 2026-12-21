@@ -13,7 +13,8 @@ URL:
   /stream/<scene>        stream paketo scena (intro|starting|live|brb|outro), žr. data/stream/CONTRACT.md
   /stream/assets/<f>     scenų failai; /stream/fonts/<f> šriftai; /stream/logo logotipas
   /stream/state.json     būsena (long-poll ?v=<versija>); /stream/live.json žiūrovai, aukos...
-  /stream/program        vienas puslapis, pats sekantis sceną (OBS); /stream/studio naršyklės redaktorius
+  /stream/program        vienas puslapis, pats sekantis sceną (OBS); /stream/studio?k=<raktas> redaktorius - tik
+                         programos Stream skirtuke (raktas kiekvienam paleidimui naujas; naršyklei - 403)
   /stream/media/<scena>  scenos paveikslėlis / vaizdo įrašas (Range užklausos)
 POST (tik studijai: X-LTH-Studio: 1, Host / Origin - šis serveris, Content-Length, be CORS):
   /stream/state.json     redaguojama būsena (JSON)
@@ -222,6 +223,8 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(503, b"stream scene files missing", "text/plain", cors=False)
             return self._file(full)
         if rest == "studio":
+            if (q.get("k") or [""])[0] != self.obs.studio_key:
+                return self._send(403, STUDIO_ONLY_IN_APP, "text/html; charset=utf-8", cors=False)
             full = os.path.join(DATA_DIR, "studio.html")
             if not os.path.isfile(full):
                 return self._send(404, b"not found", "text/plain", cors=False)
@@ -251,6 +254,14 @@ class _Handler(BaseHTTPRequestHandler):
             if body is None:
                 return self._send(204, extra=hdr, cors=False)
             return self._send(200, body, "application/json", hdr, cors=False)
+        if rest == "feed.json":  # Studio (Live): chat + įvykiai + skaičiai
+            pkg.touch_live()
+            try:
+                data = pkg.call_in_gui(pkg.feed, timeout=5.0)
+            except FutureTimeout:
+                return self._send(503, b"busy", "text/plain", cors=False)
+            return self._send(200, json.dumps(data, ensure_ascii=False, default=str).encode("utf-8"),
+                              "application/json", cors=False)
         if rest == "live.json":
             pkg.touch_live()
             return self._send(200, json.dumps(pkg.live_info(), ensure_ascii=False).encode("utf-8"),
@@ -444,6 +455,11 @@ def _no_constant(name):
     raise ValueError(f"{name} is not allowed")
 
 
+STUDIO_ONLY_IN_APP = ("<!doctype html><meta charset=utf-8><title>LTH Overlays</title><body style=\"background:#0b0c0f;"
+                      "color:#eef0f3;font:16px system-ui,sans-serif;display:grid;place-items:center;height:90vh\">"
+                      "<p>The Studio opens in LTH Overlays: Stream &gt; Studio.</p>").encode("utf-8")
+
+
 class ObsServer(QObject):
     """HTTP gija + UI laikmatis, piešiantis prašomus valdiklius."""
 
@@ -456,6 +472,8 @@ class ObsServer(QObject):
         self._inst = {}  # name -> nematomas valdiklis
         self._state = {}  # (name, demo) -> paskutinis turinio raktas
         self._seq = 0
+        import secrets
+        self.studio_key = secrets.token_urlsafe(18)  # Studio tik programoje: naršyklė rakto nežino
         self._layout = {}  # screen -> dict
         self._httpd = None
         self._thread = None
@@ -480,6 +498,9 @@ class ObsServer(QObject):
 
     def base_url(self) -> str:
         return f"http://127.0.0.1:{self.port()}"
+
+    def studio_url(self) -> str:
+        return f"{self.base_url()}/stream/studio?k={self.studio_key}"
 
     def running(self) -> bool:
         return self._httpd is not None
