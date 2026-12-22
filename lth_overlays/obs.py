@@ -13,6 +13,7 @@ URL:
   /stream/<scene>        stream paketo scena (intro|starting|live|brb|outro), žr. data/stream/CONTRACT.md
   /stream/assets/<f>     scenų failai; /stream/fonts/<f> šriftai; /stream/logo logotipas
   /stream/state.json     būsena (long-poll ?v=<versija>); /stream/live.json žiūrovai, aukos...
+  /stream/widgets.json   LTH overlay'ai (Relative, Standings...) stream scenoms: [{name, title, cat, w, h}]
   /stream/program        vienas puslapis, pats sekantis sceną (OBS); /stream/studio?k=<raktas> redaktorius - tik
                          programos Stream skirtuke (raktas kiekvienam paleidimui naujas; naršyklei - 403)
   /stream/media/<scena>  scenos paveikslėlis / vaizdo įrašas (Range užklausos)
@@ -254,6 +255,14 @@ class _Handler(BaseHTTPRequestHandler):
             if body is None:
                 return self._send(204, extra=hdr, cors=False)
             return self._send(200, body, "application/json", hdr, cors=False)
+        if rest == "widgets.json":  # LTH overlay'ai, kuriuos galima įdėti į stream sceną
+            out = []
+            for w in WIDGETS:
+                g = w.geometry or {}
+                wd = int(g.get("width") or 400)
+                ht = int(g.get("height") or round(wd * 0.6))
+                out.append({"name": w.name, "title": w.title, "cat": w.category, "w": wd, "h": ht})
+            return self._send(200, json.dumps(out, ensure_ascii=False).encode("utf-8"), "application/json", cors=False)
         if rest == "feed.json":  # Studio (Live): chat + įvykiai + skaičiai
             pkg.touch_live()
             try:

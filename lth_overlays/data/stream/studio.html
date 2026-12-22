@@ -52,6 +52,20 @@ header .seg button{min-height:32px;padding:5px 12px}
 .layers button.hid{opacity:.45;text-decoration:line-through}
 .layers button.on{border-color:var(--blue);background:#17304d}
 .layers .add{border-style:dashed;color:var(--gold)}
+.wmenu{position:fixed;z-index:200;background:var(--p);border:1px solid var(--line);border-radius:10px;padding:6px;box-shadow:0 12px 40px rgba(0,0,0,.55);
+  max-height:min(70vh,520px);overflow-y:auto;min-width:220px;scrollbar-width:thin}
+.wmenu i{display:block;font-style:normal;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);padding:8px 10px 4px}
+.wmenu button{display:block;width:100%;text-align:left;border:0;background:none;border-radius:6px;padding:7px 10px;font-size:14px;color:var(--ink)}
+.wmenu button:hover{background:var(--p2)}
+/* Live: LTH overlays on the on-air screen, one click to show / hide */
+.ovbar{display:none}
+body.live .ovbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px;flex:none}
+.ovbar>i{font-style:normal;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin-right:4px}
+.ovbar button{border:1.5px solid #343944;background:#20242c;border-radius:999px;padding:5px 14px;min-height:34px;font-size:14px;font-weight:600;color:#fff}
+.ovbar button.on{background:#123b26;border-color:#2fbf71;color:#d9ffe9}
+.ovbar button.on::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#2fbf71;margin-right:7px;vertical-align:1px}
+.ovbar button.add{border-style:dashed;color:var(--gold);background:none;font-weight:500}
+.ovbar .none{color:var(--dim);font-size:13px}
 .hint{color:var(--dim);font-size:12px;margin-top:6px;flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .note{color:var(--dim);font-size:12.5px;overflow-wrap:anywhere}
 .mode button{min-width:72px}
@@ -125,6 +139,7 @@ body.live .livepanel{display:flex;flex-direction:column;flex:1;min-height:0}
 <div class="app">
 <section class="stage">
   <div class="scwrap"><div class="screen" id="screen"><iframe id="sc" title="Scene"></iframe><iframe id="pv" title="On air"></iframe></div></div>
+  <div class="ovbar" id="ovbar"></div>
   <div class="livebar" id="livebar"></div>
   <div class="layers" id="layers"></div>
   <div class="hint" title="Click anything on the screen to edit it. Drag to move, pull a corner to resize (Shift: free size for frames). It snaps to the centre and edges; hold Alt to place freely. Arrow keys nudge, Delete hides. The preview shows sample data.">Drag to move, corners to resize (Shift: free size). Alt: no snapping. Arrows nudge, Delete hides. Sample data.</div>
@@ -339,14 +354,14 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     else if (e.type === "delete") delEl(e.id);
     else if (e.type === "edit-text") { sel = e.id; showPane("el"); const t = $("f-text"); if (t) { t.focus(); t.select(); } }
   }
-  function renderAll() { sceneTabs(); layers(); gallery(); paneEl(); if (pane === "co") paneCo(); if (pane === "tx") paneTx(); if (pane === "ca") paneCa(); if (pane === "me") paneMe(); }
+  function renderAll() { sceneTabs(); layers(); gallery(); paneEl(); ovbar(); if (pane === "co") paneCo(); if (pane === "tx") paneTx(); if (pane === "ca") paneCa(); if (pane === "me") paneMe(); }
   function sceneTabs() {
     const cur = mode === "live" ? (S && S.scene) : scene();
     $("scenes").innerHTML = SCENES.map(([k, t]) => `<button data-k="${k}" class="${k === cur ? "on" : ""}">${t}</button>`).join("");
   }
   $("scenes").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b || !api) return;
-    if (mode === "live") { if (S.scene !== b.dataset.k) liveSet((s) => { s.scene = b.dataset.k; }); sceneTabs(); return; }  // on air now
+    if (mode === "live") { if (S.scene !== b.dataset.k) liveSet((s) => { s.scene = b.dataset.k; }); sceneTabs(); ovbar(); return; }  // on air now
     view = b.dataset.k; sel = null;
     if (!APP) { S.scene = view; save(); }  // in the app the on-air screen is switched from the Stream tab
     api.setScene(view, !editing); sceneTabs(); layers(); paneEl(); if (pane === "me") paneMe();
@@ -376,7 +391,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
       setEditing(true);
     }
     if (api && S) api.replace(S);  // the editor drops / takes the camera
-    sceneTabs(); tickCd();
+    sceneTabs(); tickCd(); ovbar();
   }
   const ago = (t) => { const s = Math.max(0, Date.now() / 1000 - t); return s < 60 ? "now" : s < 3600 ? Math.floor(s / 60) + "m" : Math.floor(s / 3600) + "h"; };
   const who = (d) => d ? `<b>${esc(d.name)}</b><u>${esc(d.amount || "")}</u>` : "<b>–</b><u></u>";
@@ -443,11 +458,12 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
   function layers() {
     if (!api) return;
     $("layers").innerHTML = api.elements().map((x) => `<button data-id="${esc(x.id)}" class="${x.hidden ? "hid " : ""}${x.id === sel ? "on" : ""}">${esc(x.name)}</button>`).join("") +
-      '<button class="add" id="addText">+ Text</button>';
+      '<button class="add" id="addText">+ Text</button>' + (APP ? '<button class="add" id="addOv" title="Relative, Standings and the other LTH overlays">+ Overlay</button>' : "");
   }
   $("layers").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b || !api) return;
     if (b.id === "addText") { addText(); return; }
+    if (b.id === "addOv") { overlayMenu(b, scene()); return; }
     if (!editing) setEditing(true);
     api.select(b.dataset.id);
   });
@@ -461,6 +477,82 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     api.select(id);
     const t = $("f-text"); if (t) { t.focus(); t.select(); }
   }
+  // ---------------------------------------------------------------- LTH overlays (Relative, Standings...) on a screen
+  let WLIST = null;
+  function widgets() {
+    if (WLIST) return Promise.resolve(WLIST);
+    return fetch("widgets.json", {cache: "no-store"}).then((r) => r.json()).then((j) => (WLIST = Array.isArray(j) ? j : []))
+      .catch(() => []);
+  }
+  function closeMenu() { const m = document.querySelector(".wmenu"); if (m) m.remove(); }
+  document.addEventListener("pointerdown", (e) => { if (!e.target.closest(".wmenu") && !e.target.closest("#addOv, .ovbar .add")) closeMenu(); });
+  function overlayMenu(btn, sc) {
+    closeMenu();
+    widgets().then((list) => {
+      if (!list.length) return;
+      const m = document.createElement("div");
+      m.className = "wmenu";
+      const cats = [...new Set(list.map((w) => w.cat || "Other"))];
+      m.innerHTML = cats.map((c) => `<i>${esc(c)}</i>` + list.filter((w) => (w.cat || "Other") === c)
+        .map((w) => `<button data-w="${esc(w.name)}">${esc(w.title)}</button>`).join("")).join("");
+      document.body.appendChild(m);
+      const r = btn.getBoundingClientRect(), mh = m.offsetHeight, mw = m.offsetWidth;
+      m.style.left = Math.max(8, Math.min(innerWidth - mw - 8, r.left)) + "px";
+      m.style.top = (r.top - mh - 6 > 8 ? r.top - mh - 6 : Math.min(innerHeight - mh - 8, r.bottom + 6)) + "px";
+      m.onclick = (e) => {
+        const b = e.target.closest("button[data-w]"); if (!b) return;
+        closeMenu();
+        addOverlay(list.find((w) => w.name === b.dataset.w), sc);
+      };
+    });
+  }
+  async function nativeSize(w) {  // the overlay's real size: ask the app for one sample frame
+    for (let i = 0; i < 4; i++) {
+      try {
+        const r = await fetch(`../f/${encodeURIComponent(w.name)}.png?have=-1&demo=1`, {cache: "no-store"});
+        if (r.status === 200) {
+          const bmp = await createImageBitmap(await r.blob());
+          if (bmp.width > 8 && bmp.height > 8) return [bmp.width, bmp.height];
+        }
+      } catch (e) { /* try again */ }
+      await new Promise((ok) => setTimeout(ok, 350));
+    }
+    return [w.w, w.h];
+  }
+  async function addOverlay(w0, sc) {
+    if (!w0 || !S) return;
+    const [nw, nh] = await nativeSize(w0);
+    const w = Object.assign({}, w0, {w: nw, h: nh});
+    const id = "w" + Date.now().toString(36);
+    const k = Math.min(1, 640 / w.w, 720 / w.h);  // native size, but never bigger than a third of the screen
+    const ww = Math.round(w.w * k), hh = Math.round(w.h * k);
+    const n = ((S.custom || {})[sc] || []).filter((c) => c.w).length;
+    const rect = [1920 - ww - 40 - n * 24, 120 + n * 24, ww, hh];
+    const add = (s) => {
+      s.custom = s.custom || {}; (s.custom[sc] = s.custom[sc] || []).push({id, w: w.name, name: w.title});
+      s.layout = s.layout || {}; (s.layout[sc] = s.layout[sc] || {})[id] = {rect};
+    };
+    if (mode === "live") { liveSet(add); ovbar(); return; }  // on air right now
+    change(add);
+    if (!editing) setEditing(true);
+    api.select(id);
+  }
+  function ovbar() {
+    if (mode !== "live" || !S) return;
+    const sc = S.scene, items = ((S.custom || {})[sc] || []).filter((c) => c.w), lay = (S.layout || {})[sc] || {};
+    $("ovbar").innerHTML = "<i>Overlays</i>" + (items.length ? items.map((c) => `<button data-ov="${esc(c.id)}" class="${(lay[c.id] || {}).hidden ? "" : "on"}" title="Show / hide on stream">${esc(c.name || c.w)}</button>`).join("")
+      : '<span class="none">None on this screen</span>') + '<button class="add" title="Relative, Standings and the other LTH overlays">+ Overlay</button>';
+  }
+  $("ovbar").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b || !S) return;
+    if (b.classList.contains("add")) { overlayMenu(b, S.scene); return; }
+    const id = b.dataset.ov, sc = S.scene;
+    liveSet((s) => {
+      s.layout = s.layout || {}; const L2 = (s.layout[sc] = s.layout[sc] || {});
+      L2[id] = Object.assign({}, L2[id] || {}, {hidden: !(L2[id] || {}).hidden});
+    });
+    ovbar();
+  });
   function delEl(id) {
     const cs = ((S.custom || {})[scene()] || []);
     if (cs.some((c) => c.id === id)) {
@@ -512,16 +604,17 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
       $("resetScene").onclick = () => change((s) => { if (s.layout) delete s.layout[scene()]; });
       return;
     }
-    const pal = curPal(), o = L(sel), st = ST(sel), frame = sel === "cam" || sel === "game";
-    const tx = textOf(sel);
     const info = api.elements().find((x) => x.id === sel) || {};
+    const ov = !!info.overlay;
+    const pal = curPal(), o = L(sel), st = ST(sel), frame = sel === "cam" || sel === "game" || ov;
+    const tx = ov ? null : textOf(sel);
     let h = `<h3 class="ttl">${esc(api.elementName(sel))}</h3>`;
     h += `<div class="row"><label>Show</label><div class="f"><label class="sw"><input type="checkbox" id="f-show" ${info.hidden ? "" : "checked"}> on this screen</label></div></div>`;
     if (tx) h += `<div class="row"><label>${tx[0]}</label><div class="f"><input type="text" id="f-text" value="${esc(tx[1](S) || "")}"></div></div>`;
     if (frame) {
       const r = frameRect(sel);
       h += `<div class="row"><label>Position</label><div class="f"><span class="num"><i>X</i><input type="number" id="f-x" value="${r[0]}" aria-label="X"></span><span class="num"><i>Y</i><input type="number" id="f-y" value="${r[1]}" aria-label="Y"></span><span class="unit"></span></div></div>` +
-        `<div class="row"><label>Size</label><div class="f"><span class="num"><i>W</i><input type="number" id="f-w" value="${r[2]}" aria-label="Width"></span><span class="num"><i>H</i><input type="number" id="f-h" value="${r[3]}" aria-label="Height"></span><span class="note unit">16:9</span></div></div>`;
+        `<div class="row"><label>Size</label><div class="f"><span class="num"><i>W</i><input type="number" id="f-w" value="${r[2]}" aria-label="Width"></span><span class="num"><i>H</i><input type="number" id="f-h" value="${r[3]}" aria-label="Height"></span><span class="note unit">${ov ? "" : "16:9"}</span></div></div>`;
     } else {
       const s = +o.s || 1;
       h += `<div class="row"><label>Size</label><div class="f"><input type="range" id="f-s" min="20" max="400" value="${Math.round(s * 100)}"><span class="val" id="f-sv">${Math.round(s * 100)}%</span></div></div>`;
@@ -537,12 +630,13 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
         IT.map(([k, n]) => `<div class="row"><label class="sw"><input type="checkbox" data-bi="${k}" ${items.includes(k) ? "checked" : ""}> ${n}</label></div>`).join("") +
         `<div class="row"><label class="sw"><input type="checkbox" data-bb="socials" ${b.socials === true || (b.socials == null && !items.length) ? "checked" : ""}> Socials</label></div></div>`;
     }
+    if (ov) h += `<p class="note">The app draws this overlay with its own settings (Widgets tab). It shows live data while you drive; here it shows sample data.</p>`;
     h += "<h3>Look</h3>";
-    if (sel !== "game") {
+    if (!ov && sel !== "game") {
       h += `<div class="row"><label>Font</label><div class="f"><select id="f-font"><option value="">Theme font</option>` +
         api.fonts().map((f) => `<option ${st.font === f ? "selected" : ""}>${esc(f)}</option>`).join("") + "</select></div></div>";
     }
-    h += colorRow("Text", "color", sel, pal.fg) + colorRow(frame ? "Frame" : "Accent", "accent", sel, pal.accent);
+    if (!ov) h += colorRow("Text", "color", sel, pal.fg) + colorRow(frame ? "Frame" : "Accent", "accent", sel, pal.accent);
     if (PANEL.includes(sel)) {
       h += colorRow("Panel", "panel", sel, pal.bg);
       const pa = st.panelA != null ? +st.panelA : 0.82;
@@ -564,6 +658,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
       const upd = (k) => (e) => {
         const r = frameRect(sel).slice(), v = Math.round(+e.target.value || 0);
         if (k < 2) r[k] = v;
+        else if (ov) { const ar = r[2] / Math.max(1, r[3]); if (k === 2) { r[2] = Math.max(80, v); r[3] = Math.round(r[2] / ar); } else { r[3] = Math.max(40, v); r[2] = Math.round(r[3] * ar); } }
         else if (k === 2) { r[2] = Math.max(160, v); r[3] = Math.round(r[2] * 9 / 16); }
         else { r[3] = Math.max(90, v); r[2] = Math.round(r[3] * 16 / 9); }
         change(() => setL(sel, {rect: r}));

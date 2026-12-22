@@ -1,6 +1,6 @@
 # LTH Overlays — produkto ir darbų planas (handoff)
 
-Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.6** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
+Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.7** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
 
 ---
 
@@ -27,6 +27,13 @@ Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.6** · Toliau: Windows pati
    - Antivirusams draugiškai: jokio PyInstaller one-file, UPX, klaviatūros hook'ų, admin teisių ar kodo atsisiuntimo.
 
 ---
+
+## v0.8.7 — LTH overlay'ai stream scenose (2026-12-22)
+- state.custom[scene] įrašas {id, w: <valdiklis>, name} + layout[scene][id].rect: engine piešia `.wbox` su
+  iframe /w/<valdiklis>?fit=1 (Studio redaktoriuje &demo=1). /stream/widgets.json - sąrašas meniu.
+- Studio: „+ Overlay“ (Edit) ir Live juosta „Overlays“ (įjungti / išjungti eteryje, pridėti į eterio sceną be undo).
+  Dydis - tikras valdiklio kadras (/f/<v>.png?demo=1), ne didesnis nei 640x720.
+- Be Alert Box nuorodos Studio nerodo tuščio ALERTS rėmelio (ir sluoksnių sąraše jo nėra).
 
 ## v0.8.6 — 40 temų, OBS capture, Šymkos feedback (2026-12-22)
 - 40 naujų shader temų (scene3d.js FRAG SET A-D; themes.js; engine.js glIdea("shader")), kategorijos Retro, Pop,

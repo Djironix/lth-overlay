@@ -2161,3 +2161,21 @@ def test_streamlabs_widget_links():
         assert widget_problem(u, kind).startswith("Not a"), u
     assert clean_widget_url(f" 'http://streamlabs.com/alert-box/v3/{tok}?A=1' ") == \
         f"https://streamlabs.com/alert-box/v3/{tok}?A=1"  # žetono / užklausos raidės nekeičiamos
+
+
+def test_stream_overlays_list_and_state(oapp, server):
+    """LTH overlays (Relative, Standings...) can be put on a stream screen."""
+    import json as _json
+    from lth_overlays import streampkg
+    r, b = _get(server, "/stream/widgets.json")
+    lst = _json.loads(b)
+    assert r.status == 200 and any(w["name"] == "relative" and w["title"] and w["w"] > 0 and w["h"] > 0 for w in lst)
+    ok = streampkg.check_studio_state({"custom": {"live": [{"id": "w1", "w": "relative", "name": "Relative"},
+                                                          {"id": "t1", "text": "Hi"}]}})
+    assert ok["custom"]["live"][0]["w"] == "relative"
+    for bad in ({"id": "w1", "w": "../etc"}, {"id": "w1", "w": 3}, {"id": "w1", "w": "relative", "name": 5}):
+        try:
+            streampkg.check_studio_state({"custom": {"live": [bad]}})
+        except ValueError:
+            continue
+        raise AssertionError(bad)

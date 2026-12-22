@@ -352,6 +352,9 @@ def check_studio_state(data) -> dict:
                 for it in items:
                     _need(isinstance(it, dict) and isinstance(it.get("id"), str) and it["id"]
                           and isinstance(it.get("text", ""), str), "custom")
+                    if "w" in it:  # LTH overlay'us (Relative, Standings...); ištrinta kopija - tiesiog tuščias langelis
+                        _need(isinstance(it["w"], str) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", it["w"]) is not None
+                              and isinstance(it.get("name", ""), str), "custom")
         elif k == "media":
             for sc, m in v.items():
                 _need(sc in SCENES and isinstance(m, dict), "media")

@@ -138,6 +138,11 @@
     const o = lay("chat");
     return o.rect ? o.rect.slice(0, 4).map(Number) : [1460, 140, 420, 560];
   }
+  function wRect(ct) {  // an added LTH overlay's box
+    const o = lay(ct.id);
+    return o.rect ? o.rect.slice(0, 4).map(Number) : [W - 520, 140, 480, 300];
+  }
+  function wItem(id) { return ((state.custom || {})[scene] || []).find((c) => c.id === id && c.w); }
   function alertRect() {
     if (isHidden("alerts", false) && !editing) return null;
     const o = lay("alerts");
@@ -221,7 +226,8 @@
     if (LAYOUT.game[sc]) ids.push("game");
     ids.push("cam");
     if (sc !== "intro") ids.push("bar");
-    ids.push("chat", "alerts");
+    ids.push("chat");
+    if (slWidget((state.streamlabs || {}).alert_url, "alert-box")) ids.push("alerts");  // no alert link: nothing to place
     for (const c of ((state.custom || {})[sc] || [])) ids.push(c.id);
     return ids;
   }
@@ -264,7 +270,14 @@
       h = elHtml("bug", `<div class="bug"><img class="logo" src="${logoUrl()}" alt=""><span class="t">${title}</span>` +
         `<span class="live"><i></i>${esc(tx.live_tag || "LIVE")}</span></div>`);
     }
-    for (const ct of ((state.custom || {})[scene] || [])) {  // free text the streamer added
+    for (const ct of ((state.custom || {})[scene] || [])) {  // free text and LTH overlays the streamer added
+      if (ct.w) {  // an LTH overlay (Relative, Standings...): the app draws it, the page shows it in its box
+        const r = wRect(ct), hid = isHidden(ct.id, false);
+        if (hid && !editing) continue;
+        h += `<div class="el wbox${hid ? " hid" : ""}" data-el="${esc(ct.id)}" style="left:${r[0]}px;top:${r[1]}px;width:${r[2]}px;height:${r[3]}px;${styleVars(ct.id)}">` +
+          `<iframe class="wf" src="${BASE}/../w/${encodeURIComponent(ct.w)}?fit=1${DEMO ? "&demo=1" : ""}" scrolling="no" tabindex="-1"></iframe></div>`;
+        continue;
+      }
       if (!DEF[scene][ct.id]) DEF[scene][ct.id] = [960, 540, .5];
       h += elHtml(ct.id, `<div class="ctext">${esc(ct.text || "Text")}</div>`);
     }
@@ -282,17 +295,17 @@
     // Streamlabs alert box: a 1920x1080 page scaled into its box
     const al = (state.streamlabs && state.streamlabs.alert_url) || "";
     const alr = alertRect(), alOk = slWidget(al, "alert-box");
-    if (alr && (alOk || editing)) {
+    if (alr && alOk) {
       const k = alr[2] / W;
-      h = `<div class="el alertbox${alOk ? "" : " hid"}" data-el="alerts" style="left:${alr[0]}px;top:${alr[1]}px;width:${alr[2]}px;height:${alr[3]}px">` +
+      h = `<div class="el alertbox${isHidden("alerts", false) ? " hid" : ""}" data-el="alerts" style="left:${alr[0]}px;top:${alr[1]}px;width:${alr[2]}px;height:${alr[3]}px">` +
         (alOk ? `<iframe class="alerts" src="${esc(al)}" allow="autoplay" scrolling="no" style="transform:scale(${k})"></iframe>` : '<div class="ph">ALERTS</div>') + "</div>" + h;
     }
     if (h !== built) {
       // keep the alert / chat iframes and the live camera alive across rebuilds (they would reload / blink)
-      const keepF = [...ui.querySelectorAll("iframe.alerts, iframe.chatf")];
+      const keepF = [...ui.querySelectorAll("iframe.alerts, iframe.chatf, iframe.wf")];
       const vid = camVideo && camVideo.parentNode ? camVideo : null;
       ui.innerHTML = h;
-      for (const neu of ui.querySelectorAll("iframe.alerts, iframe.chatf")) {
+      for (const neu of ui.querySelectorAll("iframe.alerts, iframe.chatf, iframe.wf")) {
         const old = keepF.find((f) => f.className === neu.className && f.src === neu.src);
         if (old) { old.style.transform = neu.style.transform; neu.replaceWith(old); }
       }
@@ -1683,7 +1696,7 @@
   function elName(id) {
     if (EL_NAMES[id]) return EL_NAMES[id];
     const ct = ((state.custom || {})[scene] || []).find((c) => c.id === id);
-    return ct ? "Text: " + (ct.text || "").slice(0, 18) : id;
+    return ct ? (ct.w ? (ct.name || ct.w) : "Text: " + (ct.text || "").slice(0, 18)) : id;
   }
   function select(id) {
     selId = id && elOf(id) ? id : null;
@@ -1696,6 +1709,8 @@
     if (id === "game") return {rect: gameRect()};
     if (id === "chat") return {rect: chatRect()};
     if (id === "alerts") return {rect: alertRect()};
+    const wi = wItem(id);
+    if (wi) return {rect: wRect(wi)};
     if (id === "bar") { const s = +o.s || 1; return {y: o.y != null ? +o.y : ((state.bar || {}).pos === "top" ? 0 : H - 40 * s), s}; }
     const d = (DEF[scene] || {})[id] || [960, 540, .5];
     return {x: o.x != null ? +o.x : d[0], y: o.y != null ? +o.y : d[1], s: +o.s || 1};
@@ -1780,7 +1795,8 @@
     } else if (start.rect) {  // resize a frame from the opposite corner, 16:9 unless Shift
       const r = start.rect, m = drag.mode;
       const ox = m.includes("l") ? r[0] + r[2] : r[0], oy = m.includes("t") ? r[1] + r[3] : r[1];
-      let w = Math.max(160, Math.abs(px - ox)), h = Math.max(90, Math.abs(py - oy));
+      const small = !!wItem(drag.id);  // overlays like the relative can be narrow
+      let w = Math.max(small ? 80 : 160, Math.abs(px - ox)), h = Math.max(small ? 40 : 90, Math.abs(py - oy));
       if (drag.id === "chat" ? ev.shiftKey : !ev.shiftKey) { const ar = r[2] / r[3]; if (w / h > ar) h = w / ar; else w = h * ar; }
       w = Math.round(w); h = Math.round(h);
       const x = m.includes("l") ? ox - w : ox, y = m.includes("t") ? oy - h : oy;
@@ -1888,7 +1904,8 @@
         const hidden = id === "cam" ? !camRect() : id === "game" ? !gameRect() : id === "chat" ? isHidden("chat", true)
           : id === "alerts" ? !slWidget((state.streamlabs || {}).alert_url, "alert-box") || isHidden("alerts", false)
           : id === "bar" ? isHidden("bar", false) || !(state.bar || {}).show : isHidden(id, d && d[3]);
-        return {id, name: elName(id), hidden, custom: !EL_NAMES[id]};
+        const wi = wItem(id);
+        return {id, name: elName(id), hidden: wi ? isHidden(id, false) : hidden, custom: !EL_NAMES[id], overlay: wi ? wi.w : ""};
       });
     },
     elementName: (id) => elName(id),
