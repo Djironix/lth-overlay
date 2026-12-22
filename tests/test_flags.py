@@ -25,10 +25,10 @@ def test_atlas_index_and_licence():
     idx = _index()
     w, h, cols = idx["w"], idx["h"], idx["cols"]
     assert w * 3 == h * 4 and h >= 96  # 4:3, sharp at HiDPI
-    from PIL import Image
-    with Image.open(os.path.join(DATA, "flags.png")) as im:
-        rows = (len(idx["codes"]) + cols - 1) // cols
-        assert im.size == (cols * w, rows * h) and im.mode == "RGBA"
+    from PySide6.QtGui import QImage  # the app has no Pillow at runtime / in CI
+    im = QImage(os.path.join(DATA, "flags.png"))
+    rows = (len(idx["codes"]) + cols - 1) // cols
+    assert (im.width(), im.height()) == (cols * w, rows * h) and im.hasAlphaChannel()
     assert sorted(idx["codes"].values()) == list(range(len(idx["codes"])))
     assert os.path.getsize(os.path.join(DATA, "flags.png")) < 4_000_000
     assert os.path.exists(os.path.join(DATA, "LICENSE-country-flags.txt"))
