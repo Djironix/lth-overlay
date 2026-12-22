@@ -23,7 +23,9 @@ def test_global_flag_pixmap(qapp):
     from PySide6.QtCore import QRectF
     from lth_overlays.flags import draw_flag_styled, flag_pixmap
     pm = flag_pixmap("global")
-    assert pm is not None and (pm.width(), pm.height()) == (48, 36)
+    lt = flag_pixmap("lt")
+    assert pm is not None and (pm.width(), pm.height()) == (lt.width(), lt.height())  # same cell as the atlas
+    assert pm.width() * 3 == pm.height() * 4
     img = QImage(60, 20, QImage.Format.Format_ARGB32)
     img.fill(0)
     p = QPainter(img)

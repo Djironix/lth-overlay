@@ -118,6 +118,7 @@ class FakeObs:
         self.canvas = canvas
         self.scenes = scenes or {}  # vardas -> [{"sourceName", "sceneItemId"}]
         self.inputs = {}  # vardas -> (rūšis, nustatymai)
+        self.sizes = {}  # šaltinio vardas -> (sourceWidth, sourceHeight); nėra - 0x0 (dar nepagautas)
         self.requests = []
         self.program = None
         self.auth_ok = None
@@ -195,6 +196,12 @@ class FakeObs:
             return {}
         if rt == "SetSceneItemTransform":
             return {}
+        if rt == "GetSceneItemTransform":
+            it = next((i for i in self.scenes.get(d["sceneName"], []) if i["sceneItemId"] == d["sceneItemId"]), None)
+            if it is None:
+                return ValueError("No scene item")
+            w, h = self.sizes.get(it["sourceName"], (0, 0))
+            return {"sceneItemTransform": {"sourceWidth": float(w), "sourceHeight": float(h), "positionX": 0.0}}
         if rt == "SetSceneItemIndex":
             items = self.scenes[d["sceneName"]]
             it = next(i for i in items if i["sceneItemId"] == d["sceneItemId"])
@@ -285,9 +292,11 @@ def test_camera_and_game_rects():
     assert (t["positionX"], t["positionY"], t["boundsWidth"], t["boundsHeight"]) == (746.667, 400.0, 1066.667, 600.0)
 
 
-def _connected(qapp, fake, password=FakeObs.PASSWORD, windows=True):
+def _connected(qapp, fake, password=FakeObs.PASSWORD, windows=True, check_s=None):
     ws = obsws.ObsWs()
     ws.windows = windows
+    if check_s is not None:
+        ws.check_s = check_s
     ws.connect("127.0.0.1", fake.port, password)
     assert _wait(lambda: ws.connected, qapp=qapp), ws.state
     return ws
@@ -518,6 +527,289 @@ def test_obs_sync_old_screen_until_migrated(qapp):
             assert _wait(lambda: ws.sync_count == c0 + 1, qapp=qapp)
             tr = _last(fake, "SetSceneItemTransform", 4, n0)
             assert ((_box(tr["sceneItemTransform"]) if tr else None), fake.enabled("LTH Screen")) == want
+    finally:
+        ws.disconnect()
+        fake.close()
+
+
+def test_wide_game_crop_rules():
+    """Platesnis už 16:9 žaidimo vaizdas apkarpomas iš šonų po lygiai: matosi centras 16:9 per visą ekraną."""
+    C = obsws.wide_crop
+    assert C(5760, 1080, 1920, 1080) == 1920  # 3x16:9 - lygiai vidurinis monitorius
+    assert C(5120, 1440, 1920, 1080) == 1280  # 32:9 (49") - centras 2560x1440
+    assert C(3440, 1440, 1920, 1080) == 440  # 21:9 - centras 2560x1440
+    assert C(5760, 1200, 1920, 1080) == 1813  # 3x16:10 - vidurinio monitoriaus vidurys
+    assert C(1920, 1080, 1920, 1080) == 0 and C(2560, 1440, 2560, 1440) == 0
+    assert C(1920, 1200, 1920, 1080) == 0 and C(1600, 1200, 1920, 1080) == 0  # siauresni - nepjaunami
+    assert C(1930, 1080, 1920, 1080) == 0  # iki 1 % platesnis - nepjaunamas
+    assert C(0, 0, 1920, 1080) == 0 and C(5760, 0, 1920, 1080) == 0 and C(None, None, 1920, 1080) == 0
+    full = (0, 0, 1920, 1080)
+    for size, crop in (((5760, 1080), 1920), ((5120, 1440), 1280), ((3440, 1440), 440), ((1920, 1080), 0),
+                       ((1920, 1200), 0), ((0, 0), 0)):
+        for out in ((1920, 1080), (2560, 1440)):
+            t = obsws.capture_transform(full, (1920, 1080), out, size)
+            assert (t["cropLeft"], t["cropRight"], t["cropTop"], t["cropBottom"]) == (crop, crop, 0, 0), (size, out)
+            assert _box(t) == (0.0, 0.0, float(out[0]), float(out[1]))
+            assert (t["boundsType"], t["alignment"], t["boundsAlignment"]) == ("OBS_BOUNDS_SCALE_INNER", 5, 0)
+    # iRacing UI langas žaidimo rėme: talpinamas į rėmą, nepjaunamas
+    ui = obsws.rect_transform((560, 300, 800, 450), (1920, 1080), (1920, 1080))
+    assert _box(ui) == (560.0, 300.0, 800.0, 450.0) and ui["boundsType"] == "OBS_BOUNDS_SCALE_INNER"
+    assert ui["cropLeft"] == ui["cropRight"] == 0
+
+
+def test_order_fixes_rules():
+    def L(*names):
+        return [{"sourceName": n, "sceneItemId": i + 1, "sceneItemIndex": i} for i, n in enumerate(names)]
+
+    def apply(names):
+        order = list(names)
+        for iid, index in obsws.order_fixes(L(*names)):
+            n = names[iid - 1]
+            order.remove(n)
+            order.insert(index, n)
+        return order
+    good = ("LTH Game", "LTH iRacing UI", "My mic", "LTH Camera", "LTH Graphics")
+    assert obsws.order_fixes(L(*good)) == []
+    assert obsws.order_fixes(L("LTH Game", "Other")) == []  # nei kameros, nei grafikos - nieko
+    assert obsws.order_fixes([]) == []
+    # grafika apačioje, žaidimas virš kameros
+    assert apply(["LTH Graphics", "My mic", "LTH Game", "LTH Camera"]) == ["LTH Game", "My mic", "LTH Camera",
+                                                                         "LTH Graphics"]
+    # žmogus įdėjo savo šaltinį virš grafikos - grafika vėl viršuje, kitkas savo vietose
+    assert apply(["LTH Game", "LTH Graphics", "Their capture"]) == ["LTH Game", "Their capture", "LTH Graphics"]
+    # senas ekranas irgi po grafika
+    assert apply(["LTH Graphics", "LTH Screen"]) == ["LTH Screen", "LTH Graphics"]
+    # pataisyta tvarka stabili
+    for names in (["LTH Graphics", "My mic", "LTH Game", "LTH Camera"], ["LTH Camera", "LTH Game", "LTH Graphics"]):
+        fixed = apply(names)
+        assert obsws.order_fixes(L(*fixed)) == [], fixed
+    # alertai - pats viršus, grafika tiesiai po jais
+    assert obsws.order_fixes(L(*good, "LTH Alerts")) == []
+    assert apply(["LTH Alerts", "LTH Graphics", "LTH Game"]) == ["LTH Game", "LTH Graphics", "LTH Alerts"]
+    assert apply(["LTH Graphics", "Mic", "LTH Alerts", "LTH Camera"]) == ["Mic", "LTH Camera", "LTH Graphics",
+                                                                        "LTH Alerts"]
+    assert apply(["LTH Alerts", "Theirs", "LTH Game"]) == ["LTH Game", "Theirs", "LTH Alerts"]
+    for names in (["LTH Alerts", "LTH Graphics", "LTH Game"], ["LTH Graphics", "Mic", "LTH Alerts", "LTH Camera"]):
+        assert obsws.order_fixes(L(*apply(names))) == []
+    # be sceneItemIndex - pagal sąrašo tvarką
+    assert obsws.order_fixes([{"sourceName": "LTH Graphics", "sceneItemId": 1},
+                              {"sourceName": "X", "sceneItemId": 2}]) == [(1, 1)]
+
+
+def test_obs_wide_game_fit_and_order(qapp):
+    """Grafika buvo po žaidimu; žaidimo dydis 0x0, kol nepagautas, vėliau - trys monitoriai, 32:9, 16:10."""
+    fake = FakeObs(scenes={"LTH Stream": [{"sourceName": "LTH Graphics", "sceneItemId": 1},
+                                          {"sourceName": "My mic", "sceneItemId": 2},
+                                          {"sourceName": "LTH iRacing UI", "sceneItemId": 3},
+                                          {"sourceName": "LTH Game", "sceneItemId": 4},
+                                          {"sourceName": "LTH Camera", "sceneItemId": 5}]})
+    ws = _connected(qapp, fake, check_s=0.05)
+    lay = streampkg.load_layout()
+    live = {"scene": "live", "camera": {"source": "obs"}}
+
+    def crop(since):
+        t = _last(fake, "SetSceneItemTransform", 4, since)
+        return t and (t["sceneItemTransform"]["cropLeft"], t["sceneItemTransform"]["cropRight"])
+    try:
+        n0 = len(fake.requests)
+        ws.sync_sources(lay, live)
+        assert _wait(lambda: ws.sync_count == 1, qapp=qapp)
+        order = [i["sourceName"] for i in fake.scenes["LTH Stream"]]
+        assert order[-1] == "LTH Graphics" and order.index("LTH Game") < order.index("LTH Camera")
+        assert order.index("LTH iRacing UI") < order.index("LTH Camera") and "My mic" in order
+        t = _last(fake, "SetSceneItemTransform", 4, n0)["sceneItemTransform"]
+        assert _box(t) == (0.0, 0.0, 1920.0, 1080.0) and crop(n0) == (0, 0)
+        assert (t["boundsType"], t["alignment"], t["boundsAlignment"]) == ("OBS_BOUNDS_SCALE_INNER", 5, 0)
+        # dar nepagautas: periodinis patikrinimas nieko nesiunčia (nei tvarkos, nei transformacijos)
+        c0 = ws.check_count
+        assert _wait(lambda: ws.check_count >= c0 + 3, qapp=qapp)
+        n1 = len(fake.requests)
+        assert _wait(lambda: ws.check_count >= c0 + 6, qapp=qapp)
+        sent = [t for t, _ in fake.requests[n1:]]
+        assert "SetSceneItemTransform" not in sent and "SetSceneItemIndex" not in sent
+        # žaidimas paleistas per tris monitorius - matosi tik vidurinis
+        for size, want in (((5760, 1080), (1920, 1920)), ((5120, 1440), (1280, 1280)),
+                           ((3440, 1440), (440, 440)), ((1920, 1200), (0, 0))):
+            n2 = len(fake.requests)
+            fake.sizes["LTH Game"] = size
+            assert _wait(lambda: crop(n2) == want, qapp=qapp), size
+            t = _last(fake, "SetSceneItemTransform", 4, n2)["sceneItemTransform"]
+            assert _box(t) == (0.0, 0.0, 1920.0, 1080.0) and t["boundsType"] == "OBS_BOUNDS_SCALE_INNER"
+            # nesikeičia - nebesiunčiama
+            n3 = len(fake.requests)
+            c1 = ws.check_count
+            assert _wait(lambda: ws.check_count >= c1 + 4, qapp=qapp)
+            assert _last(fake, "SetSceneItemTransform", 4, n3) is None
+        # 16:9 po 16:10 - ta pati transformacija (be apkarpymo), todėl nesiunčiama
+        n2 = len(fake.requests)
+        fake.sizes["LTH Game"] = (1920, 1080)
+        c1 = ws.check_count
+        assert _wait(lambda: ws.check_count >= c1 + 4, qapp=qapp)
+        assert _last(fake, "SetSceneItemTransform", 4, n2) is None
+        # sync su plačiu vaizdu iškart apkarpo
+        fake.sizes["LTH Game"] = (5760, 1080)
+        assert _wait(lambda: crop(0) == (1920, 1920), qapp=qapp)
+        n4 = len(fake.requests)
+        ws.sync_sources(lay, dict(live, layout={"live": {"cam": {"hidden": True}}}))
+        assert _wait(lambda: crop(n4) == (1920, 1920), qapp=qapp)
+        # žmogus įdėjo savo šaltinį virš grafikos - pataisoma be jokio veiksmo
+        fake._item("LTH Stream", "Their game capture")
+        assert _wait(lambda: fake.scenes["LTH Stream"][-1]["sourceName"] == "LTH Graphics", qapp=qapp)
+        # ne Live: žaidimo transformacijos nesiunčiamos
+        c2 = ws.sync_count
+        ws.sync_sources(lay, {"scene": "starting", "camera": {}})
+        assert _wait(lambda: ws.sync_count == c2 + 1, qapp=qapp)
+        n5 = len(fake.requests)
+        fake.sizes["LTH Game"] = (3440, 1440)
+        c3 = ws.check_count
+        assert _wait(lambda: ws.check_count >= c3 + 4, qapp=qapp)
+        assert _last(fake, "SetSceneItemTransform", 4, n5) is None
+    finally:
+        ws.disconnect()
+        fake.close()
+
+
+def test_obs_setup_wide_game_and_graphics_on_top(qapp):
+    """Setup: jau pagautas trijų monitorių žaidimas apkarpomas; grafika (buvo apačioje) - viršuje,
+    nauji vaizdo šaltiniai (CreateInput deda į viršų) - po ja."""
+    fake = FakeObs(scenes={"LTH Stream": [{"sourceName": "LTH Graphics", "sceneItemId": 1},
+                                          {"sourceName": "Their overlay", "sceneItemId": 2}]})
+    fake.inputs = {"LTH Graphics": ("browser_source", {"url": "http://127.0.0.1:8399/stream/program"})}
+    fake.sizes["LTH Game"] = (5760, 1080)
+    ws = _connected(qapp, fake)
+    try:
+        ws.setup_stream("http://127.0.0.1:8399", streampkg.load_layout(), {"scene": "live", "camera": {}}).result(10)
+        order = [i["sourceName"] for i in fake.scenes["LTH Stream"]]
+        assert order == ["LTH Game", "LTH iRacing UI", "Their overlay", "LTH Graphics"]
+        ids = _item_ids(fake)
+        t = _last(fake, "SetSceneItemTransform", ids["LTH Game"])["sceneItemTransform"]
+        assert (t["cropLeft"], t["cropRight"]) == (1920, 1920) and _box(t) == (0.0, 0.0, 1920.0, 1080.0)
+        t = _last(fake, "SetSceneItemTransform", ids["LTH iRacing UI"])["sceneItemTransform"]
+        assert (t["cropLeft"], t["cropRight"]) == (0, 0)
+        assert ws._check_data is not None  # periodinis patikrinimas žino būseną ir be sync
+    finally:
+        ws.disconnect()
+        fake.close()
+
+
+ALERT_URL = "https://streamlabs.com/alert-box/v3/ABCDEFGH12345678"
+
+
+def test_alert_url_rules():
+    A = obsws.alert_url
+    assert A({}) is None and A({"streamlabs": {}}) is None and A({"streamlabs": "x"}) is None  # nežinoma
+    assert A({"streamlabs": {"alert_url": ""}}) == "" and A({"streamlabs": {"alert_url": None}}) == ""
+    assert A({"streamlabs": {"alert_url": "https://example.com/alert-box/v3/ABCDEFGH12345678"}}) == ""
+    assert A({"streamlabs": {"alert_url": "https://streamlabs.com/chat-box/v1/ABCDEFGH12345678"}}) == ""
+    assert A({"streamlabs": {"alert_url": " http://streamlabs.com/alert-box/v3/ABCDEFGH12345678 "}}) == ALERT_URL
+    assert A({"streamlabs": {"alert_url": ALERT_URL}}) == ALERT_URL
+
+
+def test_obs_alerts_source_on_top(qapp):
+    """Streamlabs alertai - atskiras naršyklės šaltinis „LTH Alerts“ pačiame „LTH Stream“ viršuje."""
+    fake = FakeObs(scenes={"LTH Stream": [{"sourceName": "My mic", "sceneItemId": 7}]}, canvas=(2560, 1440))
+    ws = _connected(qapp, fake, check_s=0.05)
+    lay = streampkg.load_layout()
+
+    def st(scene, url):
+        return {"scene": scene, "camera": {}, "streamlabs": {"alert_url": url}}
+
+    def sync(state):
+        c0 = ws.sync_count
+        ws.sync_sources(lay, state)
+        assert _wait(lambda: ws.sync_count == c0 + 1, qapp=qapp)
+    try:
+        rep = ws.setup_stream("http://127.0.0.1:8399", lay, st("starting", " http://streamlabs.com/alert-box/v3/"
+                                                                            "ABCDEFGH12345678")).result(10)
+        assert rep["created"] == ["LTH iRacing UI", "LTH Game", "LTH Graphics", "LTH Alerts"]
+        assert rep["notes"] == ['Streamlabs alerts are on top in "LTH Alerts".']
+        created = {d["inputName"]: d for d in fake.names("CreateInput")}
+        a = created["LTH Alerts"]
+        assert a["inputKind"] == "browser_source" and a["sceneName"] == "LTH Stream" and a["sceneItemEnabled"] is True
+        assert a["inputSettings"] == {"url": ALERT_URL, "width": 2560, "height": 1440, "shutdown": False,
+                                      "restart_when_active": False}  # reroute_audio - OBS numatytas
+        assert [i["sourceName"] for i in fake.scenes["LTH Stream"]] == ["LTH Game", "LTH iRacing UI", "My mic",
+                                                                         "LTH Graphics", "LTH Alerts"]
+        ids = _item_ids(fake)
+        t = _last(fake, "SetSceneItemTransform", ids["LTH Alerts"])["sceneItemTransform"]
+        assert _box(t) == (0.0, 0.0, 2560.0, 1440.0) and (t["cropLeft"], t["cropRight"]) == (0, 0)
+        # įjungtas visose scenose; ta pati nuoroda - SetInputSettings nesiunčiamas
+        for sc in ("intro", "live", "brb", "outro"):
+            n0 = len(fake.requests)
+            sync(st(sc, ALERT_URL))
+            assert fake.enabled("LTH Alerts") is True
+            assert not [t for t, d in fake.requests[n0:] if t == "SetInputSettings"]
+        # nuoroda pakeista - OBS seka (vieną kartą)
+        new = "https://streamlabs.com/alert-box/v3/ZZZZZZZZ99999999"
+        n0 = len(fake.requests)
+        sync(st("live", new))
+        assert [d for t, d in fake.requests[n0:] if t == "SetInputSettings"] == [
+            {"inputName": "LTH Alerts", "inputSettings": {"url": new}, "overlay": True}]
+        assert fake.inputs["LTH Alerts"][1]["url"] == new and fake.inputs["LTH Alerts"][1]["width"] == 2560
+        n0 = len(fake.requests)
+        sync(st("brb", new))
+        assert not [t for t, d in fake.requests[n0:] if t == "SetInputSettings"]
+        # nuoroda ištrinta / bloga - išjungiamas, neištrinamas; vėl gera - įjungiamas
+        sync(st("live", ""))
+        assert fake.enabled("LTH Alerts") is False and "LTH Alerts" in fake.inputs
+        sync(st("live", "https://streamlabs.com/chat-box/v1/ABCDEFGH12345678"))
+        assert fake.enabled("LTH Alerts") is False
+        sync(st("live", new))
+        assert fake.enabled("LTH Alerts") is True
+        # būsenoje nuorodos nėra (nežinoma) - neliečiamas
+        n0 = len(fake.requests)
+        sync({"scene": "live", "camera": {}})
+        assert _last(fake, "SetSceneItemEnabled", ids["LTH Alerts"], n0) is None and fake.enabled("LTH Alerts")
+        # grafika užkelta virš alertų - periodinis patikrinimas pataiso
+        items = fake.scenes["LTH Stream"]
+        gfx = next(i for i in items if i["sourceName"] == "LTH Graphics")
+        items.remove(gfx)
+        items.append(gfx)
+        assert _wait(lambda: fake.scenes["LTH Stream"][-1]["sourceName"] == "LTH Alerts", qapp=qapp)
+        assert fake.scenes["LTH Stream"][-2]["sourceName"] == "LTH Graphics"
+        # setup be nuorodos: išjungia, pasako, ką daryti
+        rep2 = ws.setup_stream("http://127.0.0.1:8399", lay, st("live", "")).result(10)
+        assert fake.enabled("LTH Alerts") is False
+        assert "Add your Streamlabs Alert Box link to show alerts." in rep2["notes"]
+        assert "LTH Alerts" not in rep2["moved"] and len(fake.names("CreateInput")) == 4
+        # setup su nuoroda: esamas šaltinis naudojamas iš naujo, nuoroda atnaujinama, viršuje
+        rep3 = ws.setup_stream("http://127.0.0.1:8399", lay, st("live", ALERT_URL)).result(10)
+        assert not rep3["created"] and "LTH Alerts" in rep3["moved"] and not rep3["notes"]
+        assert fake.enabled("LTH Alerts") is True and fake.inputs["LTH Alerts"][1]["url"] == ALERT_URL
+        assert fake.scenes["LTH Stream"][-1]["sourceName"] == "LTH Alerts"
+        assert fake.inputs["LTH Graphics"][1]["url"] == "http://127.0.0.1:8399/stream/program"
+    finally:
+        ws.disconnect()
+        fake.close()
+
+
+def test_obs_alerts_added_by_sync_after_setup(qapp):
+    """Setup be alertų nuorodos; žmogus ją įklijavo vėliau - sync įdeda „LTH Alerts“ į viršų."""
+    fake = FakeObs()
+    ws = _connected(qapp, fake)
+    lay = streampkg.load_layout()
+    try:
+        rep = ws.setup_stream("http://127.0.0.1:8399", lay,
+                              {"scene": "live", "camera": {}, "streamlabs": {"alert_url": ""}}).result(10)
+        assert "LTH Alerts" not in rep["created"] and "LTH Alerts" not in fake.inputs
+        assert rep["notes"] == ["Add your Streamlabs Alert Box link to show alerts."]
+        assert "Add your Streamlabs Alert Box link" in obsws.setup_text(rep)
+        # be nuorodos būsenoje (senas kvietėjas) - nieko
+        rep0 = ws.setup_stream("http://127.0.0.1:8399", lay, {"scene": "live", "camera": {}}).result(10)
+        assert not rep0["notes"] and "LTH Alerts" not in fake.inputs
+        c0 = ws.sync_count
+        ws.sync_sources(lay, {"scene": "brb", "camera": {}, "streamlabs": {"alert_url": ALERT_URL}})
+        assert _wait(lambda: ws.sync_count == c0 + 1, qapp=qapp)
+        assert fake.inputs["LTH Alerts"] == ("browser_source", {"url": ALERT_URL, "width": 1920, "height": 1080,
+                                                                "shutdown": False, "restart_when_active": False})
+        assert fake.scenes["LTH Stream"][-1]["sourceName"] == "LTH Alerts" and fake.enabled("LTH Alerts")
+        assert fake.scenes["LTH Stream"][-2]["sourceName"] == "LTH Graphics"
+        n = len(fake.names("CreateInput"))
+        c0 = ws.sync_count
+        ws.sync_sources(lay, {"scene": "live", "camera": {}, "streamlabs": {"alert_url": ALERT_URL}})
+        assert _wait(lambda: ws.sync_count == c0 + 1, qapp=qapp)
+        assert len(fake.names("CreateInput")) == n and not [d for d in fake.names("SetInputSettings")
+                                                           if d["inputName"] == "LTH Alerts"]
     finally:
         ws.disconnect()
         fake.close()
@@ -2179,3 +2471,16 @@ def test_stream_overlays_list_and_state(oapp, server):
         except ValueError:
             continue
         raise AssertionError(bad)
+
+
+def test_alert_link_reaches_obs(oapp, monkeypatch):
+    pkg = oapp.stream
+    calls = []
+    monkeypatch.setattr(pkg.obs, "active", lambda: True)
+    monkeypatch.setattr(pkg.obs, "sync_sources", lambda layout, st: calls.append(st))
+    url = "https://streamlabs.com/alert-box/v3/0A1B2C3D4E5F60718293"
+    pkg.set("streamlabs.alert_url", url)
+    assert calls and calls[-1]["streamlabs"]["alert_url"] == url
+    calls.clear()
+    pkg.apply_studio({"streamlabs": {"alert_url": "", "chat_url": ""}})
+    assert calls and calls[-1]["streamlabs"]["alert_url"] == ""

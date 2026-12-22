@@ -1,4 +1,4 @@
-LTH Overlays 0.8.7
+LTH Overlays 0.8.8
 ==================
 
 In-house iRacing overlays for the LTH community. 35 widgets, all set up from one Control
@@ -7,6 +7,16 @@ Sectors, Session, Race engineer, Flags, Radar, Overtake alert, Rejoin indicator,
 Pit helper, Pit commands, Pit window, Incidents, Stint, Formation, Radio, Fuel, Dash,
 Inputs, G-force, Tyres, Car setting changes, Engine warnings, Track map, Flat track map,
 Weather, Rain Master, Garage cover, Stream chat, Connection and Performance.
+
+New in 0.8.8
+------------
+- OBS game capture shows only the centre: the middle monitor on triple screens, the centre of
+  ultrawide and 49" super-ultrawide monitors. It always fills the stream, no thin wide strip.
+- OBS: the LTH graphics (and the overlays on them) always stay on top of the game.
+- Overlays on stream: a Scale slider in Edit, and - / + buttons next to each overlay in Live.
+- Streamlabs alerts are their own OBS source "LTH Alerts", on top of everything (press Set up in
+  OBS once). Changing the link in the app updates OBS.
+- New, sharper country flags.
 
 New in 0.8.7
 ------------
@@ -384,4 +394,6 @@ Rubik, Montserrat, Space Grotesk, Kanit, Titillium Web, Saira, Barlow, Chivo, Os
 Roboto Condensed, Archivo Narrow, IBM Plex Sans Condensed, Teko, Sofia Sans, Encode Sans,
 Exo 2, Russo One, Rajdhani, Chakra Petch, Oxanium, JetBrains Mono (SIL Open Font License,
 see app\lth_overlays\data\fonts and app\lth_overlays\data\ui).
-Country flags: flag-icons by Lipis (MIT). FlairID to country table based on irDashies (MIT).
+Country flags: github.com/hampusborgos/country-flags (public domain, see
+app\lth_overlays\data\flags\LICENSE-country-flags.txt). FlairID to country table based on
+irDashies (MIT).

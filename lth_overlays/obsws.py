@@ -6,9 +6,13 @@ setup_stream, sync_sources) ir gauna būseną per Qt signalą. Niekas neblokuoja
 setup_stream sukuria (arba atnaujina) vieną sceną „LTH Stream“: apačioje du vaizdo šaltiniai - iRacing UI
 programos langas („LTH iRacing UI“, window capture; Starting soon / BRB žaidimo rėme) ir simuliatorius
 („LTH Game“, game capture; Live per visą ekraną), virš jų „LTH Camera“ (tik jei kamerą rodo OBS), viršuje
-LTH puslapis („LTH Graphics“, /stream/program). Intro / Outro - nė vieno vaizdo šaltinio.
+LTH puslapis („LTH Graphics“, /stream/program), o pačiame viršuje - Streamlabs Alert Box („LTH Alerts“, atskiras
+naršyklės šaltinis; tik jei būsenoje yra gera streamlabs.alert_url). Intro / Outro - nė vieno vaizdo šaltinio.
 Puslapis pats seka sceną (intro / starting / live / brb / outro); sync_sources tik perdėlioja vaizdo šaltinius
 ir kamerą pagal dabartinę sceną (sutraukiama: ne dažniau kaip kas 150 ms). Žmogaus šaltinių nelietė.
+Žaidimo vaizdas, platesnis už 16:9 (trys monitoriai, 21:9, 32:9), apkarpomas iš šonų - matosi centras per visą
+ekraną. Kol prisijungta, kas CHECK_S tikrinama: ar pasikeitė žaidimo vaizdo dydis (pagautas tik paleidus žaidimą)
+ir ar „LTH Graphics“ vis dar viršuje (jei ne - pataisoma). Siunčiama tik tai, kas pasikeitė.
 Senas „LTH Screen“ (monitor capture) neištrinamas - setup_stream jį išjungia, sync_sources nebeįjungia
 (nebent naujų šaltinių scenoje dar nėra - tada jis valdomas kaip anksčiau).
 """
@@ -38,9 +42,12 @@ GAME = "LTH Game"  # simuliatorius: Live
 CAPTURES = (UI, GAME)
 CAMERA = "LTH Camera"
 GRAPHICS = "LTH Graphics"
+ALERTS = "LTH Alerts"  # Streamlabs Alert Box - atskiras naršyklės šaltinis pačiame viršuje
 CANVAS = (1920, 1080)
 DEFAULT_GAME = (560, 300, 800, 450)
 SYNC_GAP_S = 0.15
+CHECK_S = 2.0  # kas kiek prisijungus tikrinama žaidimo vaizdo dydis ir sluoksnių tvarka
+WIDE_TOLERANCE = 1.01  # šaltinis iki 1 % platesnis už rėmą dar nepjaunamas
 
 # OBS lango atpažinimas (pavadinimas, klasė, exe). Abu šaltiniai ieško pagal exe (priority 2),
 # todėl pavadinimas / klasė svarbūs tik kol langas dar neatidarytas.
@@ -146,6 +153,80 @@ def rect_transform(rect, canvas_in, canvas_out) -> dict:
             "cropLeft": 0, "cropRight": 0, "cropTop": 0, "cropBottom": 0}
 
 
+def wide_crop(src_w, src_h, box_w, box_h) -> int:
+    """Kiek pikselių nupjauti iš kairės ir iš dešinės (po lygiai), kad platesnis už rėmą vaizdas (trys
+    monitoriai, 21:9, 32:9) rodytų tik centrą rėmo proporcijomis. 3x16:9 -> lygiai vidurinis monitorius.
+    Siauresni (16:10, 4:3) ir dar nepagauti (0x0) šaltiniai nepjaunami."""
+    try:
+        w, h, bw, bh = float(src_w or 0), float(src_h or 0), float(box_w), float(box_h)
+    except (TypeError, ValueError):
+        return 0
+    if w <= 0 or h <= 0 or bw <= 0 or bh <= 0:
+        return 0
+    keep = h * bw / bh  # matomo centro plotis šaltinio pikseliais
+    if w <= keep * WIDE_TOLERANCE:
+        return 0
+    return int(round((w - keep) / 2))
+
+
+def capture_transform(rect, canvas_in, canvas_out, size=None) -> dict:
+    """Žaidimo vaizdas: rect_transform (talpinama į rėmą, centruojama) + šonų apkarpymas plačiam šaltiniui."""
+    return with_crop(rect_transform(rect, canvas_in, canvas_out), size)
+
+
+def with_crop(tr: dict, size) -> dict:
+    """Transformacijos (su rėmu) kopija su šonų apkarpymu pagal šaltinio dydį."""
+    tr = dict(tr)
+    c = wide_crop(size[0], size[1], tr["boundsWidth"], tr["boundsHeight"]) if size else 0
+    tr["cropLeft"] = tr["cropRight"] = c
+    return tr
+
+
+def alert_url(state: dict):
+    """Streamlabs Alert Box nuoroda iš būsenos (state["streamlabs"]["alert_url"]).
+    -> švari nuoroda; "" - nėra arba ne Alert Box nuoroda; None - būsenoje jos išvis nėra (nieko neliesti)."""
+    sl = (state or {}).get("streamlabs")
+    if not isinstance(sl, dict) or "alert_url" not in sl:
+        return None
+    from . import streampkg  # čia, ne viršuje: streampkg importuoja šį modulį
+    url = streampkg.clean_widget_url(str(sl.get("alert_url") or ""))
+    if not url or streampkg.widget_problem(url, "alert-box"):
+        return ""
+    return url
+
+
+def alerts_settings(url: str, canvas_out) -> dict:
+    """„LTH Alerts“ nustatymai: visa drobė; garsas - OBS numatytai (reroute_audio nenustatomas)."""
+    return {"url": url, "width": int(canvas_out[0]), "height": int(canvas_out[1]), "shutdown": False,
+            "restart_when_active": False}
+
+
+def order_fixes(listed) -> list:
+    """Sluoksnių tvarka „LTH Stream“ scenoje (OBS: didžiausias sceneItemIndex - viršuje). Vaizdo šaltiniai turi
+    būti po kamera, grafika ir alertais; „LTH Graphics“ - virš visų, išskyrus „LTH Alerts“, kuris pats viršutinis.
+    Žmogaus šaltinių tarpusavio tvarka neliečiama.
+    -> [(sceneItemId, naujas indeksas)] - SetSceneItemIndex eilės tvarka; [] - tvarka gera."""
+    items = sorted(enumerate(listed or []), key=lambda p: (p[1].get("sceneItemIndex", p[0]), p[0]))
+    order = [(it.get("sourceName"), it.get("sceneItemId")) for _, it in items]  # iš apačios į viršų
+    moves = []
+
+    def move(item, index):
+        order.remove(item)
+        order.insert(index, item)
+        moves.append((item[1], index))
+    over = [i for i, (name, _) in enumerate(order) if name in (CAMERA, GRAPHICS, ALERTS)]
+    if over:
+        low = min(over)
+        for item in [it for i, it in enumerate(order) if it[0] in (SCREEN, *CAPTURES) and i > low]:
+            move(item, 0)
+    for top, allowed in ((GRAPHICS, (GRAPHICS, ALERTS)), (ALERTS, (ALERTS,))):
+        mine = [it for it in order if it[0] == top]
+        if mine and any(name not in allowed for name, _ in order[order.index(mine[0]):]):
+            for item in mine:
+                move(item, len(order) - 1)
+    return moves
+
+
 def full_transform(canvas_out) -> dict:
     return {"positionX": 0.0, "positionY": 0.0, "rotation": 0.0, "alignment": 5,
             "boundsType": "OBS_BOUNDS_STRETCH", "boundsAlignment": 0,
@@ -161,6 +242,9 @@ class ObsConnection:
         self.ws = wsclient.connect(f"ws://{host}:{int(port)}", timeout=timeout)
         self.timeout = timeout
         self._ids = itertools.count(1)
+        self.sent = {}  # sceneItemId -> paskutinė mūsų nusiųsta transformacija (check_sources nekartoja)
+        self.alerts_url = None  # paskutinė „LTH Alerts“ nuoroda, kurią nusiuntėm į OBS
+        self.alerts_failed = None  # nuoroda, su kuria „LTH Alerts“ sukurti nepavyko (nebebandom)
         try:
             hello = self._recv_op(0)
             ident = {"rpcVersion": 1, "eventSubscriptions": 0}
@@ -237,6 +321,49 @@ class ObsConnection:
         vs = self.request("GetVideoSettings")
         return (int(vs.get("baseWidth") or CANVAS[0]), int(vs.get("baseHeight") or CANVAS[1]))
 
+    def source_size(self, scene: str, iid) -> tuple:
+        """Šaltinio tikras dydis (game capture: 0x0, kol žaidimas nepagautas)."""
+        r = self.request("GetSceneItemTransform", {"sceneName": scene, "sceneItemId": iid}, check=False)
+        t = r.get("sceneItemTransform") or {}
+        try:
+            return (int(round(float(t.get("sourceWidth") or 0))), int(round(float(t.get("sourceHeight") or 0))))
+        except (TypeError, ValueError):
+            return (0, 0)
+
+    def item_transform(self, scene: str, name: str, iid, rect, canvas_in, canvas_out) -> dict:
+        if name == GAME:
+            return capture_transform(rect, canvas_in, canvas_out, self.source_size(scene, iid))
+        return rect_transform(rect, canvas_in, canvas_out)
+
+    def set_transform(self, scene: str, iid, tr: dict):
+        self.request("SetSceneItemTransform", {"sceneName": scene, "sceneItemId": iid, "sceneItemTransform": tr})
+        self.sent[iid] = tr
+
+    def fix_order(self, scene: str, listed) -> int:
+        """Grafika viršuje, vaizdo šaltiniai po kamera ir grafika - tik jei tvarka bloga. -> kiek perkelta."""
+        moves = order_fixes(listed)
+        for iid, index in moves:
+            self.request("SetSceneItemIndex", {"sceneName": scene, "sceneItemId": iid, "sceneItemIndex": index})
+        return len(moves)
+
+    def check_sources(self, layout: dict, state: dict) -> int:
+        """Pigus periodinis patikrinimas: sluoksnių tvarka ir žaidimo vaizdo apkarpymas (jo dydis žinomas tik
+        pagavus žaidimą ir gali keistis). Transformacija siunčiama tik pasikeitus. -> kiek pakeista."""
+        try:
+            listed = self.request("GetSceneItemList", {"sceneName": STREAM_SCENE}).get("sceneItems", [])
+        except ObsError:
+            return 0
+        n = self.fix_order(STREAM_SCENE, listed)
+        game = next((it.get("sceneItemId") for it in listed if it.get("sourceName") == GAME), None)
+        rect = source_plan(layout, state)[GAME][0]
+        if game is not None and rect is not None:
+            canvas_in = tuple((layout.get("canvas") or CANVAS)[:2])
+            tr = self.item_transform(STREAM_SCENE, GAME, game, rect, canvas_in, self.canvas())
+            if self.sent.get(game) != tr:
+                self.set_transform(STREAM_SCENE, game, tr)
+                n += 1
+        return n
+
     # ---- scenos paruošimas ----
     def setup_stream(self, base_url: str, layout: dict, state: dict, windows: bool | None = None) -> dict:
         """Scena „LTH Stream“: iRacing UI ir žaidimas apačioje, (OBS kamera), LTH grafika viršuje;
@@ -287,11 +414,22 @@ class ObsConnection:
         url = f"{base_url.rstrip('/')}/stream/program"
         plan.append((GRAPHICS, "browser_source", {"url": url, "width": 1920, "height": 1080, "reroute_audio": True,
                                                   "shutdown": False}, full_transform(canvas_out), True))
+        aurl = alert_url(state)  # None - būsenoje nežinoma: „LTH Alerts“ neliečiamas
+        if aurl:
+            plan.append((ALERTS, "browser_source", alerts_settings(aurl, canvas_out), full_transform(canvas_out), True))
+            if ALERTS not in items:
+                report["notes"].append(f"Streamlabs alerts are on top in \"{ALERTS}\".")
+        elif aurl == "":
+            if ALERTS in items:
+                self.request("SetSceneItemEnabled", {"sceneName": sname, "sceneItemId": items[ALERTS],
+                                                     "sceneItemEnabled": False})
+            report["notes"].append("Add your Streamlabs Alert Box link to show alerts.")
         ids = {}
         for name, kind, settings, tr, enabled in plan:
             if kind == "browser_source" and name in inputs:
-                # mūsų pačių šaltinis: atnaujinam tik URL, kad nepasentų pasikeitus portui
-                self.request("SetInputSettings", {"inputName": name, "inputSettings": {"url": url}, "overlay": True})
+                # mūsų pačių šaltinis: grafikai atnaujinam tik URL (kad nepasentų pasikeitus portui), alertams - viską
+                upd = settings if name == ALERTS else {"url": settings["url"]}
+                self.request("SetInputSettings", {"inputName": name, "inputSettings": upd, "overlay": True})
             if name in items:
                 ids[name] = items[name]
                 report["moved"].append(name)
@@ -308,27 +446,84 @@ class ObsConnection:
                 ids[name] = r.get("sceneItemId")
                 inputs.add(name)
                 report["created"].append(name)
-            self.request("SetSceneItemTransform", {"sceneName": sname, "sceneItemId": ids[name],
-                                                   "sceneItemTransform": tr})
-        # tvarka: vaizdo šaltiniai apačioje (UI, po juo žaidimas), kamera virš žmogaus šaltinių, grafika - viršuje
+            if name == ALERTS:
+                self.alerts_url = settings["url"]
+            if name == GAME:  # platus vaizdas (trys monitoriai, 21:9, 32:9) - tik centras
+                tr = with_crop(tr, self.source_size(sname, ids[name]))
+            self.set_transform(sname, ids[name], tr)
+        # tvarka: vaizdo šaltiniai apačioje (UI, po juo žaidimas), kamera virš žmogaus šaltinių, grafika - viršuje.
+        # CreateInput deda naują šaltinį į viršų, todėl tvarka nustatoma po visų kūrimų ir dar patikrinama.
         n = len(self.request("GetSceneItemList", {"sceneName": sname}).get("sceneItems", []))
         for name, *_ in plan:
             self.request("SetSceneItemIndex", {"sceneName": sname, "sceneItemId": ids[name],
                                                "sceneItemIndex": 0 if name in CAPTURES else n - 1})
+        self.fix_order(sname, self.request("GetSceneItemList", {"sceneName": sname}).get("sceneItems", []))
         self.request("SetCurrentProgramScene", {"sceneName": sname})
         return report
 
+    def sync_alerts(self, listed, state: dict) -> int:
+        """„LTH Alerts“ pagal Streamlabs Alert Box nuorodą: yra - įjungtas visose scenose, nuoroda atnaujinama
+        (tik pasikeitus); nėra / bloga - išjungiamas (neištrinamas). Scenoje jo dar nėra, o nuoroda gera -
+        įdedamas viršuje (žmogus nuorodą įklijavo po setup). -> kiek pakeista."""
+        url = alert_url(state)
+        if url is None:
+            return 0
+        it = next((i for i in listed if i.get("sourceName") == ALERTS), None)
+        if not url:
+            if it is not None and it.get("sceneItemEnabled", True):
+                self.request("SetSceneItemEnabled", {"sceneName": STREAM_SCENE, "sceneItemId": it.get("sceneItemId"),
+                                                     "sceneItemEnabled": False})
+                return 1
+            return 0
+        if it is None:
+            if self.alerts_failed == url:
+                return 0
+            try:
+                canvas_out = self.canvas()
+                settings = alerts_settings(url, canvas_out)
+                inputs = {i.get("inputName") for i in self.request("GetInputList").get("inputs", [])}
+                if ALERTS in inputs:
+                    self.request("SetInputSettings", {"inputName": ALERTS, "inputSettings": settings, "overlay": True})
+                    r = self.request("CreateSceneItem", {"sceneName": STREAM_SCENE, "sourceName": ALERTS,
+                                                         "sceneItemEnabled": True})
+                else:
+                    r = self.request("CreateInput", {"sceneName": STREAM_SCENE, "inputName": ALERTS,
+                                                     "inputKind": "browser_source", "inputSettings": settings,
+                                                     "sceneItemEnabled": True})
+                self.alerts_url = url
+                self.set_transform(STREAM_SCENE, r.get("sceneItemId"), full_transform(canvas_out))
+                self.fix_order(STREAM_SCENE, self.request("GetSceneItemList", {"sceneName": STREAM_SCENE})
+                               .get("sceneItems", []))
+            except ObsError:
+                self.alerts_failed = url
+                return 0
+            return 1
+        n = 0
+        if self.alerts_url != url:
+            self.request("SetInputSettings", {"inputName": ALERTS, "inputSettings": {"url": url}, "overlay": True})
+            self.alerts_url = url
+            n += 1
+        if not it.get("sceneItemEnabled", True):
+            self.request("SetSceneItemEnabled", {"sceneName": STREAM_SCENE, "sceneItemId": it.get("sceneItemId"),
+                                                 "sceneItemEnabled": True})
+            n += 1
+        return n
+
     def sync_sources(self, layout: dict, state: dict) -> int:
-        """Vaizdo šaltiniai ir kamera „LTH Stream“ scenoje pagal dabartinę sceną. Nieko nekuria.
-        Senas „LTH Screen“ laikomas išjungtas, jei scenoje jau yra nauji šaltiniai. -> kiek pakeista."""
+        """Vaizdo šaltiniai, kamera ir „LTH Alerts“ „LTH Stream“ scenoje pagal dabartinę sceną.
+        Kuriamas tik „LTH Alerts“ (žr. sync_alerts).
+        Senas „LTH Screen“ laikomas išjungtas, jei scenoje jau yra nauji šaltiniai. Žaidimo vaizdas apkarpomas
+        pagal tikrą dydį (žr. wide_crop), sluoksnių tvarka pataisoma, jei bloga. -> kiek pakeista."""
         try:
             listed = self.request("GetSceneItemList", {"sceneName": STREAM_SCENE}).get("sceneItems", [])
         except ObsError:
             return 0  # scenos dar nėra
         mine = [(it.get("sourceName"), it.get("sceneItemId")) for it in listed
                 if it.get("sourceName") in (UI, GAME, SCREEN, CAMERA)]
+        self.fix_order(STREAM_SCENE, listed)  # alertai ir grafika - viršuje (tik jei kas nors juos uždengė)
+        alerts = self.sync_alerts(listed, state)
         if not mine:
-            return 0
+            return alerts
         canvas_out = self.canvas()
         canvas_in = tuple((layout.get("canvas") or CANVAS)[:2])
         where = source_plan(layout, state)
@@ -337,9 +532,8 @@ class ObsConnection:
         for name, iid in mine:
             rect, on = where[name]
             if rect is not None:
-                self.request("SetSceneItemTransform", {"sceneName": STREAM_SCENE, "sceneItemId": iid,
-                                                       "sceneItemTransform": rect_transform(rect, canvas_in,
-                                                                                            canvas_out)})
+                self.set_transform(STREAM_SCENE, iid,
+                                   self.item_transform(STREAM_SCENE, name, iid, rect, canvas_in, canvas_out))
             self.request("SetSceneItemEnabled", {"sceneName": STREAM_SCENE, "sceneItemId": iid,
                                                  "sceneItemEnabled": bool(on)})
         return len(mine)
@@ -354,7 +548,9 @@ def setup_text(r: dict) -> str:
         parts.append("Added " + ", ".join(r["added"]))
     if not parts:
         parts.append(f"Updated {STREAM_SCENE}")
-    return ". ".join(parts + list(r.get("notes") or []))
+    parts += [str(n) for n in r.get("notes") or [] if n]
+    text = ". ".join(p.rstrip(".") for p in parts)  # pastabos baigiasi tašku - be dvigubų taškų
+    return text + "." if parts[-1].endswith(".") else text
 
 
 # ---------------------------------------------------------------- UI pusė
@@ -378,7 +574,10 @@ class ObsWs(QObject):
         self._sync_lock = threading.Lock()
         self._sync_data = None  # paskutinė (layout, state), dar nepritaikyta
         self._sync_last = 0.0
+        self._check_data = None  # paskutinė pritaikyta (layout, state) - periodiniam patikrinimui
         self.sync_count = 0
+        self.check_count = 0
+        self.check_s = CHECK_S
 
     # ---- viešas API (UI gija) ----
     def connect(self, host: str, port: int, password: str = ""):
@@ -410,7 +609,15 @@ class ObsWs(QObject):
 
     def setup_stream(self, base_url: str, layout: dict, state: dict) -> Future:
         win = self.windows
-        fut = self._submit(lambda c: c.setup_stream(base_url, layout, state, win))
+        data = (layout, copy.deepcopy(state))
+
+        def job(c):
+            r = c.setup_stream(base_url, layout, state, win)
+            with self._sync_lock:
+                if self._check_data is None:
+                    self._check_data = data
+            return r
+        fut = self._submit(job)
 
         def done(f):
             err = f.exception()
@@ -440,11 +647,27 @@ class ObsWs(QObject):
                 return
             data, self._sync_data = self._sync_data, None
             self._sync_last = time.monotonic()
+            self._check_data = data
         try:
             conn.sync_sources(*data)
             self.sync_count += 1
         except ObsError:
             pass
+
+    def _maybe_check(self, conn, due: float) -> float:
+        """Periodinis patikrinimas (žaidimo vaizdo dydis, sluoksnių tvarka). -> kito patikrinimo laikas."""
+        now = time.monotonic()
+        if now < due:
+            return due
+        with self._sync_lock:
+            data = self._check_data
+        if data is not None:
+            try:
+                conn.check_sources(*data)
+                self.check_count += 1
+            except ObsError:
+                pass
+        return now + self.check_s
 
     def request(self, rtype: str, data: dict | None = None) -> Future:
         return self._submit(lambda c: c.request(rtype, data))
@@ -494,14 +717,17 @@ class ObsWs(QObject):
             delay = 2.0
             self.connected = True
             st("Connected", "good")
+            check_due = time.monotonic() + self.check_s
             try:
                 while not stop.is_set():
                     self._maybe_sync(conn)
+                    check_due = self._maybe_check(conn, check_due)
                     try:
                         job = q.get(timeout=0.02)
                     except queue.Empty:
                         wait = self._sync_wait()
-                        conn.idle(0.2 if wait is None else min(0.2, max(0.01, wait)))
+                        wait = max(0.0, check_due - time.monotonic()) if wait is None else wait
+                        conn.idle(min(0.2, max(0.01, wait)))
                         continue
                     if job is None:
                         break

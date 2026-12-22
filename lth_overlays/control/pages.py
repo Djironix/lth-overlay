@@ -1643,7 +1643,7 @@ class AboutPage(Page):
         for a, b in (("Python 3.13", "PSF License"), ("Qt 6 / PySide6", "LGPL v3"), ("NumPy", "BSD"),
                      ("PyYAML", "MIT"), ("Inter and all bundled overlay fonts (Geist, Manrope, Montserrat, Saira, Barlow, "
                                          "Sofia Sans, Oswald, Exo 2, Oxanium and more)", "SIL Open Font License"),
-                     ("Country flags: flag-icons by Lipis", "MIT"),
+                     ("Country flags: country-flags by hampusborgos (Wikimedia Commons)", "Public domain"),
                      ("FlairID to country table based on irDashies", "MIT")):
             lic.add(hbox(label(a), None, label(b, "faint")))
         self.content.addWidget(lic)

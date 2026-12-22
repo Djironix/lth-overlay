@@ -354,7 +354,8 @@ def check_studio_state(data) -> dict:
                           and isinstance(it.get("text", ""), str), "custom")
                     if "w" in it:  # LTH overlay'us (Relative, Standings...); ištrinta kopija - tiesiog tuščias langelis
                         _need(isinstance(it["w"], str) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", it["w"]) is not None
-                              and isinstance(it.get("name", ""), str), "custom")
+                              and isinstance(it.get("name", ""), str)
+                              and all(_num_ok(it.get(f, 1)) and 0 < it.get(f, 1) < 10000 for f in ("nw", "nh")), "custom")
         elif k == "media":
             for sc, m in v.items():
                 _need(sc in SCENES and isinstance(m, dict), "media")
@@ -655,6 +656,8 @@ class StreamPackage(QObject):
             self._apply_streamlabs()
         elif path.split(".")[0] in ("scene", "camera", "layout"):
             self.sync_obs()
+        if path.split(".")[0] == "streamlabs":  # Alert Box nuoroda -> OBS šaltinis „LTH Alerts“
+            self.sync_obs()
 
     # ---- darbai UI gijai ----
     def call_in_gui(self, fn, timeout: float = 15.0):
@@ -706,7 +709,7 @@ class StreamPackage(QObject):
         save = getattr(self.ctx, "save_config_soon", None)
         if save is not None:
             save()
-        if any(k in changed for k in ("scene", "camera", "layout")):
+        if any(k in changed for k in ("scene", "camera", "layout", "streamlabs")):
             self.sync_obs()
         for k in changed:
             self.changed.emit(k)
@@ -915,7 +918,9 @@ class StreamPackage(QObject):
         if self.obs.active():
             st = self.state
             self.obs.sync_sources(self.layout, {"scene": st.get("scene"), "layout": copy.deepcopy(st.get("layout")),
-                                                "camera": copy.deepcopy(st.get("camera"))})
+                                                "camera": copy.deepcopy(st.get("camera")),
+                                                "streamlabs": {"alert_url": str((st.get("streamlabs") or {})
+                                                                                .get("alert_url") or "")}})
 
     def _obs_status(self, *_):
         if self.obs.connected:
@@ -1047,7 +1052,9 @@ class StreamPackage(QObject):
         st = self.state
         return self.obs.setup_stream(base_url, self.layout, {"scene": st.get("scene"),
                                                              "layout": copy.deepcopy(st.get("layout")),
-                                                             "camera": copy.deepcopy(st.get("camera"))})
+                                                             "camera": copy.deepcopy(st.get("camera")),
+                                                             "streamlabs": {"alert_url": str((st.get("streamlabs") or {})
+                                                                                             .get("alert_url") or "")}})
 
     # ---- žiūrovai ----
     def _viewers_loop(self, channel, stop):

@@ -65,6 +65,10 @@ body.live .ovbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-t
 .ovbar button.on{background:#123b26;border-color:#2fbf71;color:#d9ffe9}
 .ovbar button.on::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#2fbf71;margin-right:7px;vertical-align:1px}
 .ovbar button.add{border-style:dashed;color:var(--gold);background:none;font-weight:500}
+.ovg{display:inline-flex;align-items:center;gap:3px;background:#181b21;border:1px solid var(--line);border-radius:999px;padding:2px 4px 2px 2px}
+.ovg b{font-size:12px;color:var(--dim);min-width:38px;text-align:center;font-variant-numeric:tabular-nums;font-weight:500}
+.ovbar .ovg button.sz{min-height:28px;width:28px;padding:0;border-radius:50%;font-size:16px;line-height:1;background:#20242c;border:1px solid #343944}
+.ovbar .ovg button.sz:hover{border-color:#5a6070}
 .ovbar .none{color:var(--dim);font-size:13px}
 .hint{color:var(--dim);font-size:12px;margin-top:6px;flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .note{color:var(--dim);font-size:12.5px;overflow-wrap:anywhere}
@@ -529,7 +533,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     const n = ((S.custom || {})[sc] || []).filter((c) => c.w).length;
     const rect = [1920 - ww - 40 - n * 24, 120 + n * 24, ww, hh];
     const add = (s) => {
-      s.custom = s.custom || {}; (s.custom[sc] = s.custom[sc] || []).push({id, w: w.name, name: w.title});
+      s.custom = s.custom || {}; (s.custom[sc] = s.custom[sc] || []).push({id, w: w.name, name: w.title, nw: w.w, nh: w.h});
       s.layout = s.layout || {}; (s.layout[sc] = s.layout[sc] || {})[id] = {rect};
     };
     if (mode === "live") { liveSet(add); ovbar(); return; }  // on air right now
@@ -537,15 +541,45 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     if (!editing) setEditing(true);
     api.select(id);
   }
+  // make an overlay bigger / smaller around its centre (100% = the size the app draws it)
+  function ovItem(s, sc, id) { return ((s.custom || {})[sc] || []).find((c) => c.id === id); }
+  function ovRect(s, sc, id) {
+    const r = (((s.layout || {})[sc] || {})[id] || {}).rect;
+    return r ? r.slice(0, 4).map(Number) : [1400, 140, 480, 300];
+  }
+  function ovScaled(s, sc, id, f, pct) {
+    const it = ovItem(s, sc, id), r = ovRect(s, sc, id);
+    const nw = (it && it.nw) || r[2], nh = (it && it.nh) || r[3];
+    let w = pct != null ? nw * pct : r[2] * f, h = w * (pct != null ? nh / nw : r[3] / r[2]);
+    if (w < 80) { h *= 80 / w; w = 80; }
+    if (w > 1920) { h *= 1920 / w; w = 1920; }
+    if (h > 1080) { w *= 1080 / h; h = 1080; }
+    w = Math.round(w); h = Math.round(h);
+    let x = Math.round(r[0] + r[2] / 2 - w / 2), y = Math.round(r[1] + r[3] / 2 - h / 2);
+    x = Math.max(0, Math.min(1920 - w, x)); y = Math.max(0, Math.min(1080 - h, y));
+    return [x, y, w, h];
+  }
+  function ovResize(s, sc, id, f, pct) {
+    const it = ovItem(s, sc, id);
+    if (it && !it.nw) { const r0 = ovRect(s, sc, id); it.nw = r0[2]; it.nh = r0[3]; }  // added before 0.8.8: today's size = 100%
+    s.layout = s.layout || {}; const L2 = (s.layout[sc] = s.layout[sc] || {});
+    L2[id] = Object.assign({}, L2[id] || {}, {rect: ovScaled(s, sc, id, f, pct)});
+  }
+  function ovPct(s, sc, id) {
+    const it = ovItem(s, sc, id), r = ovRect(s, sc, id);
+    return Math.round(100 * r[2] / ((it && it.nw) || r[2]));
+  }
   function ovbar() {
     if (mode !== "live" || !S) return;
     const sc = S.scene, items = ((S.custom || {})[sc] || []).filter((c) => c.w), lay = (S.layout || {})[sc] || {};
-    $("ovbar").innerHTML = "<i>Overlays</i>" + (items.length ? items.map((c) => `<button data-ov="${esc(c.id)}" class="${(lay[c.id] || {}).hidden ? "" : "on"}" title="Show / hide on stream">${esc(c.name || c.w)}</button>`).join("")
+    $("ovbar").innerHTML = "<i>Overlays</i>" + (items.length ? items.map((c) => `<span class="ovg"><button data-ov="${esc(c.id)}" class="${(lay[c.id] || {}).hidden ? "" : "on"}" title="Show / hide on stream">${esc(c.name || c.w)}</button>` +
+      `<button class="sz" data-sz="${esc(c.id)}" data-f="0.9" title="Smaller">−</button><b>${ovPct(S, sc, c.id)}%</b><button class="sz" data-sz="${esc(c.id)}" data-f="1.1" title="Bigger">+</button></span>`).join("")
       : '<span class="none">None on this screen</span>') + '<button class="add" title="Relative, Standings and the other LTH overlays">+ Overlay</button>';
   }
   $("ovbar").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b || !S) return;
     if (b.classList.contains("add")) { overlayMenu(b, S.scene); return; }
+    if (b.dataset.sz) { const sc2 = S.scene, f = +b.dataset.f; liveSet((s) => ovResize(s, sc2, b.dataset.sz, f)); ovbar(); return; }
     const id = b.dataset.ov, sc = S.scene;
     liveSet((s) => {
       s.layout = s.layout || {}; const L2 = (s.layout[sc] = s.layout[sc] || {});
@@ -630,6 +664,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
         IT.map(([k, n]) => `<div class="row"><label class="sw"><input type="checkbox" data-bi="${k}" ${items.includes(k) ? "checked" : ""}> ${n}</label></div>`).join("") +
         `<div class="row"><label class="sw"><input type="checkbox" data-bb="socials" ${b.socials === true || (b.socials == null && !items.length) ? "checked" : ""}> Socials</label></div></div>`;
     }
+    if (ov) h += `<div class="row"><label>Scale</label><div class="f"><input type="range" id="f-ws" min="20" max="250" value="${ovPct(S, scene(), sel)}"><span class="val" id="f-wsv">${ovPct(S, scene(), sel)}%</span></div></div>`;
     if (ov) h += `<p class="note">The app draws this overlay with its own settings (Widgets tab). It shows live data while you drive; here it shows sample data.</p>`;
     h += "<h3>Look</h3>";
     if (!ov && sel !== "game") {
@@ -671,6 +706,11 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
         $("f-y").onchange = (e) => change(() => setL(sel, {y: e.target.value === "" ? null : Math.round(+e.target.value)}));
       }
     }
+    if ($("f-ws")) $("f-ws").oninput = (e) => {
+      $("f-wsv").textContent = e.target.value + "%";
+      const pct = +e.target.value / 100, sc = scene(), id = sel;
+      changeTyping((s) => ovResize(s, sc, id, 1, pct));
+    };
     if ($("f-font")) $("f-font").onchange = (e) => change(() => setST(sel, {font: e.target.value}));
     if ($("f-dir")) $("f-dir").onclick = (e) => { const b = e.target.closest("button"); if (b) change(() => setST("socials", {dir: b.dataset.v === "col" ? "col" : ""})); };
     p.querySelectorAll("[data-bb]").forEach((c) => { c.onchange = () => change((s) => { s.bar = s.bar || {}; s.bar[c.dataset.bb] = c.checked; }); });
@@ -752,7 +792,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
       f("c-title", "Title", b.title) + f("c-sub", "Subtitle", b.subtitle) +
       "<h3>Alerts and chat</h3>" + f("c-alert", "Alert box URL", sl.alert_url) + '<p class="note bad" id="c-alert-e"></p>' +
       f("c-chat", "Chat box URL", sl.chat_url) + '<p class="note bad" id="c-chat-e"></p>' +
-      `<p class="note">Paste the Streamlabs browser source links. Alerts and Chat then show on every screen; move and resize them like anything else (turn Chat on in the Element tab). Without a chat link the Stream chat widget from LTH Overlays is used.</p>` +
+      `<p class="note">Alerts show in OBS as their own source "LTH Alerts", on top of everything (press Set up in OBS once). Chat shows on every screen; turn it on in the Element tab. Without a chat link the Stream chat widget from LTH Overlays is used.</p>` +
       "<h3>Socials</h3>" + [0, 1, 2].map((i) => f("c-so" + i, "Link " + (i + 1), (b.socials || [])[i])).join("") +
       "<h3>Screen texts</h3>" + f("c-start", "Starting", t.starting) + f("c-brb", "BRB", t.brb) + f("c-outro", "Outro", t.outro) +
       f("c-intro", "Intro line", t.intro) + f("c-live", "Live tag", t.live_tag) +

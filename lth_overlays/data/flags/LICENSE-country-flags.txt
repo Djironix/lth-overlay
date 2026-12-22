@@ -1,0 +1,15 @@
+Country flags (flags.png / flags.json in this folder)
+=====================================================
+
+Rendered from the SVG files of "Accurate country flags" by Hampus Nilsson and contributors,
+https://github.com/hampusborgos/country-flags (npm: svg-country-flags 1.2.10).
+
+Licence: public domain ("PD" in the project's package.json). From the project's README:
+"The source files were taken from Wikimedia Commons ... The flags are not under copyright
+protection since flags are in public domain (there may be other restrictions on how the flag
+can be used though)."
+
+The flags were rendered into one 4:3 atlas (128x96 px cells) by tools/build_flags.py; flags
+with other proportions are cropped, stretched or padded to 4:3 as described in that script.
+The "Global" flag (iRacing's Global flair) is drawn by lth_overlays/flags.py, not taken from
+this set.

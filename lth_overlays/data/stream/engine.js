@@ -227,7 +227,7 @@
     ids.push("cam");
     if (sc !== "intro") ids.push("bar");
     ids.push("chat");
-    if (slWidget((state.streamlabs || {}).alert_url, "alert-box")) ids.push("alerts");  // no alert link: nothing to place
+    // Streamlabs alerts are their own OBS source ("LTH Alerts", on top), not part of this page
     for (const c of ((state.custom || {})[sc] || [])) ids.push(c.id);
     return ids;
   }
@@ -292,14 +292,7 @@
           .map(([n, m]) => `<p><b>${esc(n)}</b> ${esc(m)}</p>`).join("") + "</div>";
       h += `<div class="el chatbox${isHidden("chat", true) ? " hid" : ""}" data-el="chat" style="left:${chr[0]}px;top:${chr[1]}px;width:${chr[2]}px;height:${chr[3]}px;${styleVars("chat")}">${inner}</div>`;
     }
-    // Streamlabs alert box: a 1920x1080 page scaled into its box
-    const al = (state.streamlabs && state.streamlabs.alert_url) || "";
-    const alr = alertRect(), alOk = slWidget(al, "alert-box");
-    if (alr && alOk) {
-      const k = alr[2] / W;
-      h = `<div class="el alertbox${isHidden("alerts", false) ? " hid" : ""}" data-el="alerts" style="left:${alr[0]}px;top:${alr[1]}px;width:${alr[2]}px;height:${alr[3]}px">` +
-        (alOk ? `<iframe class="alerts" src="${esc(al)}" allow="autoplay" scrolling="no" style="transform:scale(${k})"></iframe>` : '<div class="ph">ALERTS</div>') + "</div>" + h;
-    }
+    // Streamlabs alerts are not drawn here: OBS shows them as their own source "LTH Alerts" on top
     if (h !== built) {
       // keep the alert / chat iframes and the live camera alive across rebuilds (they would reload / blink)
       const keepF = [...ui.querySelectorAll("iframe.alerts, iframe.chatf, iframe.wf")];

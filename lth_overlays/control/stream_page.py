@@ -451,6 +451,8 @@ class StreamSettings(Page):
             col.addWidget(self._with_eye(e))
             if e is self.e_alert:
                 col.addWidget(self.alert_err)
+                col.addWidget(label('Shows in OBS as its own source "LTH Alerts", on top. Press Set up in OBS once.',
+                                    "faint", wrap=True))
             sl.add(col)
         self.e_chat = self._line("streamlabs.chat_url", "https://streamlabs.com/widgets/chat-box/...", width=None)
         col = QVBoxLayout()

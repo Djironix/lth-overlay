@@ -1,6 +1,6 @@
 # LTH Overlays — produkto ir darbų planas (handoff)
 
-Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.7** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
+Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.8** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
 
 ---
 
@@ -27,6 +27,15 @@ Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.7** · Toliau: Windows pati
    - Antivirusams draugiškai: jokio PyInstaller one-file, UPX, klaviatūros hook'ų, admin teisių ar kodo atsisiuntimo.
 
 ---
+
+## v0.8.8 — OBS centras ir sluoksniai, overlay'ų dydis (2026-12-22)
+- „LTH Game“: platesnis už 16:9 šaltinis apkarpomas iš kairės ir dešinės iki 16:9 centro (triple - vidurinis
+  monitorius, 21:9 ir 32:9 - centras), bounds scale inner per visą drobę; siauresni - tik įtalpinami.
+- „LTH Graphics“ visada viršuje LTH Stream scenoje (tikrinama setup ir kiekviename sync).
+- „LTH Alerts“: atskiras OBS browser source su Alert Box nuoroda, viršuje (Alerts > Graphics > kamera > capture);
+  engine.js alertų nebepiešia. Nuorodos pakeitimas -> sync_obs -> SetInputSettings url.
+- Vėliavos: naujas rinkinys (SVG -> 128x96 atlasas), `flags.scaled_flag` iš anksto sumažina iki ekrano pikselių.
+- Studio: overlay'ams Scale slankiklis (100 % = programos piešiamas dydis, custom nw/nh), Live juostoje - / +.
 
 ## v0.8.7 — LTH overlay'ai stream scenose (2026-12-22)
 - state.custom[scene] įrašas {id, w: <valdiklis>, name} + layout[scene][id].rect: engine piešia `.wbox` su
@@ -211,7 +220,7 @@ Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.7** · Toliau: Windows pati
 Tyrimas: `docs/research-v0.6.md` (RaceLab, irDashies, iOverlay, Kapps, bendruomenės nuomonė).
 
 - **Standings / Relative** (`widgets/table.py`, `relative.py`, `standings.py`):
-  - vėliavos (FlairID → ISO, `lth_timing/countries.py`; sprite `data/flags`, flag-icons MIT);
+  - vėliavos (FlairID → ISO, `lth_timing/countries.py`; sprite `data/flags` 128x96, hampusborgos/country-flags, public domain, `tools/build_flags.py`);
   - licencijos spalva iš `LicColor`, mašinos modelis, statuso ženkliukai (`CarIdxSessionFlags`);
   - header / footer juostos (`INFO_ITEMS`, laukas "items" su tvarka);
   - vėliavos kontūras, tankis, eilučių stilius, stulpelių antraštės (`column_header`);

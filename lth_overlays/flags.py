@@ -1,4 +1,8 @@
-"""Šalių vėliavos (flag-icons, MIT) iš vieno sprite failo."""
+"""Šalių vėliavos (hampusborgos/country-flags, public domain) iš vieno sprite failo.
+
+Atlasą (data/flags/flags.png + flags.json, 4:3 langeliai) generuoja tools/build_flags.py iš SVG.
+Piešiant vėliava iš anksto sumažinama iki tikro ekrano pikselių dydžio (SmoothTransformation,
+su devicePixelRatio) - taip ji ryški ir 20 px eilutėje, ir HiDPI ekrane."""
 from __future__ import annotations
 
 import json
@@ -13,6 +17,7 @@ _DIR = os.path.join(os.path.dirname(__file__), "data", "flags")
 _sprite = None
 _index = None
 _cache = {}
+_scaled_cache = {}
 
 
 def _load():
@@ -26,16 +31,23 @@ def _load():
             _index, _sprite = {"codes": {}}, QPixmap()
 
 
+def cell_size() -> tuple[int, int]:
+    """Atlaso langelio dydis (w, h) iš flags.json - 4:3."""
+    _load()
+    return int(_index.get("w", 48)), int(_index.get("h", 36))
+
+
 def _global_flag() -> QPixmap:
-    """„Global“ (iRacing žyma be šalies): mėlynas fonas ir baltas gaublys su meridianais, 48×36 kaip kitos."""
+    """„Global“ (iRacing žyma be šalies): mėlynas fonas ir baltas gaublys su meridianais, atlaso dydžio kaip kitos."""
     from PySide6.QtGui import QPainterPath
-    w, h, k = 48, 36, 4  # piešiam 4x didesnę ir sumažinam - lygesni kraštai
+    w, h = cell_size()
+    k = 4  # piešiam 4x didesnę ir sumažinam - lygesni kraštai
     big = QPixmap(w * k, h * k)
     big.fill(QColor(30, 74, 140))
     q = QPainter(big)
     q.setRenderHint(QPainter.RenderHint.Antialiasing)
     cx, cy, r = w * k / 2, h * k / 2, h * k * 0.36
-    pen = QPen(QColor(255, 255, 255), k * 1.6)
+    pen = QPen(QColor(255, 255, 255), k * 1.6 * h / 36)
     q.setPen(pen)
     q.setBrush(Qt.BrushStyle.NoBrush)
     q.drawEllipse(QPointF(cx, cy), r, r)
@@ -51,7 +63,7 @@ def _global_flag() -> QPixmap:
 
 
 def flag_pixmap(code: str) -> QPixmap | None:
-    """Vėliava 48×36 px (arba None, jei šalies nėra)."""
+    """Vėliava atlaso dydžio (cell_size(), 4:3) arba None, jei šalies nėra."""
     if not code:
         return None
     if code == "global":
@@ -71,13 +83,42 @@ def flag_pixmap(code: str) -> QPixmap | None:
     return pm
 
 
+def _device_scale(p: QPainter) -> float:
+    """Kiek ekrano pikselių viename loginiame (devicePixelRatio × painterio mastelis)."""
+    try:
+        dpr = p.device().devicePixelRatioF()
+    except (AttributeError, RuntimeError):
+        dpr = 1.0
+    t = p.worldTransform()
+    return max(0.25, dpr * max(math.hypot(t.m11(), t.m12()), math.hypot(t.m21(), t.m22())))
+
+
+def scaled_flag(code: str, w: float, h: float, dpr: float = 1.0) -> QPixmap | None:
+    """Vėliava, iš anksto sumažinta iki w×h loginių px (× dpr) su SmoothTransformation (vidurkina plotą,
+    ne tik 4 taškus kaip SmoothPixmapTransform piešiant) - ryški bet kokio dydžio. Talpinama."""
+    src = flag_pixmap(code)
+    if src is None:
+        return None
+    pw, ph = max(1, round(w * dpr)), max(1, round(h * dpr))
+    if (pw, ph) == (src.width(), src.height()):
+        return src
+    key = (code, pw, ph)
+    pm = _scaled_cache.get(key)
+    if pm is None:
+        pm = src.scaled(pw, ph, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        if len(_scaled_cache) > 600:
+            _scaled_cache.clear()
+        _scaled_cache[key] = pm
+    return pm
+
+
 def draw_flag(p: QPainter, rect: QRectF, code: str, radius: float = 2.0) -> bool:
     """Vėliava per rect vidurį (4:3), su ploniu kontūru - kad balta vėliava matytųsi ant šviesaus fono."""
-    pm = flag_pixmap(code)
-    if pm is None:
-        return False
     h = min(rect.height(), rect.width() * 0.75)
     w = h * 4 / 3
+    pm = scaled_flag(code, w, h, _device_scale(p))
+    if pm is None:
+        return False
     r = QRectF(rect.x() + (rect.width() - w) / 2, rect.y() + (rect.height() - h) / 2, w, h)
     p.save()
     p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
@@ -103,11 +144,11 @@ def draw_flag_styled(p: QPainter, rect: QRectF, code: str, style: str = "flat", 
     (none / dark / white / accent). Paruoštas paveikslėlis talpinamas - piešti kas kadrą pigu."""
     if style == "flat" and frame == "none":
         return draw_flag(p, rect, code, radius)
-    src = flag_pixmap(code)
-    if src is None:
-        return False
     h = min(rect.height(), rect.width() * 0.75)
     w = h * 4 / 3
+    src = scaled_flag(code, w, h, dpr)  # jau ekrano pikselių dydžio - ryški, ne mirguliuojanti
+    if src is None:
+        return False
     acc = accent.rgba() if accent is not None else 0
     key = (code, round(w, 1), round(h, 1), style, frame, acc, round(radius, 1), dpr)
     pm = _styled.get(key)
