@@ -464,6 +464,10 @@ class WidgetDetailPage(Page):
         self.body.addWidget(self.form, 3)
         right = QVBoxLayout()
         right.setSpacing(14)
+        # peržiūra slenka kartu: virš jos tarpas, kurio aukštis seka slinktį (kol tilpa šalia nustatymų)
+        self._stick = QWidget()
+        self._stick.setFixedHeight(0)
+        right.addWidget(self._stick)
         self.data_badge = Badge("Demo data", "info")
         pv = Card("Preview", right=self.data_badge)
         self.stage = PreviewStage()
@@ -488,6 +492,7 @@ class WidgetDetailPage(Page):
             oc.add(hbox(self.obs_state, None, self.b_obs_on))
             right.addWidget(oc)
             self._obs_state()
+        self._right_cards = []
         hint = Card("Tips")
         tips = ["Corner: scale. Edge: width or height",
                 "Ctrl + wheel: size",
@@ -498,8 +503,10 @@ class WidgetDetailPage(Page):
             hint.add(label("•  " + t, "muted", wrap=True))
         right.addWidget(hint)
         right.addStretch(1)
+        self._right_cards = [pv, hint] + ([oc] if obs is not None else [])
         self.body.addLayout(right, 2)
         self.content.addLayout(self.body)
+        self.verticalScrollBar().valueChanged.connect(self._follow_scroll)
         self._timer = QTimer(self)
         self._timer.setInterval(250)
         self._timer.timeout.connect(self._refresh_preview)
@@ -507,6 +514,16 @@ class WidgetDetailPage(Page):
     @property
     def cfg(self):
         return self.ctx.config.widget(self.name)
+
+    def _follow_scroll(self, *_):
+        """Ilgi nustatymai: peržiūra lieka matoma (slenka kartu), bet neišlenda žemiau nustatymų."""
+        top = self.form.mapTo(self.widget(), self.form.rect().topLeft()).y()  # nustatymų viršus puslapyje
+        cards = sum(c.sizeHint().height() for c in self._right_cards) + 14 * len(self._right_cards)
+        room = max(0, self.form.height() - cards)
+        want = max(0, self.verticalScrollBar().value() + 16 - top)
+        h = min(want, room)
+        if abs(h - self._stick.height()) >= 1:
+            self._stick.setFixedHeight(h)
 
     def _copy_obs(self):
         from PySide6.QtGui import QGuiApplication

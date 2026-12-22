@@ -244,7 +244,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
   const $ = (i) => document.getElementById(i);
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
   const clone = (o) => JSON.parse(JSON.stringify(o));
-  const SCENES = [["intro", "Intro"], ["starting", "Starting soon"], ["live", "Live"], ["brb", "BRB"], ["outro", "Outro"]];
+  const SCENES = [["intro", "Intro"], ["starting", "Not in game"], ["live", "Live"], ["brb", "BRB"], ["outro", "Outro"]];
   const KEY = "lth-stream-studio-v1";
   // served by the app at /stream/studio: load and save the real settings; otherwise a stand-alone demo
   const APP = /\/stream\/studio$/.test(location.pathname);
@@ -639,8 +639,8 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
       return;
     }
     const info = api.elements().find((x) => x.id === sel) || {};
-    const ov = !!info.overlay;
-    const pal = curPal(), o = L(sel), st = ST(sel), frame = sel === "cam" || sel === "game" || ov;
+    const ov = !!info.overlay, drawn = ov || sel === "chat";  // drawn by the app: only place, size and opacity
+    const pal = curPal(), o = L(sel), st = ST(sel), frame = sel === "cam" || sel === "game" || drawn;
     const tx = ov ? null : textOf(sel);
     let h = `<h3 class="ttl">${esc(api.elementName(sel))}</h3>`;
     h += `<div class="row"><label>Show</label><div class="f"><label class="sw"><input type="checkbox" id="f-show" ${info.hidden ? "" : "checked"}> on this screen</label></div></div>`;
@@ -648,7 +648,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     if (frame) {
       const r = frameRect(sel);
       h += `<div class="row"><label>Position</label><div class="f"><span class="num"><i>X</i><input type="number" id="f-x" value="${r[0]}" aria-label="X"></span><span class="num"><i>Y</i><input type="number" id="f-y" value="${r[1]}" aria-label="Y"></span><span class="unit"></span></div></div>` +
-        `<div class="row"><label>Size</label><div class="f"><span class="num"><i>W</i><input type="number" id="f-w" value="${r[2]}" aria-label="Width"></span><span class="num"><i>H</i><input type="number" id="f-h" value="${r[3]}" aria-label="Height"></span><span class="note unit">${ov ? "" : "16:9"}</span></div></div>`;
+        `<div class="row"><label>Size</label><div class="f"><span class="num"><i>W</i><input type="number" id="f-w" value="${r[2]}" aria-label="Width"></span><span class="num"><i>H</i><input type="number" id="f-h" value="${r[3]}" aria-label="Height"></span><span class="note unit">${drawn ? "" : "16:9"}</span></div></div>`;
     } else {
       const s = +o.s || 1;
       h += `<div class="row"><label>Size</label><div class="f"><input type="range" id="f-s" min="20" max="400" value="${Math.round(s * 100)}"><span class="val" id="f-sv">${Math.round(s * 100)}%</span></div></div>`;
@@ -667,11 +667,11 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     if (ov) h += `<div class="row"><label>Scale</label><div class="f"><input type="range" id="f-ws" min="20" max="250" value="${ovPct(S, scene(), sel)}"><span class="val" id="f-wsv">${ovPct(S, scene(), sel)}%</span></div></div>`;
     if (ov) h += `<p class="note">The app draws this overlay with its own settings (Widgets tab). It shows live data while you drive; here it shows sample data.</p>`;
     h += "<h3>Look</h3>";
-    if (!ov && sel !== "game") {
+    if (!drawn && sel !== "game") {
       h += `<div class="row"><label>Font</label><div class="f"><select id="f-font"><option value="">Theme font</option>` +
         api.fonts().map((f) => `<option ${st.font === f ? "selected" : ""}>${esc(f)}</option>`).join("") + "</select></div></div>";
     }
-    if (!ov) h += colorRow("Text", "color", sel, pal.fg) + colorRow(frame ? "Frame" : "Accent", "accent", sel, pal.accent);
+    if (!drawn) h += colorRow("Text", "color", sel, pal.fg) + colorRow(frame ? "Frame" : "Accent", "accent", sel, pal.accent);
     if (PANEL.includes(sel)) {
       h += colorRow("Panel", "panel", sel, pal.bg);
       const pa = st.panelA != null ? +st.panelA : 0.82;
@@ -693,6 +693,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
       const upd = (k) => (e) => {
         const r = frameRect(sel).slice(), v = Math.round(+e.target.value || 0);
         if (k < 2) r[k] = v;
+        else if (sel === "chat") { if (k === 2) r[2] = Math.max(160, v); else r[3] = Math.max(90, v); }
         else if (ov) { const ar = r[2] / Math.max(1, r[3]); if (k === 2) { r[2] = Math.max(80, v); r[3] = Math.round(r[2] / ar); } else { r[3] = Math.max(40, v); r[2] = Math.round(r[3] * ar); } }
         else if (k === 2) { r[2] = Math.max(160, v); r[3] = Math.round(r[2] * 9 / 16); }
         else { r[3] = Math.max(90, v); r[2] = Math.round(r[3] * 16 / 9); }
@@ -792,7 +793,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
       f("c-title", "Title", b.title) + f("c-sub", "Subtitle", b.subtitle) +
       "<h3>Alerts and chat</h3>" + f("c-alert", "Alert box URL", sl.alert_url) + '<p class="note bad" id="c-alert-e"></p>' +
       f("c-chat", "Chat box URL", sl.chat_url) + '<p class="note bad" id="c-chat-e"></p>' +
-      `<p class="note">Alerts show in OBS as their own source "LTH Alerts", on top of everything (press Set up in OBS once). Chat shows on every screen; turn it on in the Element tab. Without a chat link the Stream chat widget from LTH Overlays is used.</p>` +
+      `<p class="note">Alerts show in OBS as their own source "LTH Alerts", on top of everything (press Set up in OBS once). Chat uses the Stream chat widget from LTH Overlays; turn it on per screen in the Element tab. With a Streamlabs Chat Box link, OBS shows that instead as its own source "LTH Chat" in the same box.</p>` +
       "<h3>Socials</h3>" + [0, 1, 2].map((i) => f("c-so" + i, "Link " + (i + 1), (b.socials || [])[i])).join("") +
       "<h3>Screen texts</h3>" + f("c-start", "Starting", t.starting) + f("c-brb", "BRB", t.brb) + f("c-outro", "Outro", t.outro) +
       f("c-intro", "Intro line", t.intro) + f("c-live", "Live tag", t.live_tag) +

@@ -282,12 +282,13 @@
       h += elHtml(ct.id, `<div class="ctext">${esc(ct.text || "Text")}</div>`);
     }
     h += camHtml + (scene === "intro" ? "" : barHtml());
-    // chat: the app's Stream chat widget, or a Streamlabs Chat Box link
+    // chat: the app's Stream chat widget (like the other LTH overlays). A Streamlabs Chat Box link is its own
+    // OBS source ("LTH Chat") placed on this box, so here it is only a placeholder to move around in the Studio.
     const chr = chatRect();
-    if (chr) {
-      const cu = (state.streamlabs || {}).chat_url || "";
-      const inner = slWidget(cu, "chat-box") ? `<iframe class="chatf" src="${esc(cu)}" scrolling="no"></iframe>`
-        : APP && !DEMO ? `<iframe class="chatf" src="${BASE}/../w/chat?fit=1" scrolling="no"></iframe>`
+    const slChat = slWidget((state.streamlabs || {}).chat_url, "chat-box");
+    if (chr && (!slChat || editing)) {
+      const inner = slChat ? '<div class="ph">STREAMLABS CHAT</div>'
+        : APP ? `<iframe class="chatf" src="${BASE}/../w/chat?fit=1${DEMO ? "&demo=1" : ""}" scrolling="no"></iframe>`
         : '<div class="chatdemo">' + [["alex_r", "gg, that save"], ["mika", "what tyre pressures?"], ["jonas_k", "P3 incoming"], ["sam", "LET'S GO"]]
           .map(([n, m]) => `<p><b>${esc(n)}</b> ${esc(m)}</p>`).join("") + "</div>";
       h += `<div class="el chatbox${isHidden("chat", true) ? " hid" : ""}" data-el="chat" style="left:${chr[0]}px;top:${chr[1]}px;width:${chr[2]}px;height:${chr[3]}px;${styleVars("chat")}">${inner}</div>`;

@@ -106,7 +106,7 @@ POST_LIMITS = {"state.json": 512 * 1024, "logo": 4 * 1024 * 1024, "devices": 64 
 SEND_CHUNK = 64 * 1024
 DRAIN_MAX = 8 * 1024 * 1024
 _RANGE_RE = re.compile(r"bytes=(\d*)-(\d*)")
-STREAM_TITLES = {"intro": "Intro", "starting": "Starting soon", "live": "Live", "brb": "BRB", "outro": "Outro"}
+STREAM_TITLES = {"intro": "Intro", "starting": "Not in game", "live": "Live", "brb": "BRB", "outro": "Outro"}
 
 
 def ctype_for(path: str) -> str:

@@ -1,4 +1,4 @@
-LTH Overlays 0.8.8
+LTH Overlays 0.8.9
 ==================
 
 In-house iRacing overlays for the LTH community. 35 widgets, all set up from one Control
@@ -7,6 +7,15 @@ Sectors, Session, Race engineer, Flags, Radar, Overtake alert, Rejoin indicator,
 Pit helper, Pit commands, Pit window, Incidents, Stint, Formation, Radio, Fuel, Dash,
 Inputs, G-force, Tyres, Car setting changes, Engine warnings, Track map, Flat track map,
 Weather, Rain Master, Garage cover, Stream chat, Connection and Performance.
+
+New in 0.8.9
+------------
+- Streamlabs chat link: shown in OBS as its own source "LTH Chat", in the chat box you place in the
+  Studio (press Set up in OBS once). Without a link the chat is the LTH Stream chat widget.
+- Studio: the chat box shows the LTH chat widget, like the other overlays.
+- Your logo in the profile card: click your name at the top right, then Set your logo.
+- Widget settings: the preview moves along when you scroll the settings.
+- The Starting soon screen is now called Not in game (its headline text stays yours to change).
 
 New in 0.8.8
 ------------

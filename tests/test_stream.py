@@ -591,6 +591,16 @@ def test_order_fixes_rules():
     assert apply(["LTH Alerts", "Theirs", "LTH Game"]) == ["LTH Game", "Theirs", "LTH Alerts"]
     for names in (["LTH Alerts", "LTH Graphics", "LTH Game"], ["LTH Graphics", "Mic", "LTH Alerts", "LTH Camera"]):
         assert obsws.order_fixes(L(*apply(names))) == []
+    # pokalbiai (Streamlabs Chat Box) - tarp grafikos ir alertų
+    assert obsws.order_fixes(L(*good, "LTH Chat", "LTH Alerts")) == []
+    assert obsws.order_fixes(L(*good, "LTH Chat")) == []
+    assert apply(["LTH Chat", "LTH Alerts", "LTH Graphics", "LTH Game"]) == ["LTH Game", "LTH Graphics", "LTH Chat",
+                                                                           "LTH Alerts"]
+    assert apply(["LTH Game", "LTH Graphics", "LTH Alerts", "LTH Chat"]) == ["LTH Game", "LTH Graphics", "LTH Chat",
+                                                                           "LTH Alerts"]
+    assert apply(["LTH Chat", "LTH Game", "Theirs"]) == ["LTH Game", "Theirs", "LTH Chat"]
+    for names in (["LTH Chat", "LTH Alerts", "LTH Graphics", "LTH Game"], ["LTH Alerts", "LTH Chat", "Mic"]):
+        assert obsws.order_fixes(L(*apply(names))) == []
     # be sceneItemIndex - pagal sąrašo tvarką
     assert obsws.order_fixes([{"sourceName": "LTH Graphics", "sceneItemId": 1},
                               {"sourceName": "X", "sceneItemId": 2}]) == [(1, 1)]
@@ -810,6 +820,181 @@ def test_obs_alerts_added_by_sync_after_setup(qapp):
         assert _wait(lambda: ws.sync_count == c0 + 1, qapp=qapp)
         assert len(fake.names("CreateInput")) == n and not [d for d in fake.names("SetInputSettings")
                                                            if d["inputName"] == "LTH Alerts"]
+    finally:
+        ws.disconnect()
+        fake.close()
+
+
+CHAT_URL = "https://streamlabs.com/widgets/chat-box/v1/CHATCHAT12345678"
+
+
+def test_chat_url_and_plan_rules():
+    C = obsws.chat_url
+    assert C({}) is None and C({"streamlabs": {"alert_url": ALERT_URL}}) is None  # nežinoma
+    assert C({"streamlabs": {"chat_url": ""}}) == "" and C({"streamlabs": {"chat_url": None}}) == ""
+    assert C({"streamlabs": {"chat_url": ALERT_URL}}) == ""  # ne Chat Box
+    assert C({"streamlabs": {"chat_url": " http://streamlabs.com/widgets/chat-box/v1/CHATCHAT12345678 "}}) == CHAT_URL
+    P = obsws.chat_plan
+    assert P({"scene": "live"}) == ((1460, 140, 420, 560), False)  # numatytai paslėptas
+    assert P({"scene": "live", "layout": {"live": {"chat": {"hidden": True}}}}) == ((1460, 140, 420, 560), False)
+    assert P({"scene": "live", "layout": {"live": {"chat": {"hidden": False}}}}) == ((1460, 140, 420, 560), True)
+    assert P({"scene": "brb", "layout": {"live": {"chat": {"hidden": False}}}})[1] is False  # kitos scenos
+    assert P({"scene": "live", "layout": {"live": {"chat": {"hidden": False, "rect": [10, 20, 300, 400]}}}}) == \
+        ((10, 20, 300, 400), True)
+    assert P({"scene": "live", "layout": {"live": {"chat": {"rect": [1, 2, 0, 5]}}}})[0] == (1460, 140, 420, 560)
+    assert obsws.chat_settings(CHAT_URL, (10, 20, 300.4, 400)) == {
+        "url": CHAT_URL, "width": 300, "height": 400, "shutdown": False, "restart_when_active": False}
+
+
+def test_obs_chat_source(qapp):
+    """Streamlabs pokalbiai - atskiras naršyklės šaltinis „LTH Chat“ pokalbių langelio vietoje, po alertais."""
+    fake = FakeObs(scenes={"LTH Stream": [{"sourceName": "My mic", "sceneItemId": 7}]}, canvas=(2560, 1440))
+    ws = _connected(qapp, fake, check_s=0.05)
+    lay = streampkg.load_layout()
+
+    def st(scene, url, chat=None, alert=ALERT_URL):
+        s = {"scene": scene, "camera": {}, "streamlabs": {"alert_url": alert, "chat_url": url}}
+        if chat is not None:
+            s["layout"] = {scene: {"chat": chat}}
+        return s
+
+    def sync(state):
+        c0 = ws.sync_count
+        ws.sync_sources(lay, state)
+        assert _wait(lambda: ws.sync_count == c0 + 1, qapp=qapp)
+
+    def chat_sets(since):
+        return [d for t, d in fake.requests[since:] if t == "SetInputSettings" and d["inputName"] == "LTH Chat"]
+    shown = {"hidden": False}
+    try:
+        rep = ws.setup_stream("http://127.0.0.1:8399", lay, st("live", CHAT_URL, shown)).result(10)
+        assert rep["created"] == ["LTH iRacing UI", "LTH Game", "LTH Graphics", "LTH Chat", "LTH Alerts"]
+        assert rep["notes"] == ['Streamlabs chat is in "LTH Chat".', 'Streamlabs alerts are on top in "LTH Alerts".']
+        c = {d["inputName"]: d for d in fake.names("CreateInput")}["LTH Chat"]
+        assert c["inputKind"] == "browser_source" and c["sceneItemEnabled"] is True
+        assert c["inputSettings"] == {"url": CHAT_URL, "width": 420, "height": 560, "shutdown": False,
+                                      "restart_when_active": False}
+        assert [i["sourceName"] for i in fake.scenes["LTH Stream"]] == ["LTH Game", "LTH iRacing UI", "My mic",
+                                                                         "LTH Graphics", "LTH Chat", "LTH Alerts"]
+        ids = _item_ids(fake)
+        t = _last(fake, "SetSceneItemTransform", ids["LTH Chat"])["sceneItemTransform"]
+        assert _box(t) == (1946.667, 186.667, 560.0, 746.667) and t["boundsType"] == "OBS_BOUNDS_SCALE_INNER"
+        # tas pats - nieko nesiunčiama
+        n0 = len(fake.requests)
+        sync(st("live", CHAT_URL, shown))
+        assert not chat_sets(n0) and _last(fake, "SetSceneItemTransform", ids["LTH Chat"], n0) is None
+        assert _last(fake, "SetSceneItemEnabled", ids["LTH Chat"], n0) is None
+        # kitoje scenoje pokalbiai paslėpti (numatytai) - išjungiamas
+        sync(st("brb", CHAT_URL))
+        assert fake.enabled("LTH Chat") is False
+        sync(st("brb", CHAT_URL, {"hidden": True}))
+        assert fake.enabled("LTH Chat") is False
+        sync(st("live", CHAT_URL, shown))
+        assert fake.enabled("LTH Chat") is True
+        # nuoroda pakeista - vienas SetInputSettings
+        new = "https://streamlabs.com/chat-box/v1/NEWCHAT987654321"
+        n0 = len(fake.requests)
+        sync(st("live", new, shown))
+        assert chat_sets(n0) == [{"inputName": "LTH Chat", "inputSettings": {"url": new}, "overlay": True}]
+        assert fake.inputs["LTH Chat"][1]["url"] == new and fake.inputs["LTH Chat"][1]["width"] == 420
+        # langelis perkeltas ir padidintas - transformacija ir dydis (tik pasikeitus)
+        moved = {"hidden": False, "rect": [40, 100, 600, 800]}
+        n0 = len(fake.requests)
+        sync(st("live", new, moved))
+        assert chat_sets(n0) == [{"inputName": "LTH Chat", "inputSettings": {"width": 600, "height": 800},
+                                  "overlay": True}]
+        t = _last(fake, "SetSceneItemTransform", ids["LTH Chat"], n0)["sceneItemTransform"]
+        assert _box(t) == (53.333, 133.333, 800.0, 1066.667)
+        n0 = len(fake.requests)
+        sync(st("live", new, {"hidden": False, "rect": [400, 100, 600, 800]}))  # tik vieta
+        assert not chat_sets(n0)
+        assert _box(_last(fake, "SetSceneItemTransform", ids["LTH Chat"], n0)["sceneItemTransform"])[0] == 533.333
+        # nuoroda ištrinta / bloga - išjungiamas, neištrinamas (rodo LTH pokalbiai); be pastabos
+        sync(st("live", "", shown))
+        assert fake.enabled("LTH Chat") is False and "LTH Chat" in fake.inputs
+        sync(st("live", ALERT_URL, shown))
+        assert fake.enabled("LTH Chat") is False
+        # būsenoje nuorodos nėra (nežinoma) - neliečiamas
+        n0 = len(fake.requests)
+        sync({"scene": "live", "camera": {}, "streamlabs": {"alert_url": ALERT_URL},
+              "layout": {"live": {"chat": shown}}})
+        assert _last(fake, "SetSceneItemEnabled", ids["LTH Chat"], n0) is None and not chat_sets(n0)
+        # grafika ir pokalbiai užkelti virš alertų - periodinis patikrinimas pataiso
+        sync(st("live", new, shown))
+        items = fake.scenes["LTH Stream"]
+        for name in ("LTH Chat", "LTH Graphics"):
+            it = next(i for i in items if i["sourceName"] == name)
+            items.remove(it)
+            items.append(it)
+        assert _wait(lambda: [i["sourceName"] for i in fake.scenes["LTH Stream"]][-3:] == [
+            "LTH Graphics", "LTH Chat", "LTH Alerts"], qapp=qapp)
+        # setup be nuorodos: išjungia, pastabos nėra
+        rep2 = ws.setup_stream("http://127.0.0.1:8399", lay, st("live", "", shown)).result(10)
+        assert fake.enabled("LTH Chat") is False and not any("chat" in n.lower() for n in rep2["notes"])
+        assert "LTH Chat" not in rep2["moved"]
+        # setup su nuoroda: esamas šaltinis naudojamas iš naujo, viskas atnaujinama, tvarka Alerts > Chat > Graphics
+        rep3 = ws.setup_stream("http://127.0.0.1:8399", lay, st("brb", CHAT_URL)).result(10)
+        assert not rep3["created"] and "LTH Chat" in rep3["moved"] and not rep3["notes"]
+        assert fake.enabled("LTH Chat") is False  # BRB scenoje pokalbiai paslėpti
+        assert fake.inputs["LTH Chat"][1] == {"url": CHAT_URL, "width": 420, "height": 560, "shutdown": False,
+                                              "restart_when_active": False}
+        assert [i["sourceName"] for i in fake.scenes["LTH Stream"]][-3:] == ["LTH Graphics", "LTH Chat",
+                                                                              "LTH Alerts"]
+        assert len([d for d in fake.names("CreateInput") if d["inputName"] == "LTH Chat"]) == 1
+    finally:
+        ws.disconnect()
+        fake.close()
+
+
+def test_obs_chat_added_by_sync_after_setup(qapp):
+    """Setup be pokalbių nuorodos; žmogus ją įklijavo vėliau - sync įdeda „LTH Chat“ po alertais."""
+    fake = FakeObs()
+    ws = _connected(qapp, fake)
+    lay = streampkg.load_layout()
+    shown = {"live": {"chat": {"hidden": False, "rect": [100, 200, 300, 500]}}}
+    try:
+        rep = ws.setup_stream("http://127.0.0.1:8399", lay,
+                              {"scene": "live", "camera": {}, "streamlabs": {"alert_url": ALERT_URL, "chat_url": ""},
+                               "layout": shown}).result(10)
+        assert "LTH Chat" not in fake.inputs and not any("chat" in n.lower() for n in rep["notes"])
+        # be nuorodos būsenoje (senas kvietėjas) - nieko
+        c0 = ws.sync_count
+        ws.sync_sources(lay, {"scene": "live", "camera": {}, "streamlabs": {"alert_url": ALERT_URL},
+                              "layout": shown})
+        assert _wait(lambda: ws.sync_count == c0 + 1, qapp=qapp)
+        assert "LTH Chat" not in fake.inputs
+        c0 = ws.sync_count
+        ws.sync_sources(lay, {"scene": "live", "camera": {}, "layout": shown,
+                              "streamlabs": {"alert_url": ALERT_URL, "chat_url": CHAT_URL}})
+        assert _wait(lambda: ws.sync_count == c0 + 1, qapp=qapp)
+        assert fake.inputs["LTH Chat"] == ("browser_source", {"url": CHAT_URL, "width": 300, "height": 500,
+                                                              "shutdown": False, "restart_when_active": False})
+        assert [i["sourceName"] for i in fake.scenes["LTH Stream"]][-3:] == ["LTH Graphics", "LTH Chat",
+                                                                              "LTH Alerts"]
+        assert fake.enabled("LTH Chat") is True
+        iid = _item_ids(fake)["LTH Chat"]
+        assert _box(_last(fake, "SetSceneItemTransform", iid)["sceneItemTransform"]) == (100.0, 200.0, 300.0, 500.0)
+        n = len(fake.names("CreateInput"))
+        n0 = len(fake.requests)
+        c0 = ws.sync_count
+        ws.sync_sources(lay, {"scene": "live", "camera": {}, "layout": shown,
+                              "streamlabs": {"alert_url": ALERT_URL, "chat_url": CHAT_URL}})
+        assert _wait(lambda: ws.sync_count == c0 + 1, qapp=qapp)
+        assert len(fake.names("CreateInput")) == n
+        assert not [d for t, d in fake.requests[n0:] if t == "SetInputSettings" and d["inputName"] == "LTH Chat"]
+        # sukurtas paslėptas, jei langelis scenoje nerodomas
+        fake2 = FakeObs()
+        ws2 = _connected(qapp, fake2)
+        try:
+            ws2.setup_stream("http://127.0.0.1:8399", lay, {"scene": "starting", "camera": {}}).result(10)
+            c0 = ws2.sync_count
+            ws2.sync_sources(lay, {"scene": "starting", "camera": {}, "streamlabs": {"chat_url": CHAT_URL}})
+            assert _wait(lambda: ws2.sync_count == c0 + 1, qapp=qapp)
+            assert "LTH Chat" in fake2.inputs and fake2.enabled("LTH Chat") is False
+            assert fake2.scenes["LTH Stream"][-1]["sourceName"] == "LTH Chat"
+        finally:
+            ws2.disconnect()
+            fake2.close()
     finally:
         ws.disconnect()
         fake.close()

@@ -914,13 +914,17 @@ class StreamPackage(QObject):
         return len(out)
 
     # ---- OBS šaltinių sinchronizavimas ----
+    @staticmethod
+    def _obs_links(st) -> dict:
+        sl = st.get("streamlabs") or {}
+        return {"alert_url": str(sl.get("alert_url") or ""), "chat_url": str(sl.get("chat_url") or "")}
+
     def sync_obs(self):
         if self.obs.active():
             st = self.state
             self.obs.sync_sources(self.layout, {"scene": st.get("scene"), "layout": copy.deepcopy(st.get("layout")),
                                                 "camera": copy.deepcopy(st.get("camera")),
-                                                "streamlabs": {"alert_url": str((st.get("streamlabs") or {})
-                                                                                .get("alert_url") or "")}})
+                                                "streamlabs": self._obs_links(st)})
 
     def _obs_status(self, *_):
         if self.obs.connected:
@@ -1053,8 +1057,7 @@ class StreamPackage(QObject):
         return self.obs.setup_stream(base_url, self.layout, {"scene": st.get("scene"),
                                                              "layout": copy.deepcopy(st.get("layout")),
                                                              "camera": copy.deepcopy(st.get("camera")),
-                                                             "streamlabs": {"alert_url": str((st.get("streamlabs") or {})
-                                                                                             .get("alert_url") or "")}})
+                                                             "streamlabs": self._obs_links(st)})
 
     # ---- žiūrovai ----
     def _viewers_loop(self, channel, stop):

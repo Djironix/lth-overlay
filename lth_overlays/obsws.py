@@ -7,7 +7,9 @@ setup_stream sukuria (arba atnaujina) vieną sceną „LTH Stream“: apačioje 
 programos langas („LTH iRacing UI“, window capture; Starting soon / BRB žaidimo rėme) ir simuliatorius
 („LTH Game“, game capture; Live per visą ekraną), virš jų „LTH Camera“ (tik jei kamerą rodo OBS), viršuje
 LTH puslapis („LTH Graphics“, /stream/program), o pačiame viršuje - Streamlabs Alert Box („LTH Alerts“, atskiras
-naršyklės šaltinis; tik jei būsenoje yra gera streamlabs.alert_url). Intro / Outro - nė vieno vaizdo šaltinio.
+naršyklės šaltinis; tik jei būsenoje yra gera streamlabs.alert_url). Tarp jų - Streamlabs Chat Box („LTH Chat“,
+pokalbių langelio vietoje ir dydžio; įjungtas tik jei nuoroda gera ir pokalbiai rodomi dabartinėje scenoje).
+Intro / Outro - nė vieno vaizdo šaltinio.
 Puslapis pats seka sceną (intro / starting / live / brb / outro); sync_sources tik perdėlioja vaizdo šaltinius
 ir kamerą pagal dabartinę sceną (sutraukiama: ne dažniau kaip kas 150 ms). Žmogaus šaltinių nelietė.
 Žaidimo vaizdas, platesnis už 16:9 (trys monitoriai, 21:9, 32:9), apkarpomas iš šonų - matosi centras per visą
@@ -43,6 +45,8 @@ CAPTURES = (UI, GAME)
 CAMERA = "LTH Camera"
 GRAPHICS = "LTH Graphics"
 ALERTS = "LTH Alerts"  # Streamlabs Alert Box - atskiras naršyklės šaltinis pačiame viršuje
+CHAT = "LTH Chat"  # Streamlabs Chat Box - atskiras naršyklės šaltinis po alertais, virš grafikos
+DEFAULT_CHAT = (1460, 140, 420, 560)  # kaip engine.js chatRect
 CANVAS = (1920, 1080)
 DEFAULT_GAME = (560, 300, 800, 450)
 SYNC_GAP_S = 0.15
@@ -182,17 +186,50 @@ def with_crop(tr: dict, size) -> dict:
     return tr
 
 
+def _widget_url(state: dict, key: str, kind: str):
+    sl = (state or {}).get("streamlabs")
+    if not isinstance(sl, dict) or key not in sl:
+        return None
+    from . import streampkg  # čia, ne viršuje: streampkg importuoja šį modulį
+    url = streampkg.clean_widget_url(str(sl.get(key) or ""))
+    if not url or streampkg.widget_problem(url, kind):
+        return ""
+    return url
+
+
 def alert_url(state: dict):
     """Streamlabs Alert Box nuoroda iš būsenos (state["streamlabs"]["alert_url"]).
     -> švari nuoroda; "" - nėra arba ne Alert Box nuoroda; None - būsenoje jos išvis nėra (nieko neliesti)."""
-    sl = (state or {}).get("streamlabs")
-    if not isinstance(sl, dict) or "alert_url" not in sl:
-        return None
-    from . import streampkg  # čia, ne viršuje: streampkg importuoja šį modulį
-    url = streampkg.clean_widget_url(str(sl.get("alert_url") or ""))
-    if not url or streampkg.widget_problem(url, "alert-box"):
-        return ""
-    return url
+    return _widget_url(state, "alert_url", "alert-box")
+
+
+def chat_url(state: dict):
+    """Streamlabs Chat Box nuoroda iš būsenos (state["streamlabs"]["chat_url"]) - kaip alert_url."""
+    return _widget_url(state, "chat_url", "chat-box")
+
+
+def chat_plan(state: dict) -> tuple:
+    """Pokalbių langelis dabartinėje scenoje (kaip engine.js chatRect / isHidden("chat", true)).
+    -> (stačiakampis 1920x1080 koordinatėse, rodomas): numatytai paslėptas, rodomas tik jei hidden aiškiai false."""
+    scene = (state or {}).get("scene")
+    if scene not in SCENES:
+        scene = "starting"
+    over = (state.get("layout") or {}).get(scene) if isinstance(state.get("layout"), dict) else None
+    o = over.get("chat") if isinstance(over, dict) else None
+    o = o if isinstance(o, dict) else {}
+    rect = _rect(o.get("rect")) or DEFAULT_CHAT
+    return tuple(rect), o.get("hidden") is not None and not o.get("hidden")
+
+
+def chat_size(rect) -> tuple:
+    """Naršyklės šaltinio dydis - langelio dydis puslapio pikseliais (Streamlabs piešia tokio dydžio)."""
+    return (max(1, int(round(rect[2]))), max(1, int(round(rect[3]))))
+
+
+def chat_settings(url: str, rect) -> dict:
+    """„LTH Chat“ nustatymai: langelio dydis; kaip alertai - neišjungiamas paslėptas, neperkraunamas."""
+    w, h = chat_size(rect)
+    return {"url": url, "width": w, "height": h, "shutdown": False, "restart_when_active": False}
 
 
 def alerts_settings(url: str, canvas_out) -> dict:
@@ -203,7 +240,8 @@ def alerts_settings(url: str, canvas_out) -> dict:
 
 def order_fixes(listed) -> list:
     """Sluoksnių tvarka „LTH Stream“ scenoje (OBS: didžiausias sceneItemIndex - viršuje). Vaizdo šaltiniai turi
-    būti po kamera, grafika ir alertais; „LTH Graphics“ - virš visų, išskyrus „LTH Alerts“, kuris pats viršutinis.
+    būti po kamera, grafika, pokalbiais ir alertais; „LTH Graphics“ - virš visų, išskyrus „LTH Chat“ ir „LTH Alerts“;
+    „LTH Chat“ - virš visų, išskyrus „LTH Alerts“, kuris pats viršutinis.
     Žmogaus šaltinių tarpusavio tvarka neliečiama.
     -> [(sceneItemId, naujas indeksas)] - SetSceneItemIndex eilės tvarka; [] - tvarka gera."""
     items = sorted(enumerate(listed or []), key=lambda p: (p[1].get("sceneItemIndex", p[0]), p[0]))
@@ -214,12 +252,12 @@ def order_fixes(listed) -> list:
         order.remove(item)
         order.insert(index, item)
         moves.append((item[1], index))
-    over = [i for i, (name, _) in enumerate(order) if name in (CAMERA, GRAPHICS, ALERTS)]
+    over = [i for i, (name, _) in enumerate(order) if name in (CAMERA, GRAPHICS, CHAT, ALERTS)]
     if over:
         low = min(over)
         for item in [it for i, it in enumerate(order) if it[0] in (SCREEN, *CAPTURES) and i > low]:
             move(item, 0)
-    for top, allowed in ((GRAPHICS, (GRAPHICS, ALERTS)), (ALERTS, (ALERTS,))):
+    for top, allowed in ((GRAPHICS, (GRAPHICS, CHAT, ALERTS)), (CHAT, (CHAT, ALERTS)), (ALERTS, (ALERTS,))):
         mine = [it for it in order if it[0] == top]
         if mine and any(name not in allowed for name, _ in order[order.index(mine[0]):]):
             for item in mine:
@@ -245,6 +283,9 @@ class ObsConnection:
         self.sent = {}  # sceneItemId -> paskutinė mūsų nusiųsta transformacija (check_sources nekartoja)
         self.alerts_url = None  # paskutinė „LTH Alerts“ nuoroda, kurią nusiuntėm į OBS
         self.alerts_failed = None  # nuoroda, su kuria „LTH Alerts“ sukurti nepavyko (nebebandom)
+        self.chat_url = None  # paskutinė „LTH Chat“ nuoroda, kurią nusiuntėm į OBS
+        self.chat_size = None  # paskutinis „LTH Chat“ dydis (width, height), kurį nusiuntėm į OBS
+        self.chat_failed = None  # nuoroda, su kuria „LTH Chat“ sukurti nepavyko (nebebandom)
         try:
             hello = self._recv_op(0)
             ident = {"rpcVersion": 1, "eventSubscriptions": 0}
@@ -414,6 +455,16 @@ class ObsConnection:
         url = f"{base_url.rstrip('/')}/stream/program"
         plan.append((GRAPHICS, "browser_source", {"url": url, "width": 1920, "height": 1080, "reroute_audio": True,
                                                   "shutdown": False}, full_transform(canvas_out), True))
+        curl = chat_url(state)  # None - būsenoje nežinoma: „LTH Chat“ neliečiamas; "" - nėra (rodo LTH pokalbiai)
+        if curl:
+            crect, cshown = chat_plan(state)
+            plan.append((CHAT, "browser_source", chat_settings(curl, crect),
+                         rect_transform(crect, canvas_in, canvas_out), cshown))
+            if CHAT not in items:
+                report["notes"].append(f"Streamlabs chat is in \"{CHAT}\".")
+        elif curl == "" and CHAT in items:
+            self.request("SetSceneItemEnabled", {"sceneName": sname, "sceneItemId": items[CHAT],
+                                                 "sceneItemEnabled": False})
         aurl = alert_url(state)  # None - būsenoje nežinoma: „LTH Alerts“ neliečiamas
         if aurl:
             plan.append((ALERTS, "browser_source", alerts_settings(aurl, canvas_out), full_transform(canvas_out), True))
@@ -427,8 +478,9 @@ class ObsConnection:
         ids = {}
         for name, kind, settings, tr, enabled in plan:
             if kind == "browser_source" and name in inputs:
-                # mūsų pačių šaltinis: grafikai atnaujinam tik URL (kad nepasentų pasikeitus portui), alertams - viską
-                upd = settings if name == ALERTS else {"url": settings["url"]}
+                # mūsų pačių šaltinis: grafikai atnaujinam tik URL (kad nepasentų pasikeitus portui),
+                # alertams ir pokalbiams - viską
+                upd = settings if name in (ALERTS, CHAT) else {"url": settings["url"]}
                 self.request("SetInputSettings", {"inputName": name, "inputSettings": upd, "overlay": True})
             if name in items:
                 ids[name] = items[name]
@@ -448,6 +500,9 @@ class ObsConnection:
                 report["created"].append(name)
             if name == ALERTS:
                 self.alerts_url = settings["url"]
+            if name == CHAT:
+                self.chat_url = settings["url"]
+                self.chat_size = (settings["width"], settings["height"])
             if name == GAME:  # platus vaizdas (trys monitoriai, 21:9, 32:9) - tik centras
                 tr = with_crop(tr, self.source_size(sname, ids[name]))
             self.set_transform(sname, ids[name], tr)
@@ -509,9 +564,71 @@ class ObsConnection:
             n += 1
         return n
 
+    def sync_chat(self, listed, layout: dict, state: dict) -> int:
+        """„LTH Chat“ pagal Streamlabs Chat Box nuorodą ir pokalbių langelį dabartinėje scenoje: įjungtas tik jei
+        nuoroda gera ir langelis rodomas; vieta - langelio stačiakampis, dydis (width / height) ir nuoroda
+        siunčiami tik pasikeitus (vienu SetInputSettings). Nuorodos nėra / bloga - išjungiamas (neištrinamas).
+        Scenoje jo dar nėra, o nuoroda gera - įdedamas (žmogus nuorodą įklijavo po setup). -> kiek pakeista."""
+        url = chat_url(state)
+        if url is None:
+            return 0
+        it = next((i for i in listed if i.get("sourceName") == CHAT), None)
+        if not url:
+            if it is not None and it.get("sceneItemEnabled", True):
+                self.request("SetSceneItemEnabled", {"sceneName": STREAM_SCENE, "sceneItemId": it.get("sceneItemId"),
+                                                     "sceneItemEnabled": False})
+                return 1
+            return 0
+        rect, shown = chat_plan(state)
+        size = chat_size(rect)
+        canvas_in = tuple((layout.get("canvas") or CANVAS)[:2])
+        if it is None:
+            if self.chat_failed == url:
+                return 0
+            try:
+                canvas_out = self.canvas()
+                settings = chat_settings(url, rect)
+                inputs = {i.get("inputName") for i in self.request("GetInputList").get("inputs", [])}
+                if CHAT in inputs:
+                    self.request("SetInputSettings", {"inputName": CHAT, "inputSettings": settings, "overlay": True})
+                    r = self.request("CreateSceneItem", {"sceneName": STREAM_SCENE, "sourceName": CHAT,
+                                                         "sceneItemEnabled": shown})
+                else:
+                    r = self.request("CreateInput", {"sceneName": STREAM_SCENE, "inputName": CHAT,
+                                                     "inputKind": "browser_source", "inputSettings": settings,
+                                                     "sceneItemEnabled": shown})
+                self.chat_url, self.chat_size = url, size
+                self.set_transform(STREAM_SCENE, r.get("sceneItemId"), rect_transform(rect, canvas_in, canvas_out))
+                self.fix_order(STREAM_SCENE, self.request("GetSceneItemList", {"sceneName": STREAM_SCENE})
+                               .get("sceneItems", []))
+            except ObsError:
+                self.chat_failed = url
+                return 0
+            return 1
+        n = 0
+        iid = it.get("sceneItemId")
+        upd = {}
+        if self.chat_url != url:
+            upd["url"] = url
+        if self.chat_size != size:
+            upd["width"], upd["height"] = size
+        if upd:
+            self.request("SetInputSettings", {"inputName": CHAT, "inputSettings": upd, "overlay": True})
+            self.chat_url, self.chat_size = url, size
+            n += 1
+        tr = rect_transform(rect, canvas_in, self.canvas())
+        if self.sent.get(iid) != tr:
+            self.set_transform(STREAM_SCENE, iid, tr)
+            n += 1
+        if bool(it.get("sceneItemEnabled", True)) != shown:
+            self.request("SetSceneItemEnabled", {"sceneName": STREAM_SCENE, "sceneItemId": iid,
+                                                 "sceneItemEnabled": shown})
+            n += 1
+        return n
+
     def sync_sources(self, layout: dict, state: dict) -> int:
-        """Vaizdo šaltiniai, kamera ir „LTH Alerts“ „LTH Stream“ scenoje pagal dabartinę sceną.
-        Kuriamas tik „LTH Alerts“ (žr. sync_alerts).
+        """Vaizdo šaltiniai, kamera, „LTH Chat“ ir „LTH Alerts“ „LTH Stream“ scenoje pagal dabartinę sceną.
+        Kuriami tik „LTH Chat“ ir „LTH Alerts“ (žr. sync_chat, sync_alerts).
         Senas „LTH Screen“ laikomas išjungtas, jei scenoje jau yra nauji šaltiniai. Žaidimo vaizdas apkarpomas
         pagal tikrą dydį (žr. wide_crop), sluoksnių tvarka pataisoma, jei bloga. -> kiek pakeista."""
         try:
@@ -521,7 +638,7 @@ class ObsConnection:
         mine = [(it.get("sourceName"), it.get("sceneItemId")) for it in listed
                 if it.get("sourceName") in (UI, GAME, SCREEN, CAMERA)]
         self.fix_order(STREAM_SCENE, listed)  # alertai ir grafika - viršuje (tik jei kas nors juos uždengė)
-        alerts = self.sync_alerts(listed, state)
+        alerts = self.sync_chat(listed, layout, state) + self.sync_alerts(listed, state)
         if not mine:
             return alerts
         canvas_out = self.canvas()

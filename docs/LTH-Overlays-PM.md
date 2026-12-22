@@ -1,6 +1,6 @@
 # LTH Overlays — produkto ir darbų planas (handoff)
 
-Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.8** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
+Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.9** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
 
 ---
 
@@ -27,6 +27,13 @@ Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.8** · Toliau: Windows pati
    - Antivirusams draugiškai: jokio PyInstaller one-file, UPX, klaviatūros hook'ų, admin teisių ar kodo atsisiuntimo.
 
 ---
+
+## v0.8.9 — LTH Chat šaltinis, logotipas, slenkanti peržiūra (2026-12-22)
+- „LTH Chat“: Streamlabs Chat Box nuoroda - atskiras OBS browser source chat rėmelio vietoje (rodomas, kai scenoje
+  chat įjungtas); tvarka Alerts > Chat > Graphics. engine.js: chat - /w/chat valdiklis (Studio - &demo=1), su
+  Streamlabs nuoroda puslapyje tik vietos žymė redaguojant. streampkg `_obs_links` perduoda abi nuorodas.
+- Profilio kortelė: „Set your logo…“ (app_dir/avatar.png, 240 px, įtalpinta), „Remove logo“.
+- Valdiklio puslapis: peržiūros stulpelis slenka kartu (tarpas `_stick` pagal slinktį, ne žemiau nustatymų).
 
 ## v0.8.8 — OBS centras ir sluoksniai, overlay'ų dydis (2026-12-22)
 - „LTH Game“: platesnis už 16:9 šaltinis apkarpomas iš kairės ir dešinės iki 16:9 centro (triple - vidurinis

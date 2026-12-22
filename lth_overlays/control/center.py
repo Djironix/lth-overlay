@@ -217,18 +217,32 @@ class ControlCenter(QMainWindow):
         self._nav_more = {k for k, _, _ in NAV_MORE}
         return bar
 
+    @staticmethod
+    def avatar_path() -> str:
+        from ..config import app_dir
+        return os.path.join(app_dir(), "avatar.png")
+
     def _avatar(self, initials: str):
-        from PySide6.QtGui import QPainter, QPixmap
+        from PySide6.QtGui import QImage, QPainter, QPainterPath, QPixmap
         pm = QPixmap(60, 60)
         pm.fill(Qt.GlobalColor.transparent)
         p = QPainter(pm)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setBrush(qcolor("accent"))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawRoundedRect(0, 0, 60, 60, 18, 18)
-        p.setPen(qcolor("accent_text"))
-        p.setFont(ui_font(24, QFont.Weight.Bold))
-        p.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, initials)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        img = QImage(self.avatar_path()) if os.path.isfile(self.avatar_path()) else QImage()
+        if not img.isNull():  # žmogaus logotipas / nuotrauka vietoj inicialų
+            clip = QPainterPath()
+            clip.addRoundedRect(0, 0, 60, 60, 18, 18)
+            p.setClipPath(clip)
+            p.fillRect(pm.rect(), qcolor("surface"))
+            p.drawImage(pm.rect(), img)
+        else:
+            p.setBrush(qcolor("accent"))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawRoundedRect(0, 0, 60, 60, 18, 18)
+            p.setPen(qcolor("accent_text"))
+            p.setFont(ui_font(24, QFont.Weight.Bold))
+            p.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, initials)
         p.end()
         pm.setDevicePixelRatio(2.0)
         return pm
@@ -257,6 +271,41 @@ class ControlCenter(QMainWindow):
         auto.triggered.connect(lambda v: (self.ctx.config.data.__setitem__("auto_profile", bool(v)),
                                           self.ctx.save_config_soon()))
         m.addAction("Manage profiles…").triggered.connect(lambda: self.go("profiles"))
+        m.addSeparator()
+        m.addAction("Set your logo…").triggered.connect(self._pick_avatar)
+        if os.path.isfile(self.avatar_path()):
+            m.addAction("Remove logo").triggered.connect(self._remove_avatar)
+
+    def _pick_avatar(self):
+        """Logotipas / nuotrauka profilio kortelėje: kopija įtalpinama į 240 px kvadratą."""
+        from PySide6.QtGui import QImage
+        from PySide6.QtWidgets import QFileDialog
+        path, _ = QFileDialog.getOpenFileName(self, "Choose your logo", "", "Images (*.png *.jpg *.jpeg *.webp *.bmp)")
+        if not path:
+            return
+        img = QImage(path)
+        if img.isNull():
+            self.toast("That image can't be opened")
+            return
+        # visas logotipas telpa į kvadratą (platus logotipas - su tarpais viršuje ir apačioje)
+        img = img.scaled(216, 216, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        sq = QImage(240, 240, QImage.Format.Format_ARGB32_Premultiplied)
+        sq.fill(Qt.GlobalColor.transparent)
+        from PySide6.QtGui import QPainter
+        p = QPainter(sq)
+        p.drawImage((240 - img.width()) // 2, (240 - img.height()) // 2, img)
+        p.end()
+        if not sq.save(self.avatar_path(), "PNG"):
+            self.toast("Couldn't save the logo")
+            return
+        self._fill_profiles()
+
+    def _remove_avatar(self):
+        try:
+            os.remove(self.avatar_path())
+        except OSError:
+            pass
+        self._fill_profiles()
 
     def _fill_notes(self):
         m = self.notes_menu
