@@ -1,4 +1,4 @@
-LTH Overlays 0.8.9
+LTH Overlays 0.9.0
 ==================
 
 In-house iRacing overlays for the LTH community. 35 widgets, all set up from one Control
@@ -7,6 +7,41 @@ Sectors, Session, Race engineer, Flags, Radar, Overtake alert, Rejoin indicator,
 Pit helper, Pit commands, Pit window, Incidents, Stint, Formation, Radio, Fuel, Dash,
 Inputs, G-force, Tyres, Car setting changes, Engine warnings, Track map, Flat track map,
 Weather, Rain Master, Garage cover, Stream chat, Connection and Performance.
+
+New in 0.9.0
+------------
+Stream
+- OBS: the game picture is fitted once, when its size is first known, and then left alone. Switching
+  to Live no longer resizes it, and changes you make to it in OBS stay.
+- Not in game and BRB can show your whole main screen instead of the iRacing window: Stream >
+  Settings > On air, or the Game frame in the Studio. It's never shown on Live.
+- Donation goal bar. Turn it on per screen in the Studio (Goal). Streamlabs donations in the
+  goal's currency are added by themselves.
+- Last donation, top donor, last follow, last sub and the goal stay for the next stream.
+  Start over clears them (Stream > Settings > Info bar).
+- Viewers: YouTube is counted too. Set both channels in Stream > Settings > Info bar.
+- Start OBS is at the top of the Stream page and in Stream Control. OBS and Streamlabs settings
+  are right under On air, themes are at the bottom.
+- Performance: animated background Full / Light / Still, and Studio on GPU or CPU.
+- Overlays on stream are sharp when made bigger, and the text no longer changes size when rows or
+  columns come and go. They no longer blink when a donation or viewer count changes.
+
+Fixed
+- Black flag (and yellow, blue) staying on after practice turned into qualifying or the race.
+  Flags that blink for a moment by mistake are ignored.
+- A driver name with certain letters could hide all driver names.
+- Some laps were not saved in long sessions or after changing track.
+- A failed update no longer goes back to an even older version.
+- Garage cover started below the bottom of the screen; it's in the middle now.
+- Telemetry charts: zooming and hovering with the mouse work again.
+- When the profile switched by itself, an open settings page could save the old profile's values.
+- Stream page: quick screen switches could leave the wrong screen on air; the camera comes back
+  after being unplugged; YouTube chat doesn't repeat messages.
+- Settings file is protected better against a crash or power loss; a damaged one is kept aside.
+
+Security
+- Other websites can no longer reach the app's local pages. Layout codes and lap files from other
+  people are checked more strictly.
 
 New in 0.8.9
 ------------

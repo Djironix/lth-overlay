@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from ..registry import STANDINGS_COLUMNS
 from ..theme import fmt_gap, fmt_lap, short_name
-from .table import CENTER, LEFT, RIGHT, Cell, TableWidget, ordered_columns
+from .table import CENTER, RIGHT, Cell, TableWidget, ordered_columns
 
 SESSION_NAMES = {"race": "RACE", "qualify": "QUALIFYING", "practice": "PRACTICE", "warmup": "WARMUP"}
 

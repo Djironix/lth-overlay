@@ -48,7 +48,7 @@ class LayoutCanvas(QWidget):
         scr = self.screen()
         avail = QRectF(self.rect()).adjusted(12, 12, -12, -12)
         k = min(avail.width() / max(scr.width(), 1), avail.height() / max(scr.height(), 1))
-        w, h = scr.width() * k, scr.height() * k
+        w = scr.width() * k
         ox = avail.x() + (avail.width() - w) / 2
         oy = avail.y()
         return k, ox, oy, scr
@@ -420,6 +420,10 @@ class LayoutPage(QWidget):
         self._refresh_thumbs()
         self._timer.start()
         self.canvas.setFocus()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._timer.start()
 
     def hideEvent(self, e):
         self._timer.stop()

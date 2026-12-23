@@ -28,31 +28,55 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
+import sys
 import threading
 import time
 from concurrent.futures import TimeoutError as FutureTimeout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, Qt, QTimer
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, QPoint, Qt, QTimer
+from PySide6.QtGui import QImage, QRegion
+from PySide6.QtWidgets import QWidget
 
 from .registry import BY_NAME, WIDGETS
 
 DEFAULT_PORT = 8399
+ZOOM_MAX = 2.0
 IDLE_S = 3.0  # tiek sekundžių be užklausų - valdiklio kadrai nebepiešiami
 BLANK_PNG = bytes.fromhex(
     "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360606060000000050001"
     "a5f645400000000049454e44ae426082")  # 1x1 permatomas
 
+# fit: valdiklis telpa į langą (stream scenos langelis). Mastelis skaičiuojamas pagal DIDŽIAUSIĄ matytą valdiklio
+# dydį, todėl keičiantis eilučių ar stulpelių skaičiui tekstas nešokinėja; &z - kiek kartų smulkiau piešti,
+# kad padidintas vaizdas būtų ryškus. Pakeitus valdiklio nustatymus (X-Rev) dydis matuojamas iš naujo.
 PAGE_ONE = """<!doctype html><html><head><meta charset="utf-8"><title>LTH %(title)s</title>
-<style>html,body{margin:0;background:transparent;overflow:hidden}img{display:block;image-rendering:auto}%(fit)s</style>
+<style>html,body{margin:0;background:transparent;overflow:hidden}img{display:block;position:absolute;left:0;top:0}</style>
 </head><body><img id="i" alt=""><script>
-const name=%(name)s, iv=%(iv)d; let seq=-1, last=null; const img=document.getElementById('i');
+const name=%(name)s, iv=%(iv)d, fit=%(fit)s; let seq=-1, last=null, rev='', mw=0, mh=0, w=0, h=0;
+const img=document.getElementById('i');
+const scale=()=>fit&&mw?Math.min(innerWidth/mw,innerHeight/mh):1;
+function place(){
+  if(!w) return;
+  const k=scale(); img.style.width=w*k+'px'; img.style.height=h*k+'px';
+  if(fit){ img.style.left=(innerWidth-mw*k)/2+'px'; img.style.top=(innerHeight-mh*k)/2+'px'; }
+}
+addEventListener('resize',place);
 async function loop(){
   try{
-    const r=await fetch('/f/'+name+'.png?have='+seq+'%(demo)s',{cache:'no-store'});
-    if(r.status===200){ seq=+(r.headers.get('X-Seq')||0); const u=URL.createObjectURL(await r.blob());
-      img.onload=()=>{ if(last) URL.revokeObjectURL(last); last=u; }; img.src=u; }
+    const z=Math.min(2,Math.max(1,Math.ceil(scale()*(window.devicePixelRatio||1)*4)/4));
+    const r=await fetch('/f/'+name+'.png?have='+seq+'&z='+z+'%(demo)s',{cache:'no-store'});
+    if(r.status===200){
+      seq=+(r.headers.get('X-Seq')||0);
+      const rz=+(r.headers.get('X-Zoom')||1), rr=r.headers.get('X-Rev')||'', u=URL.createObjectURL(await r.blob());
+      await new Promise(ok=>{ img.onload=img.onerror=ok; img.src=u; });
+      if(last) URL.revokeObjectURL(last); last=u;
+      w=img.naturalWidth/rz; h=img.naturalHeight/rz;
+      if(w>1&&h>1){ if(rr!==rev){ rev=rr; mw=mh=0; } mw=Math.max(mw,w); mh=Math.max(mh,h); }
+      place();
+    }
   }catch(e){ await new Promise(s=>setTimeout(s,1500)); }
   setTimeout(loop, iv);
 }
@@ -64,13 +88,14 @@ PAGE_LAYOUT = """<!doctype html><html><head><meta charset="utf-8"><title>LTH lay
 img{position:absolute;display:block}</style></head><body><script>
 const screen_i=%(screen)d, iv=%(iv)d, demo=%(demo)s; const els={};
 function frameLoop(name){
-  const st={seq:-1,last:null};
+  const st={seq:-1,last:null}; els[name].src_owner=st;
   async function loop(){
-    const el=els[name]; if(!el) return;
+    const el=els[name]; if(!el||el.src_owner!==st) return;
     try{
       const r=await fetch('/f/'+name+'.png?have='+st.seq+(demo?'&demo=1':''),{cache:'no-store'});
-      if(r.status===200){ st.seq=+(r.headers.get('X-Seq')||0); const u=URL.createObjectURL(await r.blob());
-        el.onload=()=>{ if(st.last) URL.revokeObjectURL(st.last); st.last=u; }; el.src=u; }
+      if(r.status===200){ st.seq=+(r.headers.get('X-Seq')||0); const z=+(r.headers.get('X-Zoom')||1);
+        const u=URL.createObjectURL(await r.blob());
+        el.onload=()=>{ if(st.last) URL.revokeObjectURL(st.last); st.last=u; el.style.width=el.naturalWidth/z+'px'; }; el.src=u; }
     }catch(e){ await new Promise(s=>setTimeout(s,1500)); }
     setTimeout(loop, iv);
   }
@@ -99,7 +124,6 @@ CTYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=
           ".png": "image/png", ".svg": "image/svg+xml", ".webp": "image/webp", ".gif": "image/gif",
           ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf",
           ".txt": "text/plain; charset=utf-8", ".md": "text/plain; charset=utf-8"}
-FIT_CSS = "html,body{width:100%;height:100%}img{width:100vw;height:100vh;object-fit:contain}"
 STREAM_SCENES = ("intro", "starting", "live", "brb", "outro")
 STREAM_PAGES = STREAM_SCENES + ("program", "studio")
 POST_LIMITS = {"state.json": 512 * 1024, "logo": 4 * 1024 * 1024, "devices": 64 * 1024}
@@ -141,12 +165,14 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):  # tylus
         pass
 
-    def _send(self, code, body: bytes = b"", ctype="text/html; charset=utf-8", extra=None, cors=True,
+    def _send(self, code, body: bytes = b"", ctype="text/html; charset=utf-8", extra=None, cors=False,
               cache="no-store"):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "script-src-attr 'none'")
         if cors:
             self.send_header("Access-Control-Allow-Origin", "*")
         for k, v in (extra or {}).items():
@@ -157,6 +183,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802
         obs = self.obs
+        host = (self.headers.get("Host") or "").strip().lower().rsplit(":", 1)[0]
+        if host not in ("127.0.0.1", "localhost"):
+            return self._send(403, b"Wrong Host", "text/plain")
         u = urlparse(self.path)
         q = parse_qs(u.query)
         demo = q.get("demo", ["0"])[0] == "1"
@@ -175,18 +204,18 @@ class _Handler(BaseHTTPRequestHandler):
                 if name not in BY_NAME:
                     return self._send(404, b"unknown widget", "text/plain")
                 have = int(q.get("have", ["-1"])[0] or -1)
-                seq, png = obs.frame(name, demo)
+                seq, png, zoom = obs.frame(name, demo, q.get("z", [""])[0])
                 if png is None or seq == have:
                     return self._send(204)
-                return self._send(200, png, "image/png", {"X-Seq": str(seq),
-                                                          "Access-Control-Expose-Headers": "X-Seq"})
+                return self._send(200, png, "image/png", {"X-Seq": str(seq), "X-Zoom": f"{zoom:g}",
+                                                          "X-Rev": str(obs.rev)}, cors=False)
             if path.startswith("/w/"):
                 name = path[3:]
                 if name not in BY_NAME:
                     return self._send(404, b"unknown widget", "text/plain")
                 html = PAGE_ONE % {"title": BY_NAME[name].title, "name": json.dumps(name),
                                    "iv": obs.interval_ms(), "demo": "&demo=1" if demo else "",
-                                   "fit": FIT_CSS if q.get("fit", ["0"])[0] == "1" else ""}
+                                   "fit": "true" if q.get("fit", ["0"])[0] == "1" else "false"}
                 return self._send(200, html.encode())
             if path == "/layout":
                 scr = int(q.get("screen", ["0"])[0] or 0)
@@ -469,6 +498,12 @@ STUDIO_ONLY_IN_APP = ("<!doctype html><meta charset=utf-8><title>LTH Overlays</t
                       "<p>The Studio opens in LTH Overlays: Stream &gt; Studio.</p>").encode("utf-8")
 
 
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True
+    # Windows'e SO_REUSEADDR leistų dviem programoms klausytis to paties prievado - „Port busy“ nesimatytų
+    allow_reuse_address = sys.platform != "win32"
+
+
 class ObsServer(QObject):
     """HTTP gija + UI laikmatis, piešiantis prašomus valdiklius."""
 
@@ -476,15 +511,18 @@ class ObsServer(QObject):
         super().__init__()
         self.ctx = ctx
         self._lock = threading.Lock()
-        self._frames = {}  # (name, demo) -> (seq, png)
+        self._frames = {}  # (name, demo) -> (seq, png, zoom)
+        self._zoom = {}  # (name, demo) -> {zoom: paskutinės užklausos laikas}
+        self.rev = 0  # didėja pakeitus valdiklių nustatymus - puslapis mastelį skaičiuoja iš naujo
         self._wanted = {}  # (name, demo) -> paskutinės užklausos laikas
         self._inst = {}  # name -> nematomas valdiklis
+        self._done = {}  # (name, demo) -> (momentinė būsena, rev, tema, zoom, demo), kuriai jau nupiešta
         self._state = {}  # (name, demo) -> paskutinis turinio raktas
         self._seq = 0
-        import secrets
         self.studio_key = secrets.token_urlsafe(18)  # Studio tik programoje: naršyklė rakto nežino
         self._layout = {}  # screen -> dict
         self._httpd = None
+        self._stopped_at = -1e9
         self._thread = None
         self.error = ""
         self.timer = QTimer(self)
@@ -528,12 +566,17 @@ class ObsServer(QObject):
     def start(self) -> bool:
         handler = type("Handler", (_Handler,), {"obs": self})
         try:
-            self._httpd = ThreadingHTTPServer(("127.0.0.1", self.port()), handler)
+            try:
+                self._httpd = _Server(("127.0.0.1", self.port()), handler)
+            except OSError:
+                if time.monotonic() - self._stopped_at > 2.0:
+                    raise
+                time.sleep(0.7)  # ką tik išjungtas mūsų pačių serveris dar užsidaro (kitoje gijoje)
+                self._httpd = _Server(("127.0.0.1", self.port()), handler)
         except OSError as e:
             self._httpd = None
             self.error = f"Port {self.port()} is busy ({e.strerror or e}). Pick another port."
             return False
-        self._httpd.daemon_threads = True
         self.error = ""
         self._thread = threading.Thread(target=self._httpd.serve_forever, name="lth-obs", daemon=True)
         self._thread.start()
@@ -545,21 +588,41 @@ class ObsServer(QObject):
         self.timer.stop()
         if self._httpd is not None:
             httpd, self._httpd = self._httpd, None
+            self._stopped_at = time.monotonic()
             threading.Thread(target=lambda: (httpd.shutdown(), httpd.server_close()), daemon=True).start()
         for w in self._inst.values():
             w.deleteLater()
         self._inst.clear()
         with self._lock:
             self._frames.clear()
+            self._zoom.clear()
             self._wanted.clear()
         self._state.clear()
+        self._done.clear()
 
     # ---- HTTP gijai (tik su užraktu) ----
-    def frame(self, name: str, demo: bool):
+    def frame(self, name: str, demo: bool, zoom=""):
+        """(seq, png, zoom). zoom - kiek kartų smulkiau piešti (1..ZOOM_MAX); klausiant keliems - didžiausias."""
         key = (name, demo)
+        now = time.monotonic()
+        try:
+            z = float(zoom) if zoom else 0.0
+        except ValueError:
+            z = 0.0
         with self._lock:
-            self._wanted[key] = time.monotonic()
-            return self._frames.get(key, (0, None))
+            self._wanted[key] = now
+            if 1.0 <= z <= ZOOM_MAX:
+                self._zoom.setdefault(key, {})[round(z * 4) / 4] = now
+            return self._frames.get(key, (0, None, 1.0))
+
+    def _zoom_for(self, key, now: float) -> float:
+        with self._lock:
+            have = self._zoom.get(key)
+            if not have:
+                return 1.0
+            for z in [z for z, t in have.items() if now - t >= IDLE_S]:
+                del have[z]
+            return max(have, default=1.0)
 
     def layout(self, screen: int) -> dict:
         with self._lock:
@@ -608,6 +671,8 @@ class ObsServer(QObject):
             for k in [k for k, t in self._wanted.items() if now - t >= IDLE_S]:
                 self._wanted.pop(k, None)
                 self._frames.pop(k, None)
+                self._zoom.pop(k, None)
+                self._done.pop(k, None)
                 self._state.pop(k, None)
         self._ticks = getattr(self, "_ticks", 0) + 1
         if self._ticks % max(1, self.fps()) == 0:
@@ -619,9 +684,19 @@ class ObsServer(QObject):
             snap = live
             if not snap.connected and not getattr(BY_NAME[name].load(), "OBS_ALWAYS", False):
                 if not demo:
-                    self._store((name, demo), ("blank",), None)
+                    self._state.pop((name, demo), None)  # vėl prisijungus - perpiešti, net jei turinys tas pats
+                    self._done.pop((name, demo), None)
+                    self._store((name, demo), None)
                     continue
                 snap = self.ctx.preview_snapshot()
+            w = self._inst.get(name)
+            if w is not None and not w.FAST_CAPABLE and not getattr(w, "OBS_ALWAYS", False):
+                # laikmatis tankesnis (30/s) nei duomenys (10/s): to paties momento antrą kartą neskaičiuojam
+                done = (snap, self.rev, self.ctx.theme, self._zoom_for((name, demo), now), w.obs_demo)
+                old = self._done.get((name, demo))
+                if old is not None and old[0] is snap and old[1:] == done[1:]:
+                    continue
+                self._done[(name, demo)] = done
             try:
                 self._render(name, demo, snap)
             except Exception:  # noqa: BLE001 - vienas valdiklis neturi sustabdyti kitų
@@ -642,19 +717,25 @@ class ObsServer(QObject):
         h = w.final_height()
         if w.width() != width or w.height() != h:
             w.resize(width, h)
-        key = (w._key, width, h, self.ctx.theme, demo)
+        zoom = self._zoom_for((name, demo), time.monotonic())
+        key = (w._key, width, h, self.ctx.theme, demo, zoom)
         if not changed and self._state.get((name, demo)) == key:
             return
         self._state[(name, demo)] = key
-        img = w.grab().toImage()
+        # visada loginis dydis × zoom (ne Windows ekrano mastelis: 125-150 % vaizdas OBS'e būdavo per didelis)
+        img = QImage(max(1, round(width * zoom)), max(1, round(h * zoom)), QImage.Format.Format_ARGB32_Premultiplied)
+        img.setDevicePixelRatio(zoom)
+        img.fill(Qt.GlobalColor.transparent)
+        w.obs_dpr = zoom
+        w.render(img, QPoint(), QRegion(), QWidget.RenderFlag.DrawChildren)
         ba = QByteArray()
         buf = QBuffer(ba)
         buf.open(QIODevice.OpenModeFlag.WriteOnly)
         img.save(buf, "PNG", 85)  # greitesnis suspaudimas (dydis lokaliai nesvarbus)
         buf.close()
-        self._store((name, demo), key, bytes(ba.data()))
+        self._store((name, demo), bytes(ba.data()), zoom)
 
-    def _store(self, key, state, png):
+    def _store(self, key, png, zoom=1.0):
         with self._lock:
             old = self._frames.get(key)
             if png is None:
@@ -662,9 +743,10 @@ class ObsServer(QObject):
                     return
                 png = BLANK_PNG
             self._seq += 1
-            self._frames[key] = (self._seq, png)
+            self._frames[key] = (self._seq, png, zoom)
 
     def all_widgets_changed(self):
+        self.rev += 1
         for w in self._inst.values():
             w.apply_settings()
         self._state.clear()

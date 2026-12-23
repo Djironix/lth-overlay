@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen, QPolygonF
 
 from .wheel import GT3Wheel, ImageWheel, decimate, runs
 from .panel import PanelWidget
@@ -193,10 +193,11 @@ class DashWidget(PanelWidget):
 
     def __init__(self, ctx):
         self._rpm_max = 0.0
+        self._car = None
         super().__init__(ctx)
 
     def _make_view(self, rpm, speed, gear, limiter):
-        self._rpm_max = max(self._rpm_max * 0.9995, rpm, 6000.0)
+        self._rpm_max = max(self._rpm_max, rpm, 6000.0)  # didžiausi matyti šios mašinos sūkiai (nemažėja)
         mph = self.cfg.get("unit", "kmh") == "mph"
         spd = speed * (2.23694 if mph else 3.6)
         frac = rpm / self._rpm_max if self._rpm_max else 0.0
@@ -211,6 +212,8 @@ class DashWidget(PanelWidget):
         if p is None or not p.valid:
             self._view = None
             return None
+        if snap.car_key != self._car:
+            self._car, self._rpm_max = snap.car_key, 0.0
         self._view = self._make_view(p.rpm, p.speed, p.gear, p.limiter)
         return (self._view, self.width())
 
@@ -372,7 +375,7 @@ class InputsWidget(PanelWidget):
         tr, thr, brk, clu, abs_on, speed, gear, steer, seq = self._view
         r = QRectF(self.rect())
         pal = self.pal
-        lkey = (self.width(), self.height(), id(self.fonts), tuple(sorted((k, repr(v)) for k, v in self.cfg.items()
+        lkey = (self.width(), self.height(), self.style_rev, tuple(sorted((k, repr(v)) for k, v in self.cfg.items()
                                                                           if k.startswith(("show", "parts", "wheel", "gear")))))
         if getattr(self, "_lay", (None,))[0] != lkey:
             self._lay = (lkey, self._layout(r))
@@ -380,7 +383,7 @@ class InputsWidget(PanelWidget):
         pad, graph, bw, nbars, rects = L["pad"], L["graph"], L["bw"], L["nbars"], L["rects"]
         bar_top = graph.top() + L["lab_h"]
         # fonas, tinklelis ir juostų pagrindai nesikeičia - paruošiami vieną kartą
-        bkey = (lkey, id(pal), self.devicePixelRatioF())
+        bkey = (lkey, self.style_rev, self.devicePixelRatioF())
         if getattr(self, "_bg_key", None) != bkey:
             from PySide6.QtGui import QPixmap
             dpr = self.devicePixelRatioF()
@@ -550,7 +553,7 @@ class GForceWidget(PanelWidget):
             return None
         trail = tuple(p.g_trail) if self.cfg.get("trail", True) else ()
         self._view = (round(p.lat_g, 2), round(p.long_g, 2), trail)
-        return (self._view[:2], len(trail), p.t, self.width(), self.height())
+        return (self._view[:2], tuple((round(a, 2), round(b, 2)) for a, b in trail), self.width(), self.height())
 
     def desired_height(self) -> int:
         return self.width()
@@ -751,7 +754,6 @@ class EngineWarningsWidget(PanelWidget):
         p.drawRoundedRect(r, self.pal.radius, self.pal.radius)
         self._drew_bg = True
         y = self.pad() * 0.7
-        lh = self.lh() * 1.1
         for wtxt in warns:
             y = self.text_line(p, y, "⚠  " + wtxt.upper(), "text", "bold")
         if temps:

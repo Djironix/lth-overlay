@@ -22,6 +22,8 @@ import urllib.parse
 import urllib.request
 
 IDLE_STOP_S = 30.0
+YT_VIEWERS_EVERY_S = 30.0
+YT_VIEWERS_STALE_S = 120.0
 HISTORY = 500  # žinučių atmintyje (Stream Control rodo visas, valdiklis - paskutines)
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
       "Chrome/126.0 Safari/537.36")
@@ -203,6 +205,21 @@ def parse_live_chat_page(html: str):
             lcr.get("actions") or [])
 
 
+def youtube_viewers(data) -> int | None:
+    """youtubei/v1/updated_metadata atsakymas -> kiek dabar žiūri (None - nežinoma ar nebe gyvai)."""
+    for a in (data or {}).get("actions") or []:
+        r = ((a.get("updateViewershipAction") or {}).get("viewCount") or {}).get("videoViewCountRenderer") or {}
+        if not r:
+            continue
+        if r.get("isLive") is False:
+            return None
+        vc = r.get("viewCount") or {}
+        text = vc.get("simpleText") or _runs_text(vc)
+        digits = re.sub(r"\D", "", text) or re.sub(r"\D", "", str(r.get("originalViewCount") or ""))
+        return int(digits) if digits else None
+    return None
+
+
 # ====================================================================== centras
 class ChatHub:
     def __init__(self):
@@ -216,6 +233,12 @@ class ChatHub:
         self._touch = 0.0
         self.twitch_live = None  # ar Twitch transliacija vyksta (ne tik chat ryšys); None - nežinoma
         self._live_thread = None
+        self._bad_yt = None  # YouTube nuoroda, kurios nesuprantam
+        self._yt_viewers = (None, 0.0)  # (kiek žiūri YouTube, kada sužinota)
+
+    def yt_viewers(self) -> int | None:
+        v, t = self._yt_viewers
+        return v if v is not None and time.monotonic() - t < YT_VIEWERS_STALE_S else None
 
     def stream_live(self) -> bool:
         """Ar kuri nors transliacija tikrai vyksta: YouTube - pagal live vaizdo įrašą,
@@ -245,6 +268,7 @@ class ChatHub:
         self._stop.clear()
         self.twitch_live = None
         self._live_thread = None
+        self._yt_viewers = (None, 0.0)
         with self._lock:
             self.status = {"t": "", "y": ""}
             self.messages.clear()
@@ -261,7 +285,7 @@ class ChatHub:
             self._live_thread.start()
         for plat, val, target in (("t", tw, self._run_twitch), ("y", yt, self._run_youtube)):
             th = self._threads.get(plat)
-            if val and (th is None or not th.is_alive()):
+            if val and val != self._bad_yt and (th is None or not th.is_alive()):
                 ev = threading.Event()
                 th = threading.Thread(target=target, args=(val, ev), name=f"lth-chat-{plat}", daemon=True)
                 self._stop[plat] = ev
@@ -281,9 +305,12 @@ class ChatHub:
         if not events or (ev is not None and self._stop.get(plat) is not ev):
             return
         with self._lock:
+            have = {m.mid for m in self.messages}
             for kind, v in events:
                 if kind == "msg":
-                    self.messages.append(v)
+                    if v.mid not in have:  # YouTube prisijungus iš naujo atsiunčia ir senas žinutes
+                        have.add(v.mid)
+                        self.messages.append(v)
                 elif kind == "del":
                     keep = [m for m in self.messages if m.mid != v]
                     self.messages.clear()
@@ -380,9 +407,23 @@ class ChatHub:
         m = re.search(r'"videoId":"([A-Za-z0-9_-]{11})".{0,400}?"isLive":true', html)
         return m.group(1) if m else ""
 
+    def _yt_check_viewers(self, vid, key, ver, ev):
+        """Žiūrovų skaičius (kaip youtube.com puslapis jį atnaujina). Nepavyko - chat dėl to nestoja."""
+        try:
+            data = json.loads(self._http(
+                "https://www.youtube.com/youtubei/v1/updated_metadata?prettyPrint=false"
+                + (f"&key={urllib.parse.quote(key)}" if key else ""),
+                {"context": {"client": {"clientName": "WEB", "clientVersion": ver}}, "videoId": vid}, timeout=6))
+            v = youtube_viewers(data)
+        except (OSError, ValueError, AttributeError, TypeError):
+            return
+        if v is not None and self._stop.get("y") is ev:
+            self._yt_viewers = (v, time.monotonic())
+
     def _run_youtube(self, value, ev):
         target = youtube_target(value)
         if target is None:
+            self._bad_yt = value  # kol nepataisys - nebandom iš naujo
             self._set_status("y", "invalid link", ev)
             return
         backoff = 5.0
@@ -405,7 +446,11 @@ class ChatHub:
                 backoff = 5.0
                 url = "https://www.youtube.com/youtubei/v1/live_chat/get_live_chat?prettyPrint=false" + \
                       (f"&key={urllib.parse.quote(key)}" if key else "")
+                next_views = 0.0
                 while self._alive(ev) and cont:
+                    if time.monotonic() >= next_views:
+                        next_views = time.monotonic() + YT_VIEWERS_EVERY_S
+                        self._yt_check_viewers(vid, key, ver, ev)
                     data = json.loads(self._http(url, {"context": {"client": {"clientName": "WEB",
                                                                               "clientVersion": ver}},
                                                        "continuation": cont}))

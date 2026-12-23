@@ -27,8 +27,6 @@ def _safe(s: str) -> str:
 class SessionStore:
     def __init__(self, root: str):
         self.root = root
-        self._saved = set()  # id(lap) jau įrašytų
-        self._counted = set()  # id(lap) jau įtrauktų į session.json
         self._folders = {}  # sesijos raktas -> aplankas
         self._ver = None
 
@@ -65,10 +63,10 @@ class SessionStore:
         n = 0
         touched = set()
         for lap in list(recorder.laps):
-            if id(lap) in self._saved or lap.lap_time <= 0:
+            if lap.saved or lap.lap_time <= 0:
                 continue
             want_file = files and lap.has_trace  # be telemetrijos - tik laikas į session.json (statistikai)
-            if not want_file and id(lap) in self._counted:
+            if not want_file and lap.counted:
                 continue
             folder = self._folder(lap)
             try:
@@ -78,8 +76,8 @@ class SessionStore:
             except OSError:
                 continue
             if want_file or not lap.has_trace:  # ratas su telemetrija dar gali būti įrašytas, jei įjungs
-                self._saved.add(id(lap))
-            self._counted.add(id(lap))
+                lap.saved = True
+            lap.counted = True
             touched.add(folder)
             n += 1
         for folder in touched:

@@ -128,6 +128,7 @@ def apply_pending(app: str = APP) -> str | None:
         return None
     new = os.path.join(app, "_new")
     prev = os.path.join(app, "_prev")
+    swapped = False  # kol dabartiniai failai nepajudinti, grąžinti nėra ko (_prev - dar ankstesnė versija)
     _rm(new)
     try:
         with zipfile.ZipFile(zpath) as z:
@@ -147,6 +148,7 @@ def apply_pending(app: str = APP) -> str | None:
                 raise ValueError(f"{need} missing in the update")
         _rm(prev)
         os.makedirs(prev, exist_ok=True)
+        swapped = True
         for item in ITEMS:
             cur = os.path.join(app, item)
             if os.path.exists(cur):
@@ -166,8 +168,9 @@ def apply_pending(app: str = APP) -> str | None:
         _log(f"updated to {ver}")
         return ver
     except Exception as e:  # noqa: BLE001
-        _log(f"update {ver} failed: {e!r} - restoring")
-        rollback(app)
+        _log(f"update {ver} failed: {e!r}" + (" - restoring" if swapped else ""))
+        if swapped:
+            rollback(app)
         _rm(new)
         return None
 

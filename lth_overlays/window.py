@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen, QStaticText
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt
+from PySide6.QtGui import QColor, QPainter, QPen, QStaticText
 from PySide6.QtWidgets import QWidget
 
 from . import win32
@@ -38,6 +38,7 @@ class OverlayWidget(QWidget):
     HEIGHT_MODE = "auto"
     obs_demo = False
     obs_mode = False  # OBS kopija (preview_mode, bet su tikrais duomenimis)
+    obs_dpr = 0.0  # OBS kopija: kiek kartų smulkiau piešiama (nepriklauso nuo Windows ekrano mastelio)
     preview_mode = False  # Control Center peržiūros kopija: be redagavimo rėmelio
     FAST_CAPABLE = False
     INTERACTIVE = False  # valdiklis su mygtukais: pelė jam veikia visada (ne tik redaguojant)  # valdiklis moka fast_tick(): savo laikmatis (iki 60 Hz) tiesiai iš variklio
@@ -72,8 +73,11 @@ class OverlayWidget(QWidget):
         shift, italic = font_style(d, choice)
         return Fonts(scale, choice, shift, italic, sharp=True)  # visada ryškus tekstas (pikselių tinklelis)
 
+    style_rev = 0  # didėja pakeitus temą / šriftą / nustatymus - paruoštų fonų talpyklų raktas
+
     def apply_settings(self):
         c = self.cfg
+        self.style_rev += 1
         self.fonts = self._make_fonts(c.get("scale", 1.0))
         self._texts = {}
         # Minimal look: be pavadinimo ir rėmelio; fonas lieka (permatomumą valdo Background opacity)
@@ -165,7 +169,9 @@ class OverlayWidget(QWidget):
             x = scr.x() + scr.width() + x - max(0, w - int(c.get("width", 300)))
         else:
             x = scr.x() + x
-        if y < 0:
+        if y == -1:  # kaip ir x: centre
+            y = scr.y() + max(0, scr.height() - int(int(c.get("height") or 0) * self._scale())) // 2
+        elif y < 0:
             y = scr.y() + scr.height() + y
         else:
             y = scr.y() + y
@@ -229,6 +235,9 @@ class OverlayWidget(QWidget):
             p.drawStaticText(QPointF(x + o, y + o), st)
             p.setPen(col)
         p.drawStaticText(QPointF(x, y), st)
+
+    def devicePixelRatioF(self) -> float:  # noqa: N802
+        return self.obs_dpr or super().devicePixelRatioF()
 
     @property
     def _dpr(self) -> float:
@@ -324,8 +333,6 @@ class OverlayWidget(QWidget):
         if c.get("hide_in_garage") and snap.in_garage:
             return False
         if c.get("hide_when_spectating") and (snap.watching or snap.replay):
-            return False
-        if c.get("race_only") and snap.session_type != "race":  # seni nustatymai (iki v0.6)
             return False
         sess = c.get("sessions")
         if isinstance(sess, dict) and sess.get(snap.session_type, True) is False:

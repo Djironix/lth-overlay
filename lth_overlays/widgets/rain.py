@@ -138,7 +138,7 @@ class RainMasterWidget(PanelWidget):
             body = ()
             # ilgesnis tekstas tik tiesiojoje (nesukam vairo, nestabdom)
             straight = p is None or (abs(p.steer) < 0.12 and p.brake < 0.05)
-            if snap.t - self._tip_t < 15 and tips:
+            if 0 <= snap.t - self._tip_t < 15 and tips:
                 detail = tips[self._tip_i % len(tips)][1]  # „next tip“ klavišas
             elif call is not None and straight:
                 detail = call.detail

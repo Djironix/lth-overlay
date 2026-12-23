@@ -25,6 +25,7 @@ from ..streampkg import thumb_path, widget_problem
 from .components import (Card, ColorButton, Combo, FlowGrid, NumberField, Pill, Segmented, SettingRow, SliderField,
                          Toggle, button, clear_layout, divider, hbox, label)
 from .pages import Page
+from .stream_control import chat_source, obs_status
 from .style import T, icon, icon_pixmap, qcolor, ui_font
 
 SCENE_ICONS = {"intro": "play", "starting": "timer", "live": "broadcast", "brb": "clock", "outro": "flag"}
@@ -310,7 +311,6 @@ class StreamSettings(Page):
         self.theme_card.add(self.theme_grid)
         self.theme_empty = label("No themes found", "faint")
         self.theme_card.add(self.theme_empty)
-        self.content.addWidget(self.theme_card)
 
         # ---- prekės ženklas | kamera + juosta ----
         cols = QHBoxLayout()
@@ -370,6 +370,10 @@ class StreamSettings(Page):
         self.t_cam = Toggle(True)
         self.t_cam.toggled.connect(lambda v: self.pkg.set("camera.show", bool(v)))
         cam.add(SettingRow("Show", self.t_cam))
+        self.s_frame = Segmented({"ui": "iRacing UI", "screen": "Main screen"}, "ui")
+        self.s_frame.changed.connect(lambda v: self.pkg.set("game_frame", v))
+        self.on_air.add(SettingRow("Frame on Not in game and BRB", self.s_frame,
+                                   "Main screen shows viewers your whole monitor, never on Live"))
         self.s_src = Segmented({"lth": "App shows the camera", "obs": "OBS camera source"}, "lth")
         self.s_src.changed.connect(lambda v: self.pkg.set("camera.source", v))
         cam.add(SettingRow("Source", self.s_src))
@@ -415,9 +419,29 @@ class StreamSettings(Page):
             chips.addWidget(c, i // 3, i % 3)
             self.chips[k] = c
         bar.add(chips)
-        self.tw_chan = label("", "muted")
-        bar.add(SettingRow("Twitch channel", self.tw_chan))
+        self.e_tw = QLineEdit()
+        self.e_tw.setPlaceholderText("yourname")
+        self.e_yt = QLineEdit()
+        self.e_yt.setPlaceholderText("@yourname or the stream link")
+        for title, e in (("Twitch", self.e_tw), ("YouTube", self.e_yt)):
+            e.setFixedWidth(260)
+            e.editingFinished.connect(self._channels)
+            bar.add(SettingRow(title, e, "Viewers and chat" if e is self.e_tw else ""))
+        self.b_forget = button("Start over", "ghost", "reset")
+        self.b_forget.clicked.connect(self._forget)
+        bar.add(SettingRow("Donations and follows", self.b_forget, "Kept for the next stream"))
         right.addWidget(bar)
+
+        load = Card("Performance")
+        self.s_quality = Segmented({"full": "Full", "light": "Light", "still": "Still"}, "full")
+        self.s_quality.changed.connect(lambda v: self.pkg.set("quality", v))
+        load.add(SettingRow("Animated background", self.s_quality, "In OBS and the Studio. Light halves the frame rate, "
+                                                                   "Still stops it"))
+        self.s_gpu = Segmented({"gpu": "GPU", "cpu": "CPU"}, "gpu")
+        self.s_gpu.changed.connect(self._studio_gpu)
+        load.add(SettingRow("Studio runs on", self.s_gpu, "After a restart. OBS has its own setting: "
+                                                          "Settings > Advanced > Browser Source Hardware Acceleration"))
+        right.addWidget(load)
         right.addStretch(1)
 
         # ---- medija (savas intro / outro paveikslėlis ar vaizdo įrašas) ----
@@ -434,7 +458,7 @@ class StreamSettings(Page):
         # ---- Streamlabs | OBS ----
         cols2 = QHBoxLayout()
         cols2.setSpacing(16)
-        self.content.addLayout(cols2)
+        self.content.insertLayout(self.content.indexOf(self.on_air) + 1, cols2)  # iškart po eterio: reikia dažniausiai
         self.sl_pill = Pill("Off", "faint")
         sl = Card("Streamlabs", right=self.sl_pill)
         self.e_alert = self._line("streamlabs.alert_url", "https://streamlabs.com/alert-box/v3/...", secret=True,
@@ -494,14 +518,12 @@ class StreamSettings(Page):
         self.b_disconnect.clicked.connect(self._disconnect)
         self.b_setup = button("Set up in OBS", None, "layers")
         self.b_setup.clicked.connect(self._setup)
-        self.b_start = button("Start OBS", None, "play")
+        self.b_start = button("Start OBS", None, "play", "Opens OBS so it can use your camera")  # puslapio antraštėje
         self.b_start.clicked.connect(self._start_obs)
-        ob.add(hbox(self.b_start, self.b_connect, self.b_disconnect, None, self.b_setup))
+        self.b_start.setEnabled(obslaunch.supported())
+        ob.add(hbox(self.b_connect, self.b_disconnect, None, self.b_setup))
         self.start_note = label("", "faint", wrap=True)
-        if not obslaunch.supported():
-            self.b_start.setEnabled(False)
-            self.start_note.setText("Start OBS works on Windows.")
-        self.start_note.setVisible(not obslaunch.supported())
+        self.start_note.setVisible(False)
         ob.add(self.start_note)
         self.setup_msg = label("", "faint", wrap=True)
         ob.add(self.setup_msg)
@@ -536,6 +558,7 @@ class StreamSettings(Page):
         b_open.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(obs.base_url())))
         self.urls.add(hbox(self.b_screens, self.b_more, None, b_open))
         self.content.addWidget(self.urls)
+        self.content.addWidget(self.theme_card)  # 100+ temų - pačioje apačioje, kad nereikėtų pro jas slinkti
         self.content.addStretch(1)
 
         self.pkg.changed.connect(self._pkg_changed)
@@ -656,6 +679,24 @@ class StreamSettings(Page):
             name = next((c.get("name", "") for c in self.pkg.cameras or [] if c.get("id") == dev), "") if dev else ""
             self.pkg.set("camera.device", dev)
             self.pkg.set("camera.device_name", name)
+
+    def _channels(self):
+        if not getattr(self, "_syncing", False):
+            self.pkg.set_channels(self.e_tw.text(), self.e_yt.text())
+
+    def _forget(self):
+        from PySide6.QtWidgets import QMessageBox
+        q = QMessageBox.question(self, "Start over", "Clear the last donation, top donor, last follow, last sub and "
+                                                     "the amount raised for the goal?")
+        if q == QMessageBox.StandardButton.Yes:
+            self.pkg.clear_live()
+            self.center.toast("Cleared")
+
+    def _studio_gpu(self, v):
+        c = self.ctx.config.data.setdefault("stream_ui", {})
+        c["gpu"] = v != "cpu"
+        self.ctx.save_config_soon()
+        self.center.toast("Restart LTH Overlays to use it")
 
     def _start_obs(self):
         if not obslaunch.supported():
@@ -1059,9 +1100,12 @@ class StreamSettings(Page):
             items = set(g("bar.items", []) or [])
             for k, c in self.chips.items():
                 c.setChecked(k in items)
-            ch = self.pkg.twitch_channel()
-            self.tw_chan.setText(f"twitch.tv/{ch}" if ch else "Not set")
-            self.tw_chan.setToolTip("" if ch else "Stream chat widget > Twitch channel")
+            for e, v in zip((self.e_tw, self.e_yt), chat_source(self.ctx.config.data), strict=True):
+                if not e.hasFocus():
+                    e.setText(v)
+            self.s_frame.set_value(g("game_frame", "ui"))
+            self.s_quality.set_value(g("quality", "full"))
+            self.s_gpu.set_value("cpu" if (self.ctx.config.data.get("stream_ui") or {}).get("gpu") is False else "gpu")
         finally:
             self._syncing = False
         self._sync_scene()
@@ -1133,9 +1177,14 @@ class StreamSettings(Page):
             self.start_note.setText(f"OBS can't show the camera: {err.replace(' in LTH Overlays', '')}." if err else "")
             self.start_note.setVisible(bool(err))
 
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._sync_countdown()
+
     def on_show(self):
         if not self._themes_loaded:
             self._fill_themes()
+        self._fill_urls()  # galėjo atsirasti valdiklių kopijų
         self._sync_all()
 
     def hideEvent(self, e):
@@ -1185,6 +1234,11 @@ class StreamPage(QWidget):
         self.mode.changed.connect(self.set_mode)
         row.addWidget(self.mode, 0, Qt.AlignmentFlag.AlignVCenter)
         row.addStretch(1)
+        self.obs_pill = Pill("OBS off", "faint")
+        row.addWidget(self.obs_pill, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(self.settings.b_start, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.ctx.stream.status_changed.connect(self._sync_obs)
+        self._sync_obs()
         self.b_control = button("Stream Control", "primary", "broadcast", "Chat, events and screens in their own window")
         self.b_control.clicked.connect(self._open_control)
         row.addWidget(self.b_control, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -1311,6 +1365,9 @@ class StreamPage(QWidget):
     def release(self):
         """Programos pabaiga: WebEngine vaizdas sunaikinamas iškart."""
         self._drop_view(now=True)
+
+    def _sync_obs(self):
+        self.obs_pill.set(*obs_status(self.ctx.stream.obs))
 
     def _open_control(self):
         opener = getattr(self.ctx, "open_stream_control", None)

@@ -82,6 +82,8 @@ class Config:
             with open(self.path, encoding="utf-8") as f:
                 from lth_timing.irsdk import repair
                 raw = repair(json.load(f))  # 0.7.0 išsaugoti vardai su sugadintomis LT raidėmis
+            if not isinstance(raw, dict):
+                raise ValueError("not a settings file")
             ver = int(raw.get("version", 1))
             if ver < 2:  # 0.1.x išdėstymai slėpė kitus automobilius
                 raw = {k: v for k, v in raw.items() if k in ("theme", "font", "hotkey", "series_themes")}
@@ -132,7 +134,14 @@ class Config:
             # v5: nauji valdikliai ir laukai ateina iš numatytų reikšmių (_merge)
             raw["version"] = CONFIG_VERSION
             self.data = _merge(DEFAULT_CONFIG, raw)
-        except (OSError, ValueError):
+            if not all(isinstance(p, dict) for p in self.data["profiles"].values()):
+                raise ValueError("bad profiles")
+        except (OSError, ValueError, AttributeError, TypeError) as e:
+            if not isinstance(e, OSError):  # sugadintas failas: paliekam kopiją, kad nustatymai nedingtų be pėdsako
+                try:
+                    os.replace(self.path, self.path + ".bad")
+                except OSError:
+                    pass
             self.data = copy.deepcopy(DEFAULT_CONFIG)
         from .registry import BY_NAME, add_copy
         good = []
@@ -148,6 +157,8 @@ class Config:
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(self.data, f, ensure_ascii=False, indent=1)
+            f.flush()
+            os.fsync(f.fileno())  # dingus elektrai neliks tuščio (nuliais užpildyto) failo
         os.replace(tmp, self.path)  # atominis: neliks pusiau įrašyto failo
 
     # ---- profiliai ----
@@ -194,15 +205,4 @@ class Config:
         st = self.data.get("series_themes", {})
         return st.get(f"league:{league_id}") or st.get(f"series:{series_id}") or self.data.get("theme", "lth")
 
-    def export_profile(self, key: str, path: str):
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump({"lth_overlays_profile": 1, **self.data["profiles"][key]}, f, ensure_ascii=False, indent=1)
 
-    def import_profile(self, key: str, path: str):
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-        if not data.get("lth_overlays_profile"):
-            raise ValueError("Not an LTH Overlays profile file")
-        data.pop("lth_overlays_profile")
-        data["widgets"] = _merge(DEFAULT_WIDGETS, data.get("widgets", {}))
-        self.data["profiles"][key] = data

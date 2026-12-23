@@ -34,7 +34,7 @@ class Engineer:
     _last_shown: float = -1e9
     _done: dict = field(default_factory=dict)  # raktas -> laikas
     _best: float = 0.0
-    _my_laps: int = -1
+    _my_last: float = -1.0
     _trend: str = "stable"
     _time_flag: set = field(default_factory=set)
 
@@ -112,12 +112,13 @@ class Engineer:
         return a and b and a < b - 1.0
 
     def _lap_rules(self, snap, me_row, t):
-        if me_row.laps != self._my_laps:
-            if self._my_laps >= 0 and me_row.last_lap > 0 and me_row.last_is_pb:
+        # rato laikas dažnai atsinaujina kiek vėliau nei ratų skaičius, todėl žiūrim į laiką
+        if me_row.last_lap != self._my_last:
+            if self._my_last >= 0 and me_row.last_lap > 0 and me_row.last_is_pb:
                 diff = me_row.last_lap - self._best if self._best > 0 else 0.0
                 tail = f" ({diff:+.3f})" if diff else ""
                 self._push("best_lap", f"Personal best {fmt_lap(me_row.last_lap)}{tail}", 0, t)
-            self._my_laps = me_row.laps
+            self._my_last = me_row.last_lap
             if me_row.best_lap > 0:
                 self._best = me_row.best_lap
 

@@ -24,7 +24,7 @@ def decimate(vals: np.ndarray, seq: int, buckets: int):
     a0 = int(seq) - n + 1  # vals[0] absoliutus numeris
     off = (-a0) % stride
     k = (n - off) // stride
-    idx_parts, val_parts = [], []
+    idx_parts = []
     if off:  # seniausia (iš dalies išslinkusi) grupė
         idx_parts.append(np.array([0, off - 1]))
     if k > 0:

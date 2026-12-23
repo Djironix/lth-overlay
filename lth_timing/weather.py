@@ -33,7 +33,6 @@ class WeatherState:
     humidity: float = 0.0
     fog: float = 0.0
     time_of_day: float = 0.0  # s nuo vidurnakčio
-    solar_altitude: float = 0.0  # rad
     trend: str = TREND_STABLE  # wetter, drying, stable
     wetness_change: int = 0  # lygių pokytis per langą
     track_temp_change: float = 0.0  # °C per langą
@@ -74,9 +73,10 @@ class WeatherTracker:
         w.humidity = _f(f.get("RelativeHumidity", 0.0), 0.0)
         w.fog = _f(f.get("FogLevel", 0.0), 0.0)
         w.time_of_day = _f(f.get("SessionTimeOfDay", 0.0), 0.0)
-        w.solar_altitude = _f(f.get("SolarAltitude", 0.0), 0.0)
         if t < self._last_sample - 1.0:  # replay atgal
             self._hist.clear()
+            self._cur.trend, self._cur.window_s = TREND_STABLE, 0.0
+            self._cur.wetness_change, self._cur.track_temp_change = 0, 0.0
             self._last_sample = -1e9
             self._last_update = t
         if t - self._last_sample >= SAMPLE_EVERY_S:

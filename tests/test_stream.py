@@ -119,6 +119,9 @@ class FakeObs:
         self.scenes = scenes or {}  # vardas -> [{"sourceName", "sceneItemId"}]
         self.inputs = {}  # vardas -> (rūšis, nustatymai)
         self.sizes = {}  # šaltinio vardas -> (sourceWidth, sourceHeight); nėra - 0x0 (dar nepagautas)
+        self.monitors = [{"itemName": "[Select a display to capture]", "itemValue": "DUMMY", "itemEnabled": False},
+                         {"itemName": "LG: 1920x1080 @ -1920,0", "itemValue": "mon-left", "itemEnabled": True},
+                         {"itemName": "Dell: 2560x1440 @ 0,0 (Pagrindinis)", "itemValue": "mon-main", "itemEnabled": True}]
         self.requests = []
         self.program = None
         self.auth_ok = None
@@ -196,6 +199,8 @@ class FakeObs:
             return {}
         if rt == "SetSceneItemTransform":
             return {}
+        if rt == "GetInputPropertiesListPropertyItems":
+            return {"propertyItems": self.monitors}
         if rt == "GetSceneItemTransform":
             it = next((i for i in self.scenes.get(d["sceneName"], []) if i["sceneItemId"] == d["sceneItemId"]), None)
             if it is None:
@@ -627,9 +632,7 @@ def test_obs_wide_game_fit_and_order(qapp):
         order = [i["sourceName"] for i in fake.scenes["LTH Stream"]]
         assert order[-1] == "LTH Graphics" and order.index("LTH Game") < order.index("LTH Camera")
         assert order.index("LTH iRacing UI") < order.index("LTH Camera") and "My mic" in order
-        t = _last(fake, "SetSceneItemTransform", 4, n0)["sceneItemTransform"]
-        assert _box(t) == (0.0, 0.0, 1920.0, 1080.0) and crop(n0) == (0, 0)
-        assert (t["boundsType"], t["alignment"], t["boundsAlignment"]) == ("OBS_BOUNDS_SCALE_INNER", 5, 0)
+        assert _last(fake, "SetSceneItemTransform", 4, n0) is None  # dydis nežinomas - nespėliojam
         # dar nepagautas: periodinis patikrinimas nieko nesiunčia (nei tvarkos, nei transformacijos)
         c0 = ws.check_count
         assert _wait(lambda: ws.check_count >= c0 + 3, qapp=qapp)
@@ -644,7 +647,9 @@ def test_obs_wide_game_fit_and_order(qapp):
             fake.sizes["LTH Game"] = size
             assert _wait(lambda: crop(n2) == want, qapp=qapp), size
             t = _last(fake, "SetSceneItemTransform", 4, n2)["sceneItemTransform"]
-            assert _box(t) == (0.0, 0.0, 1920.0, 1080.0) and t["boundsType"] == "OBS_BOUNDS_SCALE_INNER"
+            assert _box(t) == (0.0, 0.0, 1920.0, 1080.0)
+            assert (t["boundsType"], t["alignment"], t["boundsAlignment"]) == ("OBS_BOUNDS_SCALE_INNER", 5, 0)
+            assert ws.game_fit == (*size, 1920, 1080)
             # nesikeičia - nebesiunčiama
             n3 = len(fake.requests)
             c1 = ws.check_count
@@ -656,12 +661,22 @@ def test_obs_wide_game_fit_and_order(qapp):
         c1 = ws.check_count
         assert _wait(lambda: ws.check_count >= c1 + 4, qapp=qapp)
         assert _last(fake, "SetSceneItemTransform", 4, n2) is None
-        # sync su plačiu vaizdu iškart apkarpo
         fake.sizes["LTH Game"] = (5760, 1080)
-        assert _wait(lambda: crop(0) == (1920, 1920), qapp=qapp)
+        assert _wait(lambda: crop(n2) == (1920, 1920), qapp=qapp)
+        # Live įjungiamas vėl ir vėl (OBS išjungto šaltinio dydį rodo 0x0): vaizdas nebeliečiamas
         n4 = len(fake.requests)
-        ws.sync_sources(lay, dict(live, layout={"live": {"cam": {"hidden": True}}}))
-        assert _wait(lambda: crop(n4) == (1920, 1920), qapp=qapp)
+        for i in range(3):
+            for sc in ("brb", "live"):
+                fake.sizes["LTH Game"] = (0, 0)
+                c4, k4 = ws.sync_count, ws.check_count
+                ws.sync_sources(lay, dict(live, scene=sc))
+                assert _wait(lambda: ws.sync_count == c4 + 1, qapp=qapp)
+                assert fake.enabled("LTH Game") is (sc == "live")
+                assert _wait(lambda: ws.check_count >= k4 + 2, qapp=qapp)
+            fake.sizes["LTH Game"] = (5760, 1080)
+            k4 = ws.check_count
+            assert _wait(lambda: ws.check_count >= k4 + 3, qapp=qapp)
+        assert _last(fake, "SetSceneItemTransform", 4, n4) is None
         # žmogus įdėjo savo šaltinį virš grafikos - pataisoma be jokio veiksmo
         fake._item("LTH Stream", "Their game capture")
         assert _wait(lambda: fake.scenes["LTH Stream"][-1]["sourceName"] == "LTH Graphics", qapp=qapp)
@@ -1195,7 +1210,7 @@ def test_package_defaults_set_and_private_fields():
     # nėra žinių - null
     li = pkg.live_info()
     assert li == {"viewers": None, "last_donation": None, "top_donor": None, "last_follow": None, "last_sub": None,
-                  "live": False, "obs_camera_error": ""}
+                  "live": False, "obs_camera_error": "", "viewers_by": {"twitch": None, "youtube": None}}
     # OBS praneša, kad kameros negavo; kitas puslapis (naršyklė) - nieko nekeičia
     pkg.set_cameras({"cameras": [], "error": "OBS was started without camera access", "obs": True})
     assert pkg.live_info()["obs_camera_error"] == "OBS was started without camera access"
@@ -1224,9 +1239,8 @@ def test_scene_change_moves_obs_sources(qapp):
         ids = _item_ids(fake)
 
         def state_of(name, n0):
-            tr = _last(fake, "SetSceneItemTransform", ids[name], n0)
-            en = _last(fake, "SetSceneItemEnabled", ids[name], n0)
-            return (_box(tr["sceneItemTransform"]) if tr else None, en["sceneItemEnabled"] if en else None)
+            tr = _last(fake, "SetSceneItemTransform", ids[name])  # kas OBS'e dabar (siunčiama tik pasikeitus)
+            return (_box(tr["sceneItemTransform"]) if tr else None, fake.enabled(name))
 
         n0 = len(fake.requests)
         pkg.set("scene", "live")
@@ -1377,7 +1391,7 @@ def test_http_stream_routes(oapp, server, monkeypatch):
     r4, b4 = _get(port, "/stream/live.json")
     assert r4.status == 200 and r4.getheader("Content-Type") == "application/json"
     assert json.loads(b4) == {"viewers": None, "last_donation": None, "top_donor": None, "last_follow": None,
-                              "last_sub": None, "live": False, "obs_camera_error": ""}
+                              "last_sub": None, "live": False, "obs_camera_error": "", "viewers_by": {"twitch": None, "youtube": None}}
     # kelio apsauga
     for bad in ("/stream/assets/../obs.py", "/stream/assets/../../lth_overlays/obs.py",
                 "/stream/assets/%2e%2e/%2e%2e/obs.py", "/stream/assets/..%2f..%2fobs.py",
@@ -1406,7 +1420,7 @@ def test_http_stream_routes(oapp, server, monkeypatch):
     ri, bi = _get(port, "/")
     assert ri.status == 200 and b"/stream/starting" in bi and b"/w/standings" in bi
     rw, _ = _get(port, "/w/standings")
-    assert rw.status == 200 and rw.getheader("Access-Control-Allow-Origin") == "*"
+    assert rw.status == 200 and rw.getheader("Access-Control-Allow-Origin") is None
 
 
 def test_logo_route_legacy_path(oapp, server, tmp_path):
@@ -1753,7 +1767,7 @@ def test_program_studio_and_fit_routes(oapp, server, tmp_path, monkeypatch):
     r, _ = _get(port, "/stream/studio/")
     assert r.status == 301 and r.getheader("Location") == "/stream/studio"
     r, b = _get(port, "/w/chat?fit=1")
-    assert r.status == 200 and b"object-fit:contain" in b and b"100vw" in b
+    assert r.status == 200 and b"fit=true" in b
     r, b = _get(port, "/w/chat")
     assert r.status == 200 and b"object-fit" not in b
     ri, bi = _get(port, "/")

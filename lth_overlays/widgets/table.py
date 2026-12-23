@@ -14,7 +14,7 @@ import time
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 
-from ..flags import draw_flag, draw_flag_styled
+from ..flags import draw_flag_styled
 from ..theme import fmt_clock, fmt_lap
 from ..window import OverlayWidget
 

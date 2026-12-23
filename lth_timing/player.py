@@ -22,7 +22,6 @@ G = 9.80665
 WARN_BITS = {0x01: "Water temp", 0x02: "Fuel pressure", 0x04: "Oil pressure", 0x08: "Engine stalled",
              0x40: "Oil temp"}
 WARN_LIMITER = 0x10
-WARN_REV_LIMITER = 0x20
 
 # irsdk_Flags (svarbumo tvarka)
 FLAG_BITS = (
@@ -39,6 +38,9 @@ FLAG_BITS = (
 DRIVER_FLAG_MASK = 0x00000020 | 0x00010000 | 0x00020000 | 0x00080000 | 0x00100000  # blue, black, DQ, furled, repair
 FLAG_BLUE = 0x00000020
 BLUE_GRACE_S = 10.0  # po žalios vėliavos mėlyna dar nerodoma (rolling startas)
+
+PENALTY_BITS = (0x00010000, 0x00020000, 0x00080000, 0x00100000)  # black, DQ, furled, repair
+PENALTY_MASK = 0x00010000 | 0x00020000 | 0x00080000 | 0x00100000
 
 # irsdk_PitSvFlags
 PIT_SV = ((0x01, "LF"), (0x02, "RF"), (0x04, "LR"), (0x08, "RR"), (0x10, "Fuel"), (0x20, "Tear-off"),
@@ -86,7 +88,6 @@ class PlayerState:
     fuel_max_l: float = 0.0
     fuel_per_lap: float | None = None
     fuel_last_lap: float | None = None
-    fuel_laps_counted: int = 0
     fuel_laps_left: float | None = None
     race_laps_left: float | None = None
     fuel_to_finish: float | None = None
@@ -113,7 +114,6 @@ class PlayerState:
     stint_time: float = 0.0
     stint_laps: int = 0
     drivers_so_far: int = 0
-    dc_lap_status: int = 0
     # input'ai
     inputs: dict = field(default_factory=dict)
     throttle: float = 0.0
@@ -141,17 +141,14 @@ class PlayerState:
     in_stall: bool = False
     tow_time: float = 0.0
     # įspėjimai
-    warn_bits: int = 0
     warnings: tuple = ()
     water_temp: float = math.nan
     oil_temp: float = math.nan
     oil_press: float = math.nan
-    voltage: float = math.nan
     # ryšys
     chan_quality: float | None = None
     chan_partner: float | None = None
     latency: float | None = None
-    avg_latency: float | None = None
     # vėliavos
     flag_bits: int = 0
     flags: tuple = ()  # (key, text) svarbumo tvarka
@@ -165,9 +162,55 @@ class PlayerState:
     brake_bias: float | None = None  # dcBrakeBias (jei mašina turi)
 
 
+class PenaltyFilter:
+    """Baudos vėliavos (juoda, DQ, meatball) be atsitiktinių blyksnių, visoms mašinoms.
+
+    iRacing CarIdxSessionFlags bitą kartais įjungia vos keliems kadrams. Vėliava rodoma, kai bitas išbuvo ON_S,
+    ir nuimama, kai jo nėra ~2 s; mirksinti (pusę laiko įjungta) tikra vėliava lieka rodoma. DQ - iškart ON_S."""
+    ON_S, FULL_S, OFF_S, DECAY = 0.8, 1.2, 0.2, 0.5
+
+    def __init__(self, n: int):
+        self.n = n
+        self.reset()
+
+    def reset(self):
+        self._acc = np.zeros((len(PENALTY_BITS), self.n))
+        self._on = np.zeros((len(PENALTY_BITS), self.n), dtype=bool)
+        self._t = None
+        self._busy = False
+
+    def update(self, raw, t: float):
+        """raw - CarIdxSessionFlags; grąžina tokio pat ilgio masyvą su išvalytais baudų bitais."""
+        if self._t is not None and (t < self._t or t > self._t + 5.0):
+            self.reset()
+        dt = 0.0 if self._t is None else t - self._t
+        self._t = t
+        out = np.asarray(raw).astype(np.int64)
+        k = min(self.n, len(out))
+        pen = out[:k] & PENALTY_MASK
+        if not self._busy and not pen.any():  # įprastas atvejis - nieko neskaičiuojam
+            return out
+        for i, bit in enumerate(PENALTY_BITS):
+            has = (pen & bit) != 0
+            acc = self._acc[i, :k]
+            acc += np.where(has, dt, -dt * self.DECAY)
+            np.clip(acc, 0.0, self.FULL_S, out=acc)
+            on = self._on[i, :k]
+            on[acc >= self.ON_S] = True
+            on[acc <= self.OFF_S] = False
+        self._busy = bool(self._acc.any())
+        out[:k] &= ~PENALTY_MASK
+        for i, bit in enumerate(PENALTY_BITS):
+            out[:k][self._on[i, :k]] |= bit
+        return out
+
+
 class PlayerTracker:
     def __init__(self):
         self.inputs_enabled = False
+        self.fuel_max_l = 0.0  # iš sesijos aprašo - nauja sesija (praktika -> lenktynės) jo nekeičia
+        self.car_flags = None  # CarIdxSessionFlags su išvalytomis baudų vėliavomis (PenaltyFilter)
+        self._penalty = PenaltyFilter(64)
         self.reset()
 
     def reset(self):
@@ -195,8 +238,8 @@ class PlayerTracker:
         self._g = deque(maxlen=20)
         self._last_t = None
         self._prev_fuel = None
-        self.fuel_max_l = 0.0
-        self._state = PlayerState()
+        self.car_flags = None
+        self._penalty.reset()
 
     # ---- kiekvienam kadrui (60 Hz, tik jei įjungtas input valdiklis) ----
     def sample_inputs(self, f):
@@ -227,6 +270,7 @@ class PlayerTracker:
         if self._last_t is not None and t < self._last_t - 0.5:
             self.reset()
         self._last_t = t
+        self.car_flags = self._penalty.update(f.CarIdxSessionFlags, t) if f.CarIdxSessionFlags is not None else None
         on_pit = bool(f.OnPitRoad)
         on_track = bool(f.IsOnTrack)
         fuel = f.FuelLevel
@@ -305,7 +349,7 @@ class PlayerTracker:
         session = int(f.get("SessionFlags", 0) or 0)
         bits = session & ~DRIVER_FLAG_MASK
         pl = f.PlayerCarIdx
-        per_car = f.CarIdxSessionFlags
+        per_car = self.car_flags if self.car_flags is not None else f.CarIdxSessionFlags
         if per_car is not None and pl is not None and 0 <= pl < len(per_car):
             bits |= int(per_car[pl]) & DRIVER_FLAG_MASK
         else:  # senas iRacing / įrašas be kintamojo
@@ -331,7 +375,6 @@ class PlayerTracker:
         s.fuel_pct = _f(f.FuelLevelPct)
         s.fuel_max_l = self.fuel_max_l
         hist = list(self._fuel_hist)
-        s.fuel_laps_counted = len(hist)
         if hist:
             from .laps import clean_fuel_avg
             s.fuel_per_lap = clean_fuel_avg(hist) or sum(hist) / len(hist)
@@ -385,7 +428,6 @@ class PlayerTracker:
             s.stint_time = max(0.0, t - self._stint_start)
         s.stint_laps = max(0, int(f.get("LapCompleted", 0) or 0) - self._stint_lap0)
         s.drivers_so_far = int(f.get("DCDriversSoFar", 0) or 0)
-        s.dc_lap_status = int(f.get("DCLapStatus", 0) or 0)
         # input'ai
         s.throttle = _f(f.Throttle, 0.0)
         s.brake = _f(f.Brake, 0.0)
@@ -418,7 +460,6 @@ class PlayerTracker:
         s.opt_repair_left = _f(f.PitOptRepairLeft, 0.0)
         s.fast_repairs = int(f.get("FastRepairAvailable", 0) or 0)
         warn = int(f.get("EngineWarnings", 0) or 0)
-        s.warn_bits = warn
         s.limiter = bool(warn & WARN_LIMITER)
         s.on_pit_road = bool(f.OnPitRoad)
         s.in_stall = bool(f.PlayerCarInPitStall)
@@ -427,10 +468,9 @@ class PlayerTracker:
         s.water_temp = _f(f.WaterTemp)
         s.oil_temp = _f(f.OilTemp)
         s.oil_press = _f(f.OilPress)
-        s.voltage = _f(f.Voltage)
         # ryšys
         for attr, name in (("chan_quality", "ChanQuality"), ("chan_partner", "ChanPartnerQuality"),
-                           ("latency", "ChanLatency"), ("avg_latency", "ChanAvgLatency")):
+                           ("latency", "ChanLatency")):
             v = f.values.get(name)
             setattr(s, attr, float(v) if v is not None else None)
         # vėliavos
@@ -451,7 +491,6 @@ class PlayerTracker:
         if pl is not None and rows is not None and 0 <= pl < len(rows):
             s.pace_row = int(rows[pl])
             s.pace_line = int(lines[pl]) if lines is not None else -1
-        self._state = s
         return s
 
 

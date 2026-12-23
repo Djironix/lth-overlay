@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from ..registry import RELATIVE_COLUMNS
 from ..theme import fmt_gap, fmt_lap, fmt_rel, short_name
-from .standings import irating_text
 from .table import CENTER, RIGHT, Cell, TableWidget, ordered_columns
 
 

@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read  # leidimas rašyti - tik išleidimo darbui
 
 jobs:
   test:
@@ -31,6 +31,8 @@ jobs:
   build:
     needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -57,14 +59,14 @@ jobs:
           PY
           echo "VERSION=$V" >> "$GITHUB_ENV"
       - name: Publish release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ env.VERSION }}
-          name: LTH Overlays ${{ env.VERSION }}
-          body_path: notes.md
-          files: |
-            dist/LTH-Overlays-${{ env.VERSION }}-win64.zip
-            dist/LTH-Overlays-${{ env.VERSION }}-update.zip
-            dist/LTH-Overlays-${{ env.VERSION }}-update.zip.sha256
-            dist/LTH-Overlays-webengine-*.zip
-            dist/LTH-Overlays-webengine-*.zip.sha256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          FILES="dist/LTH-Overlays-$VERSION-win64.zip dist/LTH-Overlays-$VERSION-update.zip dist/LTH-Overlays-$VERSION-update.zip.sha256"
+          FILES="$FILES $(ls dist/LTH-Overlays-webengine-*.zip dist/LTH-Overlays-webengine-*.zip.sha256)"
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            gh release upload "v$VERSION" $FILES --clobber
+            gh release edit "v$VERSION" --title "LTH Overlays $VERSION" --notes-file notes.md
+          else
+            gh release create "v$VERSION" $FILES --target "$GITHUB_SHA" --title "LTH Overlays $VERSION" --notes-file notes.md
+          fi

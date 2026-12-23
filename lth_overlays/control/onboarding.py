@@ -155,8 +155,8 @@ class Onboarding(QWidget):
         logo.setPixmap(logo_pixmap(54))
         warn = QFrame()
         warn.setObjectName("Warn")
-        warn.setStyleSheet(f"QFrame#Warn {{ background: rgba(236,190,88,0.10); border: 1px solid "
-                           f"rgba(236,190,88,0.45); border-radius: 12px; }}")
+        warn.setStyleSheet("QFrame#Warn { background: rgba(236,190,88,0.10); border: 1px solid "
+                           "rgba(236,190,88,0.45); border-radius: 12px; }")
         wl = QVBoxLayout(warn)
         wl.setContentsMargins(18, 14, 18, 14)
         wl.addWidget(_Bullet("alert", "Borderless or Windowed mode required",

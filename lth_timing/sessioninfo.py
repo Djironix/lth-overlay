@@ -106,10 +106,8 @@ class Driver:
     is_pace_car: bool
     is_spectator: bool
     country: str = ""  # ISO kodas (iš iRacing Flair)
-    country_name: str = ""
     lic_color: int = -1  # iRacing licencijos spalva (RGB)
     car_short: str = ""  # CarScreenNameShort
-    team_id: int = 0
 
 
 @dataclass
@@ -132,7 +130,6 @@ class SessionModel:
     fuel_max_l: float = 0.0  # bako talpa × DriverCarMaxFuelPct (0 = nežinoma)
     league_id: int = 0
     series_id: int = 0
-    team_racing: bool = False
     driver_car_idx: int = -1
     drivers: dict = field(default_factory=dict)  # idx -> Driver
     classes: dict = field(default_factory=dict)  # class_id -> {name, color, est_lap}
@@ -184,7 +181,6 @@ def build_model(data: dict, update: int = -1) -> SessionModel:
     m.track_config = str(wi.get("TrackConfigName") or "")
     m.league_id = int(_num(wi.get("LeagueID"), 0))
     m.series_id = int(_num(wi.get("SeriesID"), 0))
-    m.team_racing = bool(int(_num(wi.get("TeamRacing"), 0)))
     m.subsession_id = int(_num(wi.get("SubSessionID"), 0))
     lim = str((wi.get("WeekendOptions") or {}).get("IncidentLimit") or "")
     m.incident_limit = int(_num(lim, 0)) if lim.strip().isdigit() else 0
@@ -227,10 +223,8 @@ def build_model(data: dict, update: int = -1) -> SessionModel:
             is_pace_car=bool(int(_num(d.get("CarIsPaceCar"), 0))),
             is_spectator=bool(int(_num(d.get("IsSpectator"), 0))),
             country=iso_for(d.get("FlairID"), d.get("FlairName") or ""),
-            country_name=str(d.get("FlairName") or ""),
             lic_color=_color(d.get("LicColor")) if d.get("LicColor") not in (None, "") else -1,
             car_short=str(d.get("CarScreenNameShort") or car_name or ""),
-            team_id=int(_num(d.get("TeamID"), 0)),
         )
         m.drivers[idx] = drv
         if not drv.is_pace_car and not drv.is_spectator and class_id not in m.classes:

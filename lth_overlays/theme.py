@@ -292,7 +292,6 @@ class Palette:
         self.header = QColor(*t["header"], 0 if opacity <= 0.001 else int(255 * (ha * opacity if ha is not None
                                                       else min(1.0, t["bg_alpha"] * opacity + 0.08))))
         self.header_style = t.get("header_style", "marker" if t.get("lumina") else "line")
-        self.recommended_font = t.get("font")
         self.row_alt = QColor(*t["row_alt"])
         # skaitomumas: teksto spalvos su tikru (permatomu) fonu - ant tamsaus ir šviesaus žaidimo vaizdo
         alpha = t["bg_alpha"] * opacity
@@ -501,13 +500,3 @@ def short_name(row, mode: str, upper: bool = False) -> str:
         return (parts[-1] if parts else "???")[:3].upper()
     return row.name or row.abbrev
 
-
-def lt_count(n: int, one: str, few: str, many: str) -> str:
-    """Lietuviška daugiskaita: 1 mašina, 2 mašinos, 10 mašinų, 21 mašina."""
-    if n % 10 == 1 and n % 100 != 11:
-        w = one
-    elif 2 <= n % 10 <= 9 and not 12 <= n % 100 <= 19:
-        w = few
-    else:
-        w = many
-    return f"{n} {w}"

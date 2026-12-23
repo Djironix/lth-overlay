@@ -1,7 +1,6 @@
 """Laiko valdikliai: Delta bar, Lap history, Session, Battle analysis."""
 from __future__ import annotations
 
-import math
 
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter
@@ -160,7 +159,8 @@ class SessionWidget(PanelWidget):
             lines.append(("Track", snap.track_name, "text"))
         if race and 0 <= snap.laps_remain < 30000:
             lines.append(("Laps left", str(snap.laps_remain), "text"))
-        elif 0 < snap.time_remain < 1e6:
+        elif 0 < snap.time_remain < 1e5:  # iRacing „neribota“ = 604800 s
+           
             lines.append(("Time left", fmt_clock(snap.time_remain), "text"))
         me = next((r for r in snap.cars if r.is_me), None)
         if c.get("show_position", True) and me is not None:

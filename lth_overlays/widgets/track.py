@@ -25,7 +25,6 @@ class TrackMapWidget(PanelWidget):
     FAST_CAPABLE = True  # mašinos juda sklandžiai (iki 60 fps), trasa piešiama vieną kartą
 
     def __init__(self, ctx):
-        self._pts_id = None
         self._path = None  # (raktas, QPainterPath, transformuoti taškai)
         self._static = None  # (raktas, QPixmap) - fonas, antraštė, trasa
         self._meta = ()
@@ -162,14 +161,13 @@ class TrackMapWidget(PanelWidget):
             return
         pts, cars, rec, sectors = self._view
         r = QRectF(self.rect())
-        pal = self.pal
         y0 = float(self.header_h()) if self.show_header() else 0.0
         m = self.pad() * 1.6
         area = QRectF(m, y0 + m, r.width() - 2 * m, r.height() - y0 - 2 * m)
         sc = self._scale()
         # nejudanti dalis (fonas, antraštė, trasa) - į talpyklą; kas kadrą piešiam tik taškus
         dpr = self.devicePixelRatioF()
-        skey = (id(pts) if pts is not None else None, rec, tuple(sectors), self.width(), self.height(), id(pal),
+        skey = (id(pts) if pts is not None else None, rec, tuple(sectors), self.width(), self.height(), self.style_rev,
                 self.cfg.get("mirror"), self.cfg.get("rotate"), self.show_header(), dpr)
         if self._static is None or self._static[0] != skey:
             from PySide6.QtGui import QPixmap

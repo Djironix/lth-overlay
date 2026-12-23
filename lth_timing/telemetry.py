@@ -11,8 +11,10 @@ from __future__ import annotations
 import io
 import json
 import math
+import os
 import time
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -32,6 +34,8 @@ class Lap:
     grid: np.ndarray | None = None  # rato dalis 0..1 (N)
     data: dict = field(default_factory=dict)  # kanalas -> np.ndarray (N)
     track_map: np.ndarray | None = None  # (400, 2) trasos kontūras (jei buvo), kad draugas matytų žemėlapį
+    saved: bool = False  # jau įrašytas į sesijos aplanką (sessions.SessionStore)
+    counted: bool = False  # jau įtrauktas į session.json
 
     @property
     def has_trace(self) -> bool:
@@ -66,7 +70,7 @@ class LapRecorder:
         self._pending = None  # (Lap, iki kada laukti oficialaus laiko, ankstesnis LapLastLapTime)
         self._last_official = None
 
-    def _reset_lap(self, t0=None, pct0=None):
+    def _reset_lap(self, t0=None):
         self._buf = []
         self._t0 = t0
         self._valid = t0 is not None
@@ -116,11 +120,11 @@ class LapRecorder:
                     tc = tp + frac * (t - tp)
                     self._buf.append((tc, 1.0) + self._buf[-1][2:])
                     self._finish(tc, v)
-                    self._reset_lap(tc, 0.0)
+                    self._reset_lap(tc)
                     self._buf.append((tc, 0.0) + self._chan(v))
                 else:
                     tp = t
-                    self._reset_lap(t, pct)
+                    self._reset_lap(t)
                 if self._fuel0 is None:
                     self._fuel0 = _num(v.get("FuelLevel"))
             elif d < -0.001 or d > self.TELEPORT:  # atgal / teleportas: ratas negalioja
@@ -219,18 +223,43 @@ def save_lap(path: str, lap: Lap, track_map=None):
     if tmap is not None and np.asarray(tmap).ndim == 2 and np.asarray(tmap).shape[1] == 2:
         arrays["map"] = np.asarray(tmap, dtype=np.float32)
     np.savez_compressed(buf, **arrays)
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as z:
-        z.writestr("meta.json", json.dumps(meta, ensure_ascii=False, indent=1))
-        z.writestr("data.npz", buf.getvalue())
+    tmp = path + ".tmp"
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:
+            z.writestr("meta.json", json.dumps(meta, ensure_ascii=False, indent=1))
+            z.writestr("data.npz", buf.getvalue())
+        os.replace(tmp, path)  # pusiau įrašyto failo nelieka (užsidarė programa, pilnas diskas)
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _check_size(z: zipfile.ZipFile, limit: int):
+    """Išskleistas dydis - iš antraščių, dar prieš skaitant (draugo atsiųstas failas gali būti „zip bomba“)."""
+    if sum(i.file_size for i in z.infolist()) > limit:
+        raise ValueError("file too large")
 
 
 def load_lap(path: str) -> Lap:
+    """Sugadintas ar ne mūsų failas - ValueError / KeyError / OSError."""
+    try:
+        return _load_lap(path)
+    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError, TypeError,
+            AttributeError) as e:
+        raise ValueError(f"not an LTH lap file ({e})") from e
+
+
+def _load_lap(path: str) -> Lap:
     with zipfile.ZipFile(path) as z:
         from .irsdk import repair
+        _check_size(z, 50_000_000)
         meta = repair(json.loads(z.read("meta.json").decode("utf-8")))
         raw = z.read("data.npz")
-    if len(raw) > 50_000_000:
-        raise ValueError("file too large")
+    with zipfile.ZipFile(io.BytesIO(raw)) as inner:
+        _check_size(inner, 100_000_000)
     with np.load(io.BytesIO(raw), allow_pickle=False) as npz:
         grid = np.asarray(npz["grid"], dtype=np.float32)
         data = {k: np.asarray(npz[k], dtype=np.float32) for k in CHANNELS if k in npz.files}

@@ -77,18 +77,6 @@ def keep_on_top(widget):
                       SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER)
 
 
-def lower_priority():
-    """Procesas „Below normal“: iRacing visada gauna procesorių pirmas."""
-    if not IS_WIN:
-        try:
-            import os
-            os.nice(5)
-        except (AttributeError, OSError):
-            pass
-        return
-    _k32.SetPriorityClass(_k32.GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS)
-
-
 def register_hotkey(hotkey_id: int, mods: int, vk: int) -> bool:
     if not IS_WIN:
         return False

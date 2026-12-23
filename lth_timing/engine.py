@@ -56,6 +56,7 @@ SMOOTH_TAU_S = 0.6
 LAG_BACK_M = 60.0  # mažas šuolis atgal = vėlavimas, ne sustojimas: greičio nenuliname
 SLEW_S_PER_S = 3.0  # rodomo gap'o greičiausias pokytis po „pasenusių“ duomenų
 SLEW_HOLD_S = 2.0
+SMOOTH_GAP_S = 1.5  # Standings eilutės perskaičiuojamos kas ~0,5 s - tarpas tarp reikšmių dar ne „nauja pradžia“
 
 
 @dataclass
@@ -250,7 +251,10 @@ class TimingEngine:
     def set_session(self, model: SessionModel | None):
         if model is None or model is self.session:
             return
-        old_len = self.session.track_length_m if self.session else None
+        old = self.session
+        old_len = old.track_length_m if old else None
+        if old is not None and (old.track_key, old.subsession_id) != (model.track_key, model.subsession_id):
+            self.weather = WeatherTracker()  # kita trasa / serveris: senas oras nebeturi tendencijos
         self.session = model
         if model.track_length_m and model.track_length_m != old_len:
             self._init_track(model.track_length_m)
@@ -513,7 +517,7 @@ class TimingEngine:
             return value
         prev = self._shown.get(key)
         last_stale = t if stale else (prev[2] if prev else -1e9)
-        if prev is None or t < prev[1] or t - prev[1] > 0.5:
+        if prev is None or t < prev[1] or t - prev[1] > SMOOTH_GAP_S:
             self._shown[key] = (value, t, last_stale)
             return value
         pv, pt, _ = prev
@@ -729,7 +733,7 @@ class TimingEngine:
         lap_done = f.CarIdxLapCompleted
         ipos = f.CarIdxPosition
         tires = f.CarIdxTireCompound
-        cflags = f.CarIdxSessionFlags
+        cflags = self.player.car_flags if self.player.car_flags is not None else f.CarIdxSessionFlags
         rows = {c: self._make_row(c, m, me) for c in cars}
         if cflags is not None:
             rs = self.player._racing_since  # mėlyna nerodoma per pace / rolling start ir pirmas sekundes

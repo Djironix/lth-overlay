@@ -273,7 +273,10 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
       if (!r.ok || !j.ok) throw new Error(j.error || r.status);
       if (j.version != null) { mine.add(+j.version); version = Math.max(version, +j.version); }
       status(dirty ? "Saving…" : "Saved");
-    } catch (e) { status("Not saved: is LTH Overlays running?"); dirty = true; }
+    } catch (e) {
+      status("Not saved: is LTH Overlays running?"); dirty = true;
+      clearTimeout(saveTimer); saveTimer = setTimeout(push, 2000);  // keep trying
+    }
     saving = false;
   }
   async function follow() {  // pick up changes made in the app (countdown, on-air screen, ...)
@@ -284,6 +287,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
           const v = +(r.headers.get("X-Version") || -1), st = await r.json();
           version = v;
           if (!mine.has(v) && !dirty && !saving && api) { S = st; api.replace(S); renderAll(); }
+          else if (!mine.has(v) && S && mode === "edit") { S.scene = st.scene; S.countdown = st.countdown; }  // on air: the app decides
           mine.delete(v);
         }
       } catch (e) { await new Promise((ok) => setTimeout(ok, 2000)); }
@@ -301,8 +305,9 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
   }
   function buttons() { $("undo").disabled = !undo.length; $("redo").disabled = !redo.length; }
   function restore(json) {  // undo / redo change the design, never what's on air right now
-    const keep = {scene: S.scene, countdown: S.countdown};
-    S = Object.assign(JSON.parse(json), keep); sel = api.selected; api.replace(S); save(); buttons(); renderAll();
+    const keep = {scene: S.scene, countdown: S.countdown}, g = S.goal || {};
+    S = Object.assign(JSON.parse(json), keep);
+    if (S.goal) { S.goal.raised = g.raised; S.goal.raised_edit = g.raised_edit; }  // money raised is not a design change sel = api.selected; api.replace(S); save(); buttons(); renderAll();
   }
   function liveSet(fn) { if (!S) return; fn(S); if (api) api.replace(S); save(); }  // on-air changes: no undo step
   function doUndo() { if (!undo.length || !api) return; redo.push(JSON.stringify(S)); restore(undo.pop()); }
@@ -394,15 +399,20 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
       if (S) { view = S.scene && SCENES.some(([k]) => k === S.scene) ? S.scene : view; if (api) api.setScene(view, false); }
       setEditing(true);
     }
+    if (api) api.pause(mode === "live");  // the hidden editor doesn't draw
     if (api && S) api.replace(S);  // the editor drops / takes the camera
     sceneTabs(); tickCd(); ovbar();
   }
   const ago = (t) => { const s = Math.max(0, Date.now() / 1000 - t); return s < 60 ? "now" : s < 3600 ? Math.floor(s / 60) + "m" : Math.floor(s / 3600) + "h"; };
   const who = (d) => d ? `<b>${esc(d.name)}</b><u>${esc(d.amount || "")}</u>` : "<b>–</b><u></u>";
   const one = (v) => `<b>${v ? esc(v) : "–"}</b><u></u>`;
+  function viewersBy(j) {
+    const b = j.viewers_by || {};
+    return b.twitch != null && b.youtube != null ? `Twitch ${esc(b.twitch)} · YouTube ${esc(b.youtube)}` : "viewers";
+  }
   function tiles(j) {
     $("livebar").innerHTML =
-      `<div class="tile${j.live ? " on" : ""}"><i>${j.live ? "Live" : "Offline"}</i><b>${j.viewers == null ? "–" : esc(j.viewers)}</b><u style="color:var(--dim)">viewers</u></div>` +
+      `<div class="tile${j.live ? " on" : ""}"><i>${j.live ? "Live" : "Offline"}</i><b>${j.viewers == null ? "–" : esc(j.viewers)}</b><u style="color:var(--dim)">${viewersBy(j)}</u></div>` +
       `<div class="tile"><i>Last donation</i>${who(j.last_donation)}</div>` +
       `<div class="tile"><i>Top donor</i>${who(j.top_donor)}</div>` +
       `<div class="tile"><i>Last follow</i>${one(j.last_follow)}</div>` +
@@ -427,7 +437,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     if (key === lastChat) return;
     lastChat = key;
     const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-    box.innerHTML = !c.configured ? '<div class="empty2">Set your Twitch or YouTube channel in Widgets > Stream chat.</div>'
+    box.innerHTML = !c.configured ? '<div class="empty2">Set your Twitch or YouTube channel in Stream > Settings.</div>'
       : !c.messages.length ? '<div class="empty2">No messages yet</div>'
       : c.messages.slice(-120).map((m) => m.k && m.k !== "msg"
         ? `<div class="cm sys">${esc(m.x)}</div>`
@@ -516,7 +526,8 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
         const r = await fetch(`../f/${encodeURIComponent(w.name)}.png?have=-1&demo=1`, {cache: "no-store"});
         if (r.status === 200) {
           const bmp = await createImageBitmap(await r.blob());
-          if (bmp.width > 8 && bmp.height > 8) return [bmp.width, bmp.height];
+          const z = +(r.headers.get("X-Zoom") || 1);  // drawn finer for an overlay that's already shown bigger
+          if (bmp.width > 8 && bmp.height > 8) return [Math.round(bmp.width / z), Math.round(bmp.height / z)];
         }
       } catch (e) { /* try again */ }
       await new Promise((ok) => setTimeout(ok, 350));
@@ -572,18 +583,20 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
   function ovbar() {
     if (mode !== "live" || !S) return;
     const sc = S.scene, items = ((S.custom || {})[sc] || []).filter((c) => c.w), lay = (S.layout || {})[sc] || {};
-    $("ovbar").innerHTML = "<i>Overlays</i>" + (items.length ? items.map((c) => `<span class="ovg"><button data-ov="${esc(c.id)}" class="${(lay[c.id] || {}).hidden ? "" : "on"}" title="Show / hide on stream">${esc(c.name || c.w)}</button>` +
+    // the page's own extras (chat, donation goal): off until turned on for a screen
+    const own = [["chat", "Chat"], ["goal", "Goal"]].map(([id, n]) => `<button data-own="${id}" class="${(lay[id] || {}).hidden === false ? "on" : ""}" title="Show / hide on stream">${n}</button>`).join("");
+    $("ovbar").innerHTML = "<i>Overlays</i>" + own + (items.length ? items.map((c) => `<span class="ovg"><button data-ov="${esc(c.id)}" class="${(lay[c.id] || {}).hidden ? "" : "on"}" title="Show / hide on stream">${esc(c.name || c.w)}</button>` +
       `<button class="sz" data-sz="${esc(c.id)}" data-f="0.9" title="Smaller">−</button><b>${ovPct(S, sc, c.id)}%</b><button class="sz" data-sz="${esc(c.id)}" data-f="1.1" title="Bigger">+</button></span>`).join("")
-      : '<span class="none">None on this screen</span>') + '<button class="add" title="Relative, Standings and the other LTH overlays">+ Overlay</button>';
+      : "") + '<button class="add" title="Relative, Standings and the other LTH overlays">+ Overlay</button>';
   }
   $("ovbar").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b || !S) return;
     if (b.classList.contains("add")) { overlayMenu(b, S.scene); return; }
     if (b.dataset.sz) { const sc2 = S.scene, f = +b.dataset.f; liveSet((s) => ovResize(s, sc2, b.dataset.sz, f)); ovbar(); return; }
-    const id = b.dataset.ov, sc = S.scene;
+    const own = b.dataset.own, id = own || b.dataset.ov, sc = S.scene;
     liveSet((s) => {
-      s.layout = s.layout || {}; const L2 = (s.layout[sc] = s.layout[sc] || {});
-      L2[id] = Object.assign({}, L2[id] || {}, {hidden: !(L2[id] || {}).hidden});
+      s.layout = s.layout || {}; const L2 = (s.layout[sc] = s.layout[sc] || {}), was = (L2[id] || {}).hidden;
+      L2[id] = Object.assign({}, L2[id] || {}, {hidden: own ? was === false : !was});
     });
     ovbar();
   });
@@ -618,7 +631,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     if (i >= 0) return ["Text", (s) => s.custom[scene()][i].text, (s, v) => { s.custom[scene()][i].text = v; }];
     return null;
   }
-  const PANEL = ["bar", "bug", "cam"];
+  const PANEL = ["bar", "bug", "cam", "goal"];
   function colorRow(lbl, key, id, def) {
     const v = ST(id)[key] || "";
     return `<div class="row"><label>${lbl}</label><div class="f"><input type="color" data-st="${key}" value="${esc(v || def)}">` +
@@ -653,6 +666,18 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
       const s = +o.s || 1;
       h += `<div class="row"><label>Size</label><div class="f"><input type="range" id="f-s" min="20" max="400" value="${Math.round(s * 100)}"><span class="val" id="f-sv">${Math.round(s * 100)}%</span></div></div>`;
       if (sel !== "bar") h += `<div class="row"><label>Position</label><div class="f"><span class="num"><i>X</i><input type="number" id="f-x" value="${o.x != null ? o.x : ""}" placeholder="auto" aria-label="X"></span><span class="num"><i>Y</i><input type="number" id="f-y" value="${o.y != null ? o.y : ""}" placeholder="auto" aria-label="Y"></span><span class="unit"></span></div></div>`;
+    }
+    if (sel === "game") {
+      const v = S.game_frame === "screen" ? "screen" : "ui";
+      h += `<div class="row"><label>Shows</label><div class="f"><div class="seg" id="f-gf"><button data-v="ui" class="${v === "ui" ? "on" : ""}">iRacing UI</button><button data-v="screen" class="${v === "screen" ? "on" : ""}">Main screen</button></div></div></div>` +
+        `<p class="note">${v === "screen" ? "Viewers see your whole main monitor in this frame (Not in game and BRB, never on Live)." : "Viewers see the iRacing window in this frame."}</p>`;
+    }
+    if (sel === "goal") {
+      const g = S.goal || {};
+      h += `<div class="row"><label>Title</label><div class="f"><input type="text" id="g-title" maxlength="80" value="${esc(g.title || "")}"></div></div>` +
+        `<div class="row"><label>Goal</label><div class="f"><input type="number" id="g-target" min="0" step="any" value="${+g.target || 0}"><input type="text" id="g-cur" maxlength="8" value="${esc(g.currency || "")}" aria-label="Currency" style="flex:0 0 84px;width:84px"></div></div>` +
+        `<div class="row"><label>Raised</label><div class="f"><input type="number" id="g-raised" min="0" step="any" value="${+g.raised || 0}"><button class="x" id="g-zero">Start over</button></div></div>` +
+        `<p class="note">Streamlabs donations in this currency are added by themselves. The amount stays for the next stream.</p>`;
     }
     if (sel === "socials") {
       const d = ST("socials").dir === "col" ? "col" : "row";
@@ -706,6 +731,16 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
         $("f-x").onchange = (e) => change(() => setL(sel, {x: e.target.value === "" ? null : Math.round(+e.target.value)}));
         $("f-y").onchange = (e) => change(() => setL(sel, {y: e.target.value === "" ? null : Math.round(+e.target.value)}));
       }
+    }
+    if ($("f-gf")) $("f-gf").onclick = (e) => { const b = e.target.closest("button"); if (b) change((s) => { s.game_frame = b.dataset.v; }); };
+    if ($("g-title")) {
+      const G = (s) => (s.goal = s.goal || {}), num = (e) => Math.max(0, Math.min(1e9, +e.target.value || 0));
+      const raised = (v) => { liveSet((s) => { G(s).raised = v; G(s).raised_edit = Date.now(); }); };
+      $("g-title").oninput = (e) => changeTyping((s) => { G(s).title = e.target.value; });
+      $("g-target").oninput = (e) => changeTyping((s) => { G(s).target = num(e); });
+      $("g-cur").oninput = (e) => changeTyping((s) => { G(s).currency = e.target.value.trim().toUpperCase(); });
+      $("g-raised").onchange = (e) => raised(num(e));
+      $("g-zero").onclick = () => { raised(0); paneEl(); };
     }
     if ($("f-ws")) $("f-ws").oninput = (e) => {
       $("f-wsv").textContent = e.target.value + "%";
@@ -795,7 +830,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
       f("c-chat", "Chat box URL", sl.chat_url) + '<p class="note bad" id="c-chat-e"></p>' +
       `<p class="note">Alerts show in OBS as their own source "LTH Alerts", on top of everything (press Set up in OBS once). Chat uses the Stream chat widget from LTH Overlays; turn it on per screen in the Element tab. With a Streamlabs Chat Box link, OBS shows that instead as its own source "LTH Chat" in the same box.</p>` +
       "<h3>Socials</h3>" + [0, 1, 2].map((i) => f("c-so" + i, "Link " + (i + 1), (b.socials || [])[i])).join("") +
-      "<h3>Screen texts</h3>" + f("c-start", "Starting", t.starting) + f("c-brb", "BRB", t.brb) + f("c-outro", "Outro", t.outro) +
+      "<h3>Screen texts</h3>" + f("c-start", "Not in game", t.starting) + f("c-brb", "BRB", t.brb) + f("c-outro", "Outro", t.outro) +
       f("c-intro", "Intro line", t.intro) + f("c-live", "Live tag", t.live_tag) +
       `<h3>Countdown</h3><div class="btns">${[2, 5, 10, 15].map((m) => `<button class="x" data-m="${m}">${m} min</button>`).join("")}<button class="x" data-m="0">Off</button></div>` +
       '<h3>Info bar shows</h3><div class="checks">' + IT.map(([k, n]) => `<div class="row"><label class="sw"><input type="checkbox" data-it="${k}" ${items.includes(k) ? "checked" : ""}> ${n}</label></div>`).join("") + "</div>" +
@@ -907,7 +942,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
       `<div class="row"><label>Name tag</label><div class="f"><input type="text" id="ca-name" value="${esc(c.name || "")}"></div></div>` +
       `<p class="note" id="ca-err"></p>` +
       `<p class="note">With LTH showing the camera, OBS needs only two sources: your screen and the LTH browser source. ` +
-      `OBS gets the camera only when it's started with Start OBS (Stream > Settings). ` +
+      `OBS gets the camera only when it's started with Start OBS (at the top of this page). ` +
       `If OBS also has its own source for this camera, hide it there, or one of them stays black.</p>`;
     document.querySelectorAll("input[name=src]").forEach((r) => { r.onchange = () => { change((s) => { s.camera.source = r.value; }); setTimeout(camErr, 900); }; });
     $("ca-mir").onchange = (e) => change((s) => { s.camera.mirror = e.target.checked; });

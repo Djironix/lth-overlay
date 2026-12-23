@@ -12,6 +12,7 @@ from .style import T, icon, icon_pixmap, qcolor, ui_font
 
 def label(text: str, role: str | None = None, wrap: bool = False) -> QLabel:
     lb = QLabel(text)
+    lb.setTextFormat(Qt.TextFormat.PlainText)
     if role:
         lb.setProperty("role", role)
     if wrap:
@@ -379,7 +380,7 @@ class Combo(QComboBox):
 class ColorButton(QPushButton):
     changed = Signal(str)
 
-    def __init__(self, value: str = "#ffffff", allow_reset: bool = False):
+    def __init__(self, value: str = "#ffffff"):
         super().__init__()
         self.value = value
         self.setFixedSize(92, 32)
@@ -706,44 +707,6 @@ class FlowGrid(QWidget):
             self.grid.setColumnStretch(c, 1 if c < cols else 0)
 
 
-class NavButton(QAbstractButton):
-    def __init__(self, text: str, icon_name: str):
-        super().__init__()
-        self.setText(text)
-        self.icon_name = icon_name
-        self.setCheckable(True)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(36)
-        self._font = ui_font(13, QFont.Weight.Medium)
-
-    def sizeHint(self):
-        return QSize(200, 36)
-
-    def enterEvent(self, e):
-        self.update()
-
-    def leaveEvent(self, e):
-        self.update()
-
-    def paintEvent(self, e):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.rect()).adjusted(0, 1, 0, -1)
-        on = self.isChecked()
-        if on or self.underMouse():
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(qcolor("surface2") if on else qcolor("surface"))
-            p.drawRoundedRect(r, 8, 8)
-        if on:
-            p.setBrush(qcolor("accent"))
-            p.drawRoundedRect(QRectF(0, r.y() + 9, 3, r.height() - 18), 1.5, 1.5)
-        col = T["text"] if on else T["muted"]
-        p.drawPixmap(14, int(r.center().y() - 9), icon_pixmap(self.icon_name, T["accent"] if on else col, 18))
-        p.setPen(QColor(col))
-        p.setFont(self._font)
-        p.drawText(r.adjusted(44, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter, self.text())
-
-
 def clear_layout(lay):
     while lay.count():
         it = lay.takeAt(0)
@@ -756,7 +719,7 @@ def clear_layout(lay):
 
 
 __all__ = ["Toggle", "Card", "SettingRow", "Segmented", "SliderField", "NumberField", "Combo", "ColorButton", "Pill",
-           "Badge", "IconTile", "KpiTile", "LineChart", "ColumnList", "FlowGrid", "NavButton", "label", "button",
+           "Badge", "IconTile", "KpiTile", "LineChart", "ColumnList", "FlowGrid", "label", "button",
            "divider", "hbox", "vbox", "clear_layout", "QPoint"]
 
 

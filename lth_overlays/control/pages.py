@@ -7,7 +7,7 @@ import sys
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QKeySequence, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QKeySequenceEdit,
+from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QInputDialog, QKeySequenceEdit,
                                QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget)
 
 from lth_timing import VERSION
@@ -15,8 +15,7 @@ from lth_timing import VERSION
 from ..config import app_dir
 from ..registry import BY_NAME, CATEGORIES, WIDGETS
 from ..theme import FONT_CHOICES, THEMES, Fonts
-from .components import (Badge, Card, ColorButton, Combo, FlowGrid, IconTile, KpiTile, LineChart, Pill,
-                         Segmented, SettingRow, Toggle, button, clear_layout, divider, hbox, label, vbox)
+from .components import (Badge, Card, ColorButton, Combo, FlowGrid, IconTile, KpiTile, LineChart, Segmented, SettingRow, Toggle, button, clear_layout, divider, hbox, label, vbox)
 from .forms import WidgetForm
 from .style import T, icon, icon_pixmap, qcolor, ui_font
 
@@ -61,130 +60,6 @@ class Page(QScrollArea):
 
 
 # ====================================================================== Overview
-class OverviewPage(Page):
-    TITLE = "Overview"
-    SUBTITLE = ""
-
-    def __init__(self, center):
-        super().__init__(center)
-        # hero
-        hero = Card(padding=22)
-        top = QHBoxLayout()
-        top.setSpacing(16)
-        self.hero_icon = IconTile("power", 48, T["faint"])
-        top.addWidget(self.hero_icon)
-        col = QVBoxLayout()
-        col.setSpacing(3)
-        self.hero_title = label("Waiting for iRacing", "h1")
-        self.hero_sub = label("Not connected", "muted", wrap=True)
-        col.addWidget(self.hero_title)
-        col.addWidget(self.hero_sub)
-        top.addLayout(col, 1)
-        b_edit = button("Edit on screen", "primary", "move")
-        b_edit.clicked.connect(lambda: self.ctx.toggle_edit())
-        b_canvas = button("Layout editor", None, "layout")
-        b_canvas.clicked.connect(lambda: center.go("layout"))
-        top.addWidget(b_canvas, 0, Qt.AlignmentFlag.AlignVCenter)
-        top.addWidget(b_edit, 0, Qt.AlignmentFlag.AlignVCenter)
-        hero.add(top)
-        self.content.addWidget(hero)
-        # KPI
-        grid = QGridLayout()
-        grid.setSpacing(14)
-        self.k_widgets = KpiTile("Active widgets", "–", "of 26", "widgets")
-        self.k_cpu = KpiTile("CPU", "–", "App process", "cpu")
-        self.k_ram = KpiTile("Memory", "–", "Working set", "activity")
-        self.k_fps = KpiTile("iRacing FPS", "–", "Telemetry", "gauge")
-        for i, k in enumerate((self.k_widgets, self.k_cpu, self.k_ram, self.k_fps)):
-            grid.addWidget(k, 0, i)
-        self.content.addLayout(grid)
-        # aktyvūs valdikliai + patarimai
-        row = QHBoxLayout()
-        row.setSpacing(16)
-        manage = button("Manage widgets", "ghost", "chevron_right")
-        manage.clicked.connect(lambda: center.go("widgets"))
-        self.active_card = Card("Active widgets", right=manage)
-        self.active_list = QVBoxLayout()
-        self.active_list.setSpacing(2)
-        self.active_card.add(self.active_list)
-        row.addWidget(self.active_card, 3)
-        tips = Card("Quick start")
-        hk = self.ctx.config.data.get("hotkeys") or {}
-        for n, (t, s) in enumerate((
-                ("Pick widgets", "Widgets page"),
-                ("Place them", f"{hk.get('edit', 'Ctrl+Shift+E')} in iRacing, or Layout editor"),
-                ("Fine-tune", "Settings button in edit mode"),
-                ("Hide all", hk.get('toggle_all', 'Ctrl+Shift+H'))), 1):
-            r = QHBoxLayout()
-            r.setSpacing(12)
-            num = QLabel(str(n))
-            num.setFixedSize(24, 24)
-            num.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            num.setStyleSheet(f"background: {T['surface3']}; border-radius: 12px; color: {T['accent']};"
-                              f" font-weight: 600; font-size: 12px;")
-            r.addWidget(num, 0, Qt.AlignmentFlag.AlignTop)
-            r.addLayout(vbox(label(t, "h3"), label(s, "muted", wrap=True), spacing=2), 1)
-            tips.add(r)
-        row.addWidget(tips, 2)
-        self.content.addLayout(row)
-        self.content.addStretch(1)
-        self._active_key = None
-
-    def on_show(self):
-        self._active_key = None
-        self.tick(self.ctx.engine.latest)
-
-    def _fill_active(self):
-        on = [s for s in WIDGETS if self.ctx.config.widget(s.name).get("visible")]
-        key = tuple(s.name for s in on)
-        if key == self._active_key:
-            return
-        self._active_key = key
-        clear_layout(self.active_list)
-        if not on:
-            self.active_list.addWidget(label("No widgets on", "muted"))
-        for s in on:
-            r = QHBoxLayout()
-            r.setSpacing(12)
-            ic = QLabel()
-            ic.setPixmap(icon_pixmap(s.icon, T["muted"], 18))
-            r.addWidget(ic)
-            r.addWidget(label(s.title), 1)
-            r.addWidget(label(s.category, "faint"))
-            cfg = button("", "ghost", "sliders", "Settings")
-            cfg.setFixedWidth(36)
-            cfg.clicked.connect(lambda _=False, n=s.name: self.center.open_widget(n))
-            r.addWidget(cfg)
-            t = Toggle(True)
-            t.toggled.connect(lambda v, n=s.name: (self.ctx.set_widget_visible(n, v),
-                                                   QTimer.singleShot(250, self._fill_active)))
-            r.addWidget(t)
-            w = QWidget()
-            w.setLayout(r)
-            r.setContentsMargins(4, 4, 4, 4)
-            self.active_list.addWidget(w)
-
-    def tick(self, snap):
-        self._fill_active()
-        perf = self.ctx.perf
-        n_on = sum(1 for s in WIDGETS if self.ctx.config.widget(s.name).get("visible"))
-        self.k_widgets.set(str(n_on), f"of {len(WIDGETS)} in profile “{self.center.profile_name()}”")
-        cpu, ram, fps = perf.get("cpu"), perf.get("ram"), perf.get("fps")
-        self.k_cpu.set("–" if cpu is None else f"{cpu:.1f}%")
-        self.k_ram.set("–" if ram is None else f"{ram:.0f} MB")
-        self.k_fps.set("–" if not fps else f"{fps:.0f}")
-        if snap.connected:
-            self.hero_icon.name, self.hero_icon.color = "check", T["good"]
-            self.hero_title.setText(f"{SESSION_NAMES.get(snap.session_type, 'Session')} · {snap.track_name or 'iRacing'}")
-            classes = len(snap.classes) if snap.classes else 1
-            self.hero_sub.setText(f"Connected to iRacing · {len(snap.cars)} cars · "
-                                  f"{classes} class{'es' if classes != 1 else ''}"
-                                  + (" · spectating" if snap.watching else ""))
-        else:
-            self.hero_icon.name, self.hero_icon.color = "power", T["faint"]
-            self.hero_title.setText("Waiting for iRacing")
-            self.hero_sub.setText("Not connected")
-        self.hero_icon.update()
 
 
 # ====================================================================== Widgets (katalogas)
@@ -583,6 +458,10 @@ class WidgetDetailPage(Page):
         self._timer.start()
         if hasattr(self, "obs_state"):
             self._obs_state()
+
+    def showEvent(self, e):  # langas uždarytas ir vėl atidarytas
+        super().showEvent(e)
+        self._timer.start()
 
     def hideEvent(self, e):
         self._timer.stop()
@@ -1063,6 +942,7 @@ class AppearancePage(Page):
         self.ctx.config.data.setdefault("outline", {})[key] = value
         for w in self.ctx.widgets.values():
             w.update()
+        self.ctx.obs.all_widgets_changed()
         self.ctx.save_config_soon()
         self.center.preview.invalidate()
 
@@ -1349,7 +1229,7 @@ class GeneralPage(Page):
 
         up = Card("Updates")
         t_up = Toggle(bool((d.get("updates") or {}).get("auto", True)))
-        t_up.toggled.connect(lambda v: (d.setdefault("updates", {}).__setitem__("auto", bool(v)),
+        t_up.toggled.connect(lambda v: (self.ctx.config.data.setdefault("updates", {}).__setitem__("auto", bool(v)),
                                         self.ctx.save_config_soon()))
         up.add(SettingRow("Check automatically", t_up, "Every 2 hours, never while driving"))
         self.up_state = label("", "muted", wrap=True)
@@ -1387,6 +1267,10 @@ class GeneralPage(Page):
     def on_show(self):
         self.t_auto.set_silent(self.ctx.autostart_enabled())
         self._up_refresh()
+        self._up_timer.start()
+
+    def showEvent(self, e):
+        super().showEvent(e)
         self._up_timer.start()
 
     def hideEvent(self, e):
@@ -1452,6 +1336,8 @@ class GeneralPage(Page):
         self.ctx.config.data = copy.deepcopy(DEFAULT_CONFIG)
         self.ctx.config.data.update(keep)
         self.ctx.all_widgets_changed()
+        self.ctx.stream.reset()
+        self.ctx.obs.apply()
         self.ctx.save_config()
         self.center.profile_changed()
 
@@ -1668,5 +1554,5 @@ class AboutPage(Page):
         self.content.addStretch(1)
 
 
-__all__ = ["OverviewPage", "WidgetsPage", "WidgetDetailPage", "ProfilesPage", "AppearancePage", "HotkeysPage",
+__all__ = ["WidgetsPage", "WidgetDetailPage", "ProfilesPage", "AppearancePage", "HotkeysPage",
            "GeneralPage", "PerformancePage", "DiagnosticsPage", "AboutPage", "divider", "QSize", "QPixmap"]

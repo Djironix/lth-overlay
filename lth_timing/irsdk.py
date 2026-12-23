@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ctypes
 import mmap
+import re
 import struct
 import sys
 import threading
@@ -32,7 +33,6 @@ _NP_TYPES = {0: np.uint8, 1: np.bool_, 2: np.int32, 3: np.uint32, 4: np.float32,
 
 SYNCHRONIZE = 0x00100000
 FILE_MAP_READ = 0x0004
-WAIT_OBJECT_0 = 0
 
 
 # Reikšmė tuščioms vietoms, kai iRacing masyvas trumpesnis už MAX_CARS
@@ -53,6 +53,9 @@ def fit_car_array(name: str, arr: np.ndarray) -> np.ndarray:
 
 
 _MOJI = ("Ã", "Ä", "Å", "Â")
+_LOST = "\x81\x8d\x8f\x90\x9d"  # baitai, kurių cp1252 neturi: iRacing juos palieka kaip yra (č = "Ä" + 0x8D)
+# YAML draudžiami valdymo simboliai: vienas toks varde numuštų visos sesijos skaitymą
+_BAD_YAML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f]")
 
 
 def repair_text(s: str) -> str:
@@ -64,11 +67,13 @@ def repair_text(s: str) -> str:
     for ch in s:
         if ch == "\ufffd":  # baitas prarastas (cp1252 neturi 0x81/0x8D/0x8F/0x90/0x9D): č, ā, Đ... neatspėsi
             return s
-        else:
-            try:
-                out += ch.encode("cp1252")
-            except UnicodeEncodeError:
-                return s
+        if ch in _LOST:
+            out.append(ord(ch))
+            continue
+        try:
+            out += ch.encode("cp1252")
+        except UnicodeEncodeError:
+            return s
     try:
         fixed = out.decode("utf-8")
     except UnicodeDecodeError:
@@ -85,6 +90,13 @@ def repair(obj):
     if isinstance(obj, dict):
         return {repair_text(k) if isinstance(k, str) else k: repair(v) for k, v in obj.items()}
     return obj
+
+
+def clean_yaml(text: str) -> str:
+    """Sesijos tekstas prieš YAML skaitymą: dvigubai užkoduotos raidės (eilutė po eilutės) ir valdymo simboliai."""
+    if any(m in text for m in _MOJI):
+        text = "\n".join(repair_text(ln) for ln in text.split("\n"))
+    return _BAD_YAML.sub("", text)
 
 
 def decode_session(raw: bytes) -> str:
@@ -116,6 +128,8 @@ class LiveSource:
         self._views = {}
         self._layout_key = None
         self._session_update = -1
+        self._parse_fails = 0
+        self._parse_after = 0.0  # nepavykus perskaityti sesijos - kada bandyti vėl
         self.session = None  # SessionModel
         self._parsing = False
         self._lock = threading.Lock()
@@ -220,15 +234,16 @@ class LiveSource:
         if key != self._layout_key:
             self._build_layout(num_vars, var_off, buf_len)
             self._layout_key = key
-        # Naujausias buferis
-        bufs = [_VARBUF.unpack_from(mm, _HEADER.size + i * _VARBUF.size) for i in range(num_buf)]
-        tick, off = max(bufs, key=lambda b: b[0])[:2]
-        for _ in range(2):  # kopijuojam ir tikrinam, kad iRacing tuo metu neperrašė
+        for _ in range(3):  # naujausias buferis; jei iRacing jį perrašė kopijuojant - imam vėl naujausią
+            bufs = [_VARBUF.unpack_from(mm, _HEADER.size + i * _VARBUF.size) for i in range(num_buf)]
+            i = max(range(num_buf), key=lambda k: bufs[k][0])
+            tick, off = bufs[i][:2]
             self._buf[:] = np.frombuffer(mm, dtype=np.uint8, count=buf_len, offset=off)
-            idx = [b[0] for b in bufs].index(tick)
-            if _VARBUF.unpack_from(mm, _HEADER.size + idx * _VARBUF.size)[0] == tick:
+            if _VARBUF.unpack_from(mm, _HEADER.size + i * _VARBUF.size)[0] == tick:
                 break
-        if si_update != self._session_update and not self._parsing:
+        else:
+            return None  # tik sumaišytas kadras (pusė seno, pusė naujo) - geriau palaukti kito
+        if si_update != self._session_update and not self._parsing and time.monotonic() >= self._parse_after:
             self._session_update = si_update
             raw = bytes(mm[si_off:si_off + si_len])
             self._parsing = True
@@ -242,11 +257,15 @@ class LiveSource:
     def _parse_session(self, raw: bytes, update: int):
         try:
             # iRacing kartais siunčia vardus dvigubai užkoduotus ("Å½iÅ«raitis" net UTF-8 faile) - taisom kiekvieną tekstą
-            model = build_model(repair(parse_yaml(decode_session(raw))), update)
+            model = build_model(repair(parse_yaml(clean_yaml(decode_session(raw)))), update)
             with self._lock:
                 self.session = model
-        except Exception:  # sugadintas YAML - bandysim su kitu atnaujinimu
-            self._session_update = -1
+            self._parse_fails = 0
+        except Exception:  # sugadintas ar pusiau įrašytas YAML: dar 3 bandymai kas 2 s, tada - kitas atnaujinimas
+            self._parse_fails += 1
+            self._parse_after = time.monotonic() + 2.0
+            if self._parse_fails % 4:
+                self._session_update = -1
         finally:
             self._parsing = False
 

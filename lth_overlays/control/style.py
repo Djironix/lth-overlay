@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
+from PySide6.QtCore import QByteArray, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap
 
 UI_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "ui")
@@ -283,5 +283,3 @@ def qcolor(token: str) -> QColor:
         return QColor(int(r), int(g), int(b), int(a * 255))
     return QColor(v)
 
-
-ICON_SIZE = QSize(18, 18)

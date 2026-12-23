@@ -127,6 +127,7 @@ class Updater:
     def __init__(self, ctx):
         self.ctx = ctx
         self.repo = repo()
+        self._announced = None  # versija, apie kurią jau pranešta
         self.state = "idle"
         self.info = None
         self.error = ""
@@ -270,7 +271,8 @@ class Updater:
                     self.ctx.notify(f"LTH Overlays {VERSION} is up to date")
                 return
             if self.newer():
-                announce = self.state != "available"
+                announce = self._announced != data["version"]  # apie tą pačią versiją - tik kartą
+                self._announced = data["version"]
                 self.state = "available"
                 if announce:
                     self.ctx.notify(f"LTH Overlays {data['version']} is out")

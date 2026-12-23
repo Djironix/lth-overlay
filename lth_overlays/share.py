@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import copy
 import json
+import math
 import re
 import zlib
 
@@ -17,8 +18,14 @@ from .registry import BY_NAME, DEFAULT_WIDGETS
 
 PREFIX = "LTH1:"
 DISCORD_LIMIT = 2000
+MAX_JSON = 1 << 20
+_LOCAL = ("image", "wheel_image")  # failu keliai
+
+
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and abs(v) <= 20000
+
 _ALWAYS = ("x", "y", "width", "scale", "visible")
-_FREE_TYPES = {"height": (int, float, type(None))}
 
 
 def _diff(value, default):
@@ -38,7 +45,7 @@ def export_layout(ctx, profile_key: str | None = None) -> dict:
         if name not in DEFAULT_WIDGETS or not wc.get("visible"):
             continue
         d = DEFAULT_WIDGETS[name]
-        out = {k: _diff(v, d.get(k)) for k, v in wc.items() if k in d and v != d.get(k) and k != "pos_v"}
+        out = {k: _diff(v, d.get(k)) for k, v in wc.items() if k in d and v != d.get(k) and k != "pos_v" and k not in _LOCAL}
         for k in _ALWAYS:
             out[k] = wc.get(k, d.get(k))
         if wc.get("height") is not None:
@@ -64,7 +71,11 @@ def decode(text: str) -> dict:
     body = m.group(1)
     body += "=" * (-len(body) % 4)
     try:
-        data = json.loads(zlib.decompress(base64.urlsafe_b64decode(body)).decode("utf-8"))
+        d = zlib.decompressobj()
+        raw = d.decompress(base64.urlsafe_b64decode(body), MAX_JSON)
+        if not d.eof:
+            raise ValueError("too big")
+        data = json.loads(raw.decode("utf-8"))
     except Exception as e:  # noqa: BLE001
         raise ValueError("The code is damaged or incomplete. Copy the whole code and try again.") from e
     return validate(data)
@@ -106,13 +117,13 @@ def _clean(value, default):
     if isinstance(default, bool):
         return value if isinstance(value, bool) else None
     if isinstance(default, (int, float)) and not isinstance(default, bool):
-        return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+        return value if _num(value) else None
     if isinstance(default, str):
         return value if isinstance(value, str) and len(value) < 200 else None
     if isinstance(default, list):
         return [x for x in value if isinstance(x, str)][:64] if isinstance(value, list) else None
     if default is None:
-        return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+        return value if _num(value) else None
     return None
 
 
@@ -126,17 +137,20 @@ def validate(data) -> dict:
         d = DEFAULT_WIDGETS[name]
         clean = {}
         for k, v in wc.items():
+            if k in _LOCAL:
+                continue
             if k in d:
                 c = _clean(v, d[k])
                 if c is not None:
                     clean[k] = c
-            elif k == "height" and isinstance(v, (int, float)) and not isinstance(v, bool):
+            elif k == "height" and _num(v):
                 clean[k] = v
         widgets[name] = clean
     scr = data.get("screen")
     if not (isinstance(scr, list) and len(scr) == 2 and all(isinstance(x, int) and 200 < x < 20000 for x in scr)):
         scr = [1920, 1080]
     name = data.get("name") if isinstance(data.get("name"), str) else "Shared layout"
+    name = re.sub(r"[<>&]", "", name).strip() or "Shared layout"
     return {"lth_layout": 1, "name": name[:60], "screen": scr, "widgets": widgets,
             "theme": data.get("theme") if isinstance(data.get("theme"), str) else None,
             "font": data.get("font") if isinstance(data.get("font"), str) else None}

@@ -18,7 +18,7 @@ from lth_timing import VERSION
 
 from ..config import app_dir
 from ..registry import WIDGETS
-from .components import Combo, IconTile, NavButton, Pill, button, label
+from .components import IconTile, Pill, label
 from .layout_page import LayoutPage
 from .overview_page import OverviewPage
 from .pages import (AboutPage, AppearancePage, DiagnosticsPage, GeneralPage, HotkeysPage, PerformancePage,
@@ -37,7 +37,6 @@ NAV_MORE = (("profiles", "Profiles", "layers"),
             ("hotkeys", "Hotkeys", "keyboard"), ("general", "General", "settings"),
             ("performance", "Performance", "activity"), ("diagnostics", "Diagnostics", "bug"), ("about", "About", "info"))
 HIGHLIGHT = "appearance"  # apvestas auksu, kol žmogus jo neatidarė - kad pastebėtų temas
-NAV = ((None, tuple((k, t, "") for k, t in NAV_MAIN)), ("MORE", NAV_MORE))
 PAGES = {"overview": OverviewPage, "widgets": WidgetsPage, "layout": LayoutPage, "profiles": ProfilesPage,
          "appearance": AppearancePage, "hotkeys": HotkeysPage, "general": GeneralPage,
          "performance": PerformancePage, "diagnostics": DiagnosticsPage, "about": AboutPage,
@@ -63,6 +62,7 @@ class ControlCenter(QMainWindow):
         self.resize(w, h)
         self._pages = {}
         self._widget_pages = {}
+        self._stale = False  # profilis pasikeitė, kol langas buvo uždarytas
         self._current = None
         self._told_tray = False
 
@@ -208,13 +208,14 @@ class ControlCenter(QMainWindow):
         col.addWidget(self.chip_name)
         col.addWidget(self.chip_prof)
         col.addStretch(1)
+        for w in (self.chip_name, self.chip_prof):  # vardas ir profilis gali būti iš svetimo failo - ne HTML
+            w.setTextFormat(Qt.TextFormat.PlainText)
         for w in (self.chip_avatar, self.chip_name, self.chip_prof):
             w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         ch.addWidget(self.chip_avatar)
         ch.addLayout(col)
         h.addWidget(self.b_profile)
         self._fill_profiles()
-        self._nav_more = {k for k, _, _ in NAV_MORE}
         return bar
 
     @staticmethod
@@ -437,6 +438,9 @@ class ControlCenter(QMainWindow):
             page.content.insertWidget(0, head)
 
     def open(self, page=None, widget=None):
+        if self._stale:
+            self.show()
+            self.profile_changed()
         if widget:
             self.open_widget(widget)
         elif page:
@@ -606,7 +610,10 @@ class ControlCenter(QMainWindow):
             self.ensure_sizes()
 
     def profile_changed(self):
-        """Kitas profilis = kiti nustatymai: formos kuriamos iš naujo."""
+        """Kitas profilis = kiti nustatymai: formos kuriamos iš naujo (uždarytam langui - tik jį atidarius)."""
+        self._stale = not self.isVisible()
+        if self._stale:
+            return
         self._fill_profiles()
         cur_name = None
         for name, page in list(self._widget_pages.items()):

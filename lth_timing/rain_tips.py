@@ -34,7 +34,6 @@ CALLS = {
     "short_shift": ("SHORT SHIFT", "drive", "Wheelspin? Exit a corner one gear higher."),
     "rain_near": ("RAIN NEAR TRACK", "change", "Trust the radar, not the rain % or the spotter."),
 }
-ENGINEER_KEYS = ("wet_tyres", "try_dries", "hidden_water", "puddles")
 
 # Ilgesni patarimai Rain Master išskleistam režimui: (nuo lygio, iki lygio, tema, tekstas)
 TIPS = [

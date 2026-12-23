@@ -8,7 +8,7 @@ and added to OBS as Browser Sources, 1920x1080, transparent background.
 - studio.html     the browser editor (GET /stream/studio): loads and saves the state below
 - engine.js       drawing + animations (canvas 2D) + DOM text + the on-screen editor + camera capture
 - scene3d.js, lth3d.js   WebGL backgrounds (three.js bundle, MIT, licence at the end of lth3d.js)
-- themes.js       68 themes: `window.LTH_THEMES = [{id, name, idea, palette:{..., x1, x2, x3}, font, frame, cat}]`
+- themes.js       108 themes: `window.LTH_THEMES = [{id, name, idea, palette:{..., x1, x2, x3}, font, frame, cat}]`
 - layout.json     fixed rectangles (1920x1080 coords) the app needs for OBS automation (see below)
 - tracks/*.json   track outlines for animations: {"name": "...", "pts": [[x,y],...]} normalised 0..1
 - thumbs/<theme>.jpg   480x270 preview of the "starting" scene per theme (for the Stream tab gallery)
@@ -42,6 +42,9 @@ and added to OBS as Browser Sources, 1920x1080, transparent background.
   "layout": {scene: {elementId: {x, y, s, hidden} | {rect: [x, y, w, h], hidden}}},   // editor overrides
   "style": {elementId: {color, accent, panel, panelA, font, opacity, dir}},
   "custom": {scene: [{id, text}]},          // free text added in the studio
+  "goal": {"title", "target", "raised", "currency", "raised_edit"},   // element id "goal", hidden by default
+  "game_frame": "ui" | "screen",            // what OBS shows in the game frame off air
+  "quality": "full" | "light" | "still",    // animated background
   "media": {scene: {file, kind: image|video, fit: cover|contain, loop, sound, volume, graphics}},
 }
 camera also has source ("lth" = the page opens the webcam, OBS must run with --enable-media-stream; "obs" = OBS
@@ -56,12 +59,12 @@ Element ids: logo title sub msg socials brand headline count bug game cam bar ch
 accent / accent2 empty = theme colours.
 
 ## Live info (/stream/live.json)
-{"viewers": 37 | null, "last_donation": {"name": "...", "amount": "5.00 EUR"} | null,
+{"viewers": 37 | null, "viewers_by": {"twitch", "youtube"}, "last_donation": {"name": "...", "amount": "5.00 EUR"} | null,
  "top_donor": {"name": "...", "amount": "..."} | null, "last_follow": "name" | null,
  "last_sub": "name" | null, "live": true|false}
 Sources: Twitch viewers via https://decapi.me/twitch/viewercount/<channel> (same service chat.py already uses);
 donations / follows / subs via the Streamlabs Socket API token (official: Streamlabs > Settings > API Settings >
-API Tokens > Socket API Token), socket.io at sockets.streamlabs.com. Session values reset when the app starts.
+API Tokens > Socket API Token), socket.io at sockets.streamlabs.com. They stay for the next stream (config "stream_live").
 Nothing here is invented: missing data = null, the page hides that item.
 
 ## layout.json (camera and game holes; the page leaves them transparent and frames them)

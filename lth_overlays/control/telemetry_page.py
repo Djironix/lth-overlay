@@ -1,6 +1,7 @@
 """Telemetry puslapis: sesijos ataskaita ir dviejų ratų palyginimas (savo ar draugo .lthlap)."""
 from __future__ import annotations
 
+import html
 import math
 import os
 import re
@@ -13,7 +14,7 @@ from PySide6.QtWidgets import QFileDialog, QGridLayout, QHBoxLayout, QMessageBox
 from lth_timing import telemetry as T
 
 from ..config import app_dir
-from .components import Card, Combo, KpiTile, Segmented, SettingRow, Toggle, button, clear_layout, hbox, label
+from .components import Card, Combo, KpiTile, Segmented, SettingRow, Toggle, button, clear_layout, label
 from .pages import Page, open_folder
 from .style import qcolor, ui_font
 
@@ -372,6 +373,66 @@ class TraceView(QWidget):
                 p.setBrush(col)
                 p.drawEllipse(QPointF(x, y), 4, 4)
 
+    # ---- pelė ----
+    # Kaip Garage61: tempk per grafiką - priartina tą vietą; ratukas - artinti / tolinti;
+    # dešinys pelės mygtukas arba Shift + tempimas - stumti; dvigubas spustelėjimas - visas ratas.
+    def _gx_at(self, x):
+        r = self._rects()[0][2]
+        return self.x0 + (x - r.left()) / r.width() * (self.x1 - self.x0)
+
+    def mouseMoveEvent(self, e):
+        x = e.position().x()
+        if self._drag is not None:
+            r = self._rects()[0][2]
+            dx = (self._drag[0] - x) / r.width() * (self._drag[2] - self._drag[1])
+            span = self._drag[2] - self._drag[1]
+            self.set_range(self._drag[1] + dx, self._drag[1] + dx + span)
+        elif getattr(self, "_sel", None) is not None:
+            r = self._rects()[0][2]
+            self._sel = (self._sel[0], min(max(x, r.left()), r.right()))
+        self._hover = x
+        self.update()
+        gx = self.hover_pct()
+        self.hovered.emit(-1.0 if gx is None else float(gx))
+
+    def mousePressEvent(self, e):
+        x = e.position().x()
+        pan = e.button() in (Qt.MouseButton.RightButton, Qt.MouseButton.MiddleButton) or (
+            e.button() == Qt.MouseButton.LeftButton and e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        if pan:
+            self._drag = (x, self.x0, self.x1)
+        elif e.button() == Qt.MouseButton.LeftButton and self.a is not None:
+            r = self._rects()[0][2]
+            if r.left() <= x <= r.right():
+                self._sel = (x, x)
+
+    def mouseReleaseEvent(self, e):
+        self._drag = None
+        sel = getattr(self, "_sel", None)
+        self._sel = None
+        if sel is not None and abs(sel[1] - sel[0]) > 6:
+            a_, b_ = sorted(sel)
+            self.set_range(self._gx_at(a_), self._gx_at(b_))
+        self.update()
+
+    def mouseDoubleClickEvent(self, e):
+        self._sel = None
+        self.reset_zoom()
+
+    def leaveEvent(self, e):
+        self._hover = None
+        self.update()
+        self.hovered.emit(-1.0)
+
+    def wheelEvent(self, e):
+        gx = self._gx_at(e.position().x())
+        k = 0.8 if e.angleDelta().y() > 0 else 1.25
+        span = min(1.0, max(0.002, (self.x1 - self.x0) * k))
+        x0 = gx - (gx - self.x0) * span / (self.x1 - self.x0)
+        self.set_range(x0, x0 + span)
+        gx = self.hover_pct()
+        self.hovered.emit(-1.0 if gx is None else float(gx))
+
 
 class TrackMini(QWidget):
     """Trasos kontūras šalia grafikų: kur tiksliai trasoje yra pelė ir kur B laimi (žalia) / pralaimi (raudona)."""
@@ -507,67 +568,6 @@ class TrackMini(QWidget):
         p.setPen(QPen(QColor(255, 255, 255), 1.5))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawEllipse(c, 11, 11)
-
-
-    # ---- pelė ----
-    # Kaip Garage61: tempk per grafiką - priartina tą vietą; ratukas - artinti / tolinti;
-    # dešinys pelės mygtukas arba Shift + tempimas - stumti; dvigubas spustelėjimas - visas ratas.
-    def _gx_at(self, x):
-        r = self._rects()[0][2]
-        return self.x0 + (x - r.left()) / r.width() * (self.x1 - self.x0)
-
-    def mouseMoveEvent(self, e):
-        x = e.position().x()
-        if self._drag is not None:
-            r = self._rects()[0][2]
-            dx = (self._drag[0] - x) / r.width() * (self._drag[2] - self._drag[1])
-            span = self._drag[2] - self._drag[1]
-            self.set_range(self._drag[1] + dx, self._drag[1] + dx + span)
-        elif getattr(self, "_sel", None) is not None:
-            r = self._rects()[0][2]
-            self._sel = (self._sel[0], min(max(x, r.left()), r.right()))
-        self._hover = x
-        self.update()
-        gx = self.hover_pct()
-        self.hovered.emit(-1.0 if gx is None else float(gx))
-
-    def mousePressEvent(self, e):
-        x = e.position().x()
-        pan = e.button() in (Qt.MouseButton.RightButton, Qt.MouseButton.MiddleButton) or (
-            e.button() == Qt.MouseButton.LeftButton and e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
-        if pan:
-            self._drag = (x, self.x0, self.x1)
-        elif e.button() == Qt.MouseButton.LeftButton and self.a is not None:
-            r = self._rects()[0][2]
-            if r.left() <= x <= r.right():
-                self._sel = (x, x)
-
-    def mouseReleaseEvent(self, e):
-        self._drag = None
-        sel = getattr(self, "_sel", None)
-        self._sel = None
-        if sel is not None and abs(sel[1] - sel[0]) > 6:
-            a_, b_ = sorted(sel)
-            self.set_range(self._gx_at(a_), self._gx_at(b_))
-        self.update()
-
-    def mouseDoubleClickEvent(self, e):
-        self._sel = None
-        self.reset_zoom()
-
-    def leaveEvent(self, e):
-        self._hover = None
-        self.update()
-        self.hovered.emit(-1.0)
-
-    def wheelEvent(self, e):
-        gx = self._gx_at(e.position().x())
-        k = 0.8 if e.angleDelta().y() > 0 else 1.25
-        span = min(1.0, max(0.002, (self.x1 - self.x0) * k))
-        x0 = gx - (gx - self.x0) * span / (self.x1 - self.x0)
-        self.set_range(x0, x0 + span)
-        gx = self.hover_pct()
-        self.hovered.emit(-1.0 if gx is None else float(gx))
 
 
 # ====================================================================== puslapis
@@ -892,13 +892,13 @@ class TelemetryPage(Page):
             return
         try:
             lap = T.load_lap(path)
-        except (OSError, ValueError, KeyError) as e:
-            QMessageBox.warning(self, "Import lap", f"Could not read file.\n\n{e}")
+        except (OSError, ValueError, KeyError):
+            QMessageBox.warning(self, "Import lap", "This isn't an LTH lap file, or it's damaged.")
             return
         r = self.recorder()
         mine = r.meta.get("track_key") if r is not None else None
         if mine and lap.meta.get("track_key") and lap.meta.get("track_key") != mine:
-            QMessageBox.information(self, "Import lap", f"Different track: {lap.meta.get('track', 'unknown')}. "
+            QMessageBox.information(self, "Import lap", f"Different track: {html.escape(str(lap.meta.get('track', 'unknown')))}. "
                                                         "Corners may not line up.")
         self.imported.append(lap)
         self._refresh(force=True)

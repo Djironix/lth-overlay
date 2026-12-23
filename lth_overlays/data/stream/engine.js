@@ -40,6 +40,9 @@
     countdown: {end_ms: 0},
     bar: {show: true, pos: "bottom", items: ["viewers", "last_donation", "top_donor", "last_follow"]},
     streamlabs: {alert_url: "", chat_url: ""},
+    goal: {title: "Donation goal", target: 100, raised: 0, currency: "EUR"},
+    game_frame: "ui",   // what OBS shows in the frame off air: "ui" the iRacing window, "screen" the main monitor
+    quality: "full",    // background animation: "full" 30 fps, "light" 15 fps, "still" a still picture
     layout: {}, style: {}, custom: {}, media: {},
   };
   let state = merge(JSON.parse(JSON.stringify(DEFAULT_STATE)), window.LTH_STATE || {});
@@ -104,9 +107,10 @@
     outro:    {logo: [960, 370, .5], headline: [960, 572, .5], socials: [960, 690, .5]},
     live:     {bug: [36, 58, 0]},
   };
+  for (const sc of SCENES) DEF[sc].goal = [960, 62, .5, 1];  // donation goal: off until turned on for a screen
   const EL_NAMES = {logo: "Logo", title: "Title", sub: "Subtitle", msg: "Message", socials: "Socials", brand: "Brand",
                     headline: "Headline", count: "Countdown", bug: "Live badge", game: "Game frame", cam: "Camera",
-                    bar: "Info bar", alerts: "Alerts", chat: "Chat"};
+                    bar: "Info bar", chat: "Chat", goal: "Donation goal"};
   const lay = (id) => ((state.layout || {})[scene] || {})[id] || {};
   const sty = (id) => (state.style || {})[id] || {};
   function isHidden(id, defHidden) { const o = lay(id); return o.hidden != null ? !!o.hidden : !!defHidden; }
@@ -123,7 +127,6 @@
     const y = corner[0] === "t" ? m : H - m - h;
     return [x, y, w, h];
   }
-  const SL_URL = /^https:\/\/([a-z0-9-]+\.)*streamlabs\.com\//i;
   // a real widget link: streamlabs.com/.../alert-box/... or .../chat-box/... ending in the long widget token
   // (not the dashboard or a help page - those show Streamlabs' "Page not found" on stream)
   const SL_RE = {
@@ -143,11 +146,6 @@
     return o.rect ? o.rect.slice(0, 4).map(Number) : [W - 520, 140, 480, 300];
   }
   function wItem(id) { return ((state.custom || {})[scene] || []).find((c) => c.id === id && c.w); }
-  function alertRect() {
-    if (isHidden("alerts", false) && !editing) return null;
-    const o = lay("alerts");
-    return o.rect ? o.rect.slice(0, 4).map(Number) : [360, 140, 1200, 675];
-  }
   function gameRect() {
     if (!LAYOUT.game[scene] || isHidden("game", false)) return null;
     const o = lay("game");
@@ -173,7 +171,7 @@
     if (s.panel) v += `--bgA:${rgba(s.panel, s.panelA != null ? +s.panelA : 0.82)};`;
     if (s.font) { loadFont(s.font); v += `--disp:"${s.font}","Barlow Condensed",sans-serif;`; }
     if (s.opacity != null && s.opacity !== "") v += `opacity:${+s.opacity};`;
-    return v;
+    return esc(v);
   }
   function barHtml() {
     const b = state.bar || {};
@@ -192,16 +190,23 @@
     const y = o.y != null ? +o.y : (b.pos === "top" ? 0 : H - 40 * s);
     const hid = (isHidden("bar", false) || !b.show) ? " hid" : "";
     return `<div id="bar" class="el${hid}" data-el="bar" style="top:${y}px;width:${W / s}px;transform:scale(${s});${styleVars("bar")}">` +
-      (b.brand === false ? '<div class="bbrand"></div>' : `<div class="bbrand"><img class="logo" src="${logoUrl()}" alt=""><span>${esc(state.brand.title)}</span></div>`) +
+      (b.brand === false ? '<div class="bbrand"></div>' : `<div class="bbrand"><img class="logo" src="${esc(logoUrl())}" alt=""><span>${esc(state.brand.title)}</span></div>`) +
       `<div class="bitems">${items}</div><div class="bsoc">${soc}</div></div>`;
   }
-  function logoUrl() { return window.LTH_LOGO_URL || qs.get("logo") || `${BASE}/logo?v=${encodeURIComponent(state.brand.logo || "")}`; }
+  function money(v) { v = +v || 0; return v.toLocaleString("en-US", {minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2}); }
+  function goalHtml() {
+    const g = state.goal || {}, target = Math.max(0, +g.target || 0), raised = Math.max(0, +g.raised || 0);
+    const pct = target ? Math.min(100, 100 * raised / target) : 0;
+    return `<div class="goal"><div class="gt"><span>${esc(g.title)}</span><b>${money(raised)} / ${money(target)} ${esc(g.currency || "")}</b></div>` +
+      `<div class="gb"><i style="width:${pct.toFixed(2)}%"></i></div></div>`;
+  }
+  function logoUrl() { return window.LTH_LOGO_URL || (!APP && qs.get("logo")) || `${BASE}/logo?v=${encodeURIComponent(state.brand.logo || "")}`; }
   function frameHtml(r, cls, inner) {
     if (!r) return "";
     const up = cls === "cam" && r[1] + r[3] > H / 2 ? " up" : "";
     const own = cls === "cam" && (state.camera || {}).source === "lth";
     const ph = own ? '<div class="camslot">' + (DEMO || PREVIEW ? '<div class="ph">CAMERA</div>' : "") + "</div>"
-      : DEMO || PREVIEW || editing ? `<div class="ph">${cls === "cam" ? "CAMERA" : "GAME"}</div>` : "";
+      : DEMO || PREVIEW || editing ? `<div class="ph">${cls === "cam" ? "CAMERA" : state.game_frame === "screen" ? "MAIN SCREEN" : "IRACING UI"}</div>` : "";
     return `<div class="frame el ${cls}${up}" data-el="${cls}" style="left:${r[0]}px;top:${r[1]}px;width:${r[2]}px;height:${r[3]}px;${styleVars(cls)}">` + ph +
       '<i class="c tl"></i><i class="c tr"></i><i class="c bl"></i><i class="c br"></i>' + (inner || "") + "</div>";
   }
@@ -218,11 +223,11 @@
     const hidden = isHidden(id, d[3]);
     if (hidden && !editing) return "";
     const x = o.x != null ? +o.x : d[0], y = o.y != null ? +o.y : d[1], s = +o.s || 1, ax = d[2];
-    return `<div class="el${hidden ? " hid" : ""}${cls ? " " + cls : ""}" data-el="${id}" style="left:${x}px;top:${y}px;` +
+    return `<div class="el${hidden ? " hid" : ""}${cls ? " " + cls : ""}" data-el="${esc(id)}" style="left:${x}px;top:${y}px;` +
       `transform:translate(${-ax * 100}%,-50%) scale(${s});transform-origin:${ax * 100}% 50%;${styleVars(id)}">${inner}</div>`;
   }
   function elementsFor(sc) {  // ids that exist in a scene (for the editor's layer list)
-    const ids = Object.keys(DEF[sc] || {});
+    const ids = Object.keys(DEF[sc] || {}).filter((id) => EL_NAMES[id]);  // free texts are added below
     if (LAYOUT.game[sc]) ids.push("game");
     ids.push("cam");
     if (sc !== "intro") ids.push("bar");
@@ -232,7 +237,37 @@
     return ids;
   }
 
-  let built = "", editing = false;
+  // The page is a list of parts (one per element). Only parts whose HTML changed are touched, so a new viewer count
+  // or donation doesn't reload the overlay / chat iframes, blink the camera or replay the entrance animations.
+  let editing = false, wakeAt = 0;
+  const FRAME = "iframe.chatf, iframe.wf";
+  function render(parts) {
+    const old = new Map([...ui.children].map((n) => [n.lthKey, n])), keep = new Set(parts.map((p) => p[0]));
+    let changed = false, prev = null;
+    for (const [k, n] of old) if (!keep.has(k)) { n.remove(); changed = true; }
+    for (const [key, html] of parts) {
+      let n = old.get(key);
+      if (!n || n.lthHtml !== html) {
+        changed = true;
+        const t = document.createElement("template");
+        t.innerHTML = html;
+        const neu = t.content.firstElementChild, f = n && n.querySelector(FRAME), g = neu.querySelector(FRAME);
+        if (f && g && f.getAttribute("src") === g.getAttribute("src")) {  // the same iframe, only moved or restyled: a re-inserted iframe would reload
+          n.className = neu.className; n.style.cssText = neu.style.cssText;
+        } else {
+          const vid = camVideo && camVideo.parentNode && n && n.contains(camVideo);
+          if (n) n.replaceWith(neu); else if (prev) prev.after(neu); else ui.prepend(neu);
+          n = neu;
+          const slot = n.querySelector(".camslot");
+          if (slot && (vid || !ui.contains(camVideoEl()))) slot.appendChild(camVideoEl());
+        }
+        n.lthKey = key; n.lthHtml = html;
+      }
+      prev = n;
+    }
+    return changed;
+  }
+  function wake() { wakeAt = performance.now(); }  // something changed: a still picture is drawn again
   function build() {
     const {th, pal} = theme();
     loadFont(th.font);
@@ -250,38 +285,42 @@
     const title = esc(state.brand.title), sub = esc(state.brand.subtitle);
     const soc = (state.brand.socials || []).filter(Boolean).map((s) => `<span>${esc(s)}</span>`).join("");
     const socDir = sty("socials").dir === "col" ? " col" : "";
-    const logo = `<img class="logo big" src="${logoUrl()}" alt="">`;
-    let h = "";
+    const logo = `<img class="logo big" src="${esc(logoUrl())}" alt="">`;
+    const parts = [];
+    const add = (id, html) => { if (html) parts.push([scene + ":" + id, html]); };
+    const el = (id, inner) => add(id, elHtml(id, inner));
     if (scene === "intro") {
-      h = elHtml("logo", logo) + elHtml("title", `<div class="title">${title}</div>`) +
-        (sub || editing ? elHtml("sub", `<div class="sub">${sub || "Subtitle"}</div>`) : "") +
-        (tx.intro || editing ? elHtml("msg", `<div class="msg">${esc(tx.intro || "Message")}</div>`) : "") +
-        (soc ? elHtml("socials", `<div class="socials${socDir}">${soc}</div>`) : "");
+      el("logo", logo); el("title", `<div class="title">${title}</div>`);
+      if (sub || editing) el("sub", `<div class="sub">${sub || "Subtitle"}</div>`);
+      if (tx.intro || editing) el("msg", `<div class="msg">${esc(tx.intro || "Message")}</div>`);
+      if (soc) el("socials", `<div class="socials${socDir}">${soc}</div>`);
     } else if (scene === "starting" || scene === "brb") {
       const big = esc(scene === "brb" ? tx.brb || "Be right back" : tx.starting || "Starting soon");
-      h = elHtml("brand", `<div class="corner-brand"><img class="logo" src="${logoUrl()}" alt=""><div><div class="t">${title}</div>` +
-          (sub ? `<div class="s">${sub}</div>` : "") + "</div></div>") +
-        elHtml("headline", `<div class="headline">${big}</div>`) + frameHtml(game, "game") +
-        elHtml("count", '<div class="count" id="count"></div>') + (soc ? elHtml("socials", `<div class="socials${socDir}">${soc}</div>`) : "");
+      el("brand", `<div class="corner-brand"><img class="logo" src="${esc(logoUrl())}" alt=""><div><div class="t">${title}</div>` +
+          (sub ? `<div class="s">${sub}</div>` : "") + "</div></div>");
+      el("headline", `<div class="headline">${big}</div>`); add("game", frameHtml(game, "game"));
+      el("count", '<div class="count" id="count"></div>');
+      if (soc) el("socials", `<div class="socials${socDir}">${soc}</div>`);
     } else if (scene === "outro") {
-      h = elHtml("logo", logo) + elHtml("headline", `<div class="title">${esc(tx.outro || "Thanks for watching")}</div>`) +
-        (soc ? elHtml("socials", `<div class="socials big${socDir}">${soc}</div>`) : "");
+      el("logo", logo); el("headline", `<div class="title">${esc(tx.outro || "Thanks for watching")}</div>`);
+      if (soc) el("socials", `<div class="socials big${socDir}">${soc}</div>`);
     } else { // live
-      h = elHtml("bug", `<div class="bug"><img class="logo" src="${logoUrl()}" alt=""><span class="t">${title}</span>` +
+      el("bug", `<div class="bug"><img class="logo" src="${esc(logoUrl())}" alt=""><span class="t">${title}</span>` +
         `<span class="live"><i></i>${esc(tx.live_tag || "LIVE")}</span></div>`);
     }
     for (const ct of ((state.custom || {})[scene] || [])) {  // free text and LTH overlays the streamer added
       if (ct.w) {  // an LTH overlay (Relative, Standings...): the app draws it, the page shows it in its box
         const r = wRect(ct), hid = isHidden(ct.id, false);
         if (hid && !editing) continue;
-        h += `<div class="el wbox${hid ? " hid" : ""}" data-el="${esc(ct.id)}" style="left:${r[0]}px;top:${r[1]}px;width:${r[2]}px;height:${r[3]}px;${styleVars(ct.id)}">` +
-          `<iframe class="wf" src="${BASE}/../w/${encodeURIComponent(ct.w)}?fit=1${DEMO ? "&demo=1" : ""}" scrolling="no" tabindex="-1"></iframe></div>`;
+        add(ct.id, `<div class="el wbox${hid ? " hid" : ""}" data-el="${esc(ct.id)}" style="left:${r[0]}px;top:${r[1]}px;width:${r[2]}px;height:${r[3]}px;${styleVars(ct.id)}">` +
+          `<iframe class="wf" src="${BASE}/../w/${encodeURIComponent(ct.w)}?fit=1${DEMO ? "&demo=1" : ""}" scrolling="no" tabindex="-1"></iframe></div>`);
         continue;
       }
       if (!DEF[scene][ct.id]) DEF[scene][ct.id] = [960, 540, .5];
-      h += elHtml(ct.id, `<div class="ctext">${esc(ct.text || "Text")}</div>`);
+      el(ct.id, `<div class="ctext">${esc(ct.text || "Text")}</div>`);
     }
-    h += camHtml + (scene === "intro" ? "" : barHtml());
+    el("goal", goalHtml()); add("cam", camHtml);
+    if (scene !== "intro") add("bar", barHtml());
     // chat: the app's Stream chat widget (like the other LTH overlays). A Streamlabs Chat Box link is its own
     // OBS source ("LTH Chat") placed on this box, so here it is only a placeholder to move around in the Studio.
     const chr = chatRect();
@@ -291,21 +330,11 @@
         : APP ? `<iframe class="chatf" src="${BASE}/../w/chat?fit=1${DEMO ? "&demo=1" : ""}" scrolling="no"></iframe>`
         : '<div class="chatdemo">' + [["alex_r", "gg, that save"], ["mika", "what tyre pressures?"], ["jonas_k", "P3 incoming"], ["sam", "LET'S GO"]]
           .map(([n, m]) => `<p><b>${esc(n)}</b> ${esc(m)}</p>`).join("") + "</div>";
-      h += `<div class="el chatbox${isHidden("chat", true) ? " hid" : ""}" data-el="chat" style="left:${chr[0]}px;top:${chr[1]}px;width:${chr[2]}px;height:${chr[3]}px;${styleVars("chat")}">${inner}</div>`;
+      add("chat", `<div class="el chatbox${isHidden("chat", true) ? " hid" : ""}" data-el="chat" style="left:${chr[0]}px;top:${chr[1]}px;width:${chr[2]}px;height:${chr[3]}px;${styleVars("chat")}">${inner}</div>`);
     }
     // Streamlabs alerts are not drawn here: OBS shows them as their own source "LTH Alerts" on top
-    if (h !== built) {
-      // keep the alert / chat iframes and the live camera alive across rebuilds (they would reload / blink)
-      const keepF = [...ui.querySelectorAll("iframe.alerts, iframe.chatf, iframe.wf")];
-      const vid = camVideo && camVideo.parentNode ? camVideo : null;
-      ui.innerHTML = h;
-      for (const neu of ui.querySelectorAll("iframe.alerts, iframe.chatf, iframe.wf")) {
-        const old = keepF.find((f) => f.className === neu.className && f.src === neu.src);
-        if (old) { old.style.transform = neu.style.transform; neu.replaceWith(old); }
-      }
-      const slot = ui.querySelector(".camslot");
-      if (slot) slot.appendChild(vid || camVideoEl());
-      built = h;
+    if (render(parts)) {
+      wake();
       if (editing) drawSelection();
     }
     holes = [cam, game].filter(Boolean);
@@ -374,6 +403,7 @@
       width: {ideal: 1920}, height: {ideal: 1080}, frameRate: {ideal: 30}}}))
       .then((s) => {
         if (!camVisible || (document.hidden && !IN_OBS)) { s.getTracks().forEach((t) => t.stop()); return; }  // no longer wanted
+        for (const tr of s.getVideoTracks()) tr.addEventListener("ended", () => { if (camStream === s) { stopCam(); syncCamera(camVisible); } });
         camStream = s; camDev = key; v.srcObject = s; v.play().catch(() => {});
         camErr = ""; camFail = null; camSlotErr(); reportCameras();
         // first run: names appear only after the camera is allowed - the saved camera may be another one
@@ -413,9 +443,9 @@
   }
 
   // ------------------------------------------------------------------ background animations
-  let idea = null, ideaKey = "", base = null;
+  let idea = null, ideaKey = "", base = null, basePal = null;  // base: gradient under the 2D themes, made when first drawn
   function offscreen(w, h) { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; }
-  function makeBase(pal, ideaName) {
+  function makeBase(pal) {
     const c = offscreen(W, H), g = c.getContext("2d");
     const lg = g.createLinearGradient(0, 0, W * 0.4, H);
     lg.addColorStop(0, pal.bg2); lg.addColorStop(1, pal.bg);
@@ -444,9 +474,10 @@
     ideaRebuild = false;
     clearTimeout(ideaTimer); ideaTimer = 0;
     ideaKey = key; ideaBase = baseKey;
+    wake();
     if (idea && idea.dispose) { try { idea.dispose(); } catch (e) { /* ignore */ } }
-    if (md) { base = null; idea = null; return; }  // the streamer's own image / video replaces the animation
-    base = scene === "live" ? null : makeBase(pal, th.idea);
+    base = null; basePal = pal;
+    if (md) { idea = null; return; }  // the streamer's own image / video replaces the animation
     const mk = IDEAS[th.idea] || IDEAS.glow;
     idea = scene === "live" ? LIVE_ACCENT(pal) : mk(pal, rng(th.id.length * 97 + 13));
   }
@@ -553,6 +584,7 @@
         }
       };
       draw.layer = true;
+      draw.ready = () => !!inst || failed;
       draw.dispose = () => { gone = true; if (inst) { inst.canvas.remove(); inst.dispose(); } inst = null; };
       return draw;
     };
@@ -1637,28 +1669,40 @@
   }
 
   // ------------------------------------------------------------------ loop
-  let last = 0, t0 = performance.now(), running = true;
-  const FPS = 30;
+  let last = 0, t0 = performance.now(), raf = 0, paused = false, blank = false;
+  const FPS = {full: 30, light: 15, still: 15};
+  const STILL_MS = 2500;  // "still": the background moves this long after a change, then the picture stays
   function frame(now) {
-    if (!running) return;
-    requestAnimationFrame(frame);
-    if (now - last < 1000 / FPS - 2) return;
+    raf = requestAnimationFrame(frame);
+    const q = FPS[state.quality] ? state.quality : "full", fps = FPS[q];
+    if (now - last < 1000 / fps - 2) return;
+    if (idea && idea.ready && !idea.ready()) wakeAt = now;  // 3D background still loading
+    if (q === "still" && !editing && now - wakeAt > STILL_MS) return;
+    // Live without a camera frame (and own media): nothing to draw, so nothing is drawn
+    const nothing = !idea || (scene === "live" && (!holes.length || q === "still"));
+    if (nothing && blank) return;
+    blank = nothing;
     const dt = Math.min(0.1, (now - (last || now)) / 1000);
     last = now;
     const t = (now - t0) / 1000;
     ctx.clearRect(0, 0, W, H);
-    if (base && !(idea && idea.layer)) ctx.drawImage(base, 0, 0);
-    if (idea) { ctx.save(); try { idea(ctx, t, dt || 1 / FPS); } catch (e) { /* never break the stream */ } ctx.restore(); }
+    if (nothing) return;
+    if (scene !== "live") {
+      if (!idea.layer) ctx.drawImage(base || (base = makeBase(basePal)), 0, 0);
+      else if (idea.ready && !idea.ready()) { ctx.fillStyle = basePal.bg; ctx.fillRect(0, 0, W, H); }  // 3D still loading
+    }
+    ctx.save(); try { idea(ctx, t, dt || 1 / fps); } catch (e) { /* never break the stream */ } ctx.restore();
     for (const r of holes) {  // camera / game stay see-through
       ctx.save(); ctx.beginPath();
       if (ctx.roundRect && holeRound) ctx.roundRect(r[0], r[1], r[2], r[3], holeRound); else ctx.rect(r[0], r[1], r[2], r[3]);
       ctx.clip(); ctx.clearRect(r[0], r[1], r[2], r[3]); ctx.restore();
     }
   }
-  document.addEventListener("visibilitychange", () => {
-    const vis = document.visibilityState !== "hidden";
-    if (vis && !running) { running = true; requestAnimationFrame(frame); } else if (!vis) running = false;
-  });
+  function loop() {  // exactly one loop, and none while the page is hidden or paused by the Studio
+    cancelAnimationFrame(raf);
+    if (!paused && document.visibilityState !== "hidden") { blank = false; raf = requestAnimationFrame(frame); }
+  }
+  document.addEventListener("visibilitychange", loop);
 
   // ------------------------------------------------------------------ editor: click to select, drag to move,
   // corner handles to resize, snapping to the centre / safe margins / other elements, arrow keys to nudge.
@@ -1702,7 +1746,6 @@
     if (id === "cam") return {rect: camRect()};
     if (id === "game") return {rect: gameRect()};
     if (id === "chat") return {rect: chatRect()};
-    if (id === "alerts") return {rect: alertRect()};
     const wi = wItem(id);
     if (wi) return {rect: wRect(wi)};
     if (id === "bar") { const s = +o.s || 1; return {y: o.y != null ? +o.y : ((state.bar || {}).pos === "top" ? 0 : H - 40 * s), s}; }
@@ -1720,7 +1763,7 @@
   function snapLines(b, skip) {  // candidate lines: canvas centre, safe margins, centres of the other elements
     const xs = [W / 2, MARGIN, W - MARGIN], ys = [H / 2, MARGIN, H - MARGIN];
     ui.querySelectorAll("[data-el]").forEach((el) => {
-      if (el.dataset.el === skip || el.classList.contains("hid") || el.dataset.el === "alerts") return;
+      if (el.dataset.el === skip || el.classList.contains("hid")) return;
       const o = boxOf(el);
       xs.push(o.l + o.w / 2); ys.push(o.t + o.h / 2);
     });
@@ -1841,13 +1884,20 @@
 
   // ------------------------------------------------------------------ scene changes (one page can follow the app's
   // current scene: /stream/program). A short wipe in the accent colour hides the swap.
+  let swapping = false;
   function goScene(s, animate) {
-    if (!SCENES.includes(s) || s === scene) return;
-    const swap = () => { scene = s; ideaKey = ""; built = ""; selId = null; build(); emit({type: "scene", scene}); };
+    if (!SCENES.includes(s) || s === scene || swapping) return;  // while swapping: swap() takes the newest scene
+    const swap = () => {
+      swapping = false;
+      if (FOLLOW && SCENES.includes(state.scene)) s = state.scene;
+      if (s === scene) return;
+      scene = s; ideaKey = ""; selId = null; build(); emit({type: "scene", scene});
+    };
     if (!animate || editing) { swap(); return; }
     const w = document.createElement("div");
     w.className = "wipe"; w.innerHTML = "<i></i><i></i>";
     root.appendChild(w);
+    swapping = true;
     setTimeout(swap, 380);
     setTimeout(() => w.remove(), 1000);
   }
@@ -1857,8 +1907,11 @@
     let v = -1;
     for (;;) {
       try {
-        const r = await fetch(`${BASE}/state.json?v=${v}`, {cache: "no-store"});
-        if (r.status === 200) {
+        // only the page that follows the app holds a long request: a browser allows six at a time to one server
+        const r = await fetch(`${BASE}/state.json${FOLLOW ? "?v=" + v : ""}`, {cache: "no-store"});
+        const got = +(r.headers.get("X-Version") || 0);
+        if (!FOLLOW || (r.status !== 200 && r.status !== 204)) await new Promise((ok) => setTimeout(ok, 2000));
+        if (r.status === 200 && !(got && got === v)) {
           const s = await r.json();
           v = +(r.headers.get("X-Version") || s.version || 0);
           state = merge(JSON.parse(JSON.stringify(DEFAULT_STATE)), s);
@@ -1880,15 +1933,15 @@
   }
 
   window.LTH_STREAM = {
-    setState(s) { state = merge(state, s); build(); },
     replace(s) {  // full state from an editor (keys may have been removed)
       state = merge(JSON.parse(JSON.stringify(DEFAULT_STATE)), JSON.parse(JSON.stringify(s || {})));
-      built = ""; build(); drawSelection();
+      build(); drawSelection();
     },
+    pause(on) { if (paused !== !!on) { paused = !!on; loop(); } },  // the Studio's hidden editor page
     setScene(s, animate) { goScene(s, !!animate); },
     get scene() { return scene; },
     get state() { return state; },
-    setEdit(on) { editing = !!on; built = ""; build(); if (!on) select(null); else drawSelection(); },
+    setEdit(on) { editing = !!on; build(); if (!on) select(null); else drawSelection(); },
     select(id) { select(id); },
     get selected() { return selId; },
     set hook(fn) { hook = fn; },
@@ -1896,7 +1949,6 @@
       return elementsFor(scene).map((id) => {
         const d = (DEF[scene] || {})[id];
         const hidden = id === "cam" ? !camRect() : id === "game" ? !gameRect() : id === "chat" ? isHidden("chat", true)
-          : id === "alerts" ? !slWidget((state.streamlabs || {}).alert_url, "alert-box") || isHidden("alerts", false)
           : id === "bar" ? isHidden("bar", false) || !(state.bar || {}).show : isHidden(id, d && d[3]);
         const wi = wItem(id);
         return {id, name: elName(id), hidden: wi ? isHidden(id, false) : hidden, custom: !EL_NAMES[id], overlay: wi ? wi.w : ""};
@@ -1910,6 +1962,6 @@
     get cameraError() { return camErr; },
   };
   build();
-  requestAnimationFrame(frame);
+  loop();
   if (!DEMO && !window.LTH_STATE) { poll(); pollLive(); }
 })();

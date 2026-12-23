@@ -1,6 +1,6 @@
 # LTH Overlays — produkto ir darbų planas (handoff)
 
-Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.9** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
+Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.9.0** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
 
 ---
 
@@ -27,6 +27,27 @@ Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.8.9** · Toliau: Windows pati
    - Antivirusams draugiškai: jokio PyInstaller one-file, UPX, klaviatūros hook'ų, admin teisių ar kodo atsisiuntimo.
 
 ---
+
+## v0.9.0 — Šymkos sąrašas, viso kodo ir saugumo peržiūra (2026-12-24)
+- OBS: `ObsConnection.fit_game` - žaidimo transformacija siunčiama tik per setup, pirmą kartą sužinojus dydį ir jam ar
+  drobei pasikeitus (`obs_ws.game_fit` = [w, h, drobės w, h]); 0x0 (išjungtas šaltinis) = žinomas dydis. Kitos
+  transformacijos ir enable - tik pasikeitus. `game_frame: "screen"` -> „LTH Screen“ (monitor_capture, pagrindinis
+  monitorius pagal „@ 0,0“) Not in game / BRB rėme.
+- Stream būsena: `goal`, `quality` (full/light/still), `game_frame`. `config.stream_live` - kas lieka tarp stream'ų.
+  `goal.raised` iš Studio priimamas tik su nauju `raised_edit` (kad sena kopija nenutrintų aukos).
+- Žiūrovai: Twitch (decapi) + YouTube (`updated_metadata`, chat gija kas 30 s), `viewers_by`.
+- engine.js: `render(parts)` - atnaujinami tik pasikeitę elementai, iframe niekada neperkeliamas (persikrautų);
+  vienas rAF ciklas, `pause()`, Live be kameros nieko nepiešia; ilgai laukia (long-poll) tik /stream/program.
+- /w/<valdiklis>?fit=1: mastelis pagal didžiausią matytą dydį (`X-Rev` - iš naujo), `&z` + `X-Zoom` - ryškus vaizdas;
+  valdiklis OBS'ui visada piešiamas loginiu dydžiu (ne Windows mastelio).
+- Vėliavos: SessionTime praktika -> lenktynės prasideda nuo 0 - `FlagsWidget._seen` išvalomas; `PenaltyFilter` -
+  juoda / DQ / meatball tik išbuvus 0.8 s. irsdk: perrašytas buferis kopijuojamas iš naujo.
+- Sesijos YAML: `clean_yaml` (dvigubas kodavimas su prarastais baitais, valdymo simboliai) prieš skaitymą.
+- Ratai žymimi `lap.saved / counted` (buvo id()). `lth_boot`: rollback tik jei failai jau judinti.
+- Saugumas: GET tik Host 127.0.0.1 / localhost, be CORS, CSP `script-src-attr 'none'`; engine.js viskas per esc();
+  share kodai be failų kelių, NaN, > 1 MB; `label()` - PlainText; .lthlap dydis tikrinamas prieš skaitant.
+- Pašalintas nenaudojamas kodas (senas OverviewPage, library_pages, NavButton, 4 nepasiekiami vairai ir kt.).
+- Nepatikrinta su tikru Windows / OBS / iRacing: monitor_capture sąrašas, YouTube skaičius, Studio CPU režimas.
 
 ## v0.8.9 — LTH Chat šaltinis, logotipas, slenkanti peržiūra (2026-12-22)
 - „LTH Chat“: Streamlabs Chat Box nuoroda - atskiras OBS browser source chat rėmelio vietoje (rodomas, kai scenoje

@@ -634,7 +634,7 @@ DEFAULT_WIDGETS = {w.name: defaults_for(w) for w in WIDGETS}
 
 # ---------------------------------------------------------------- kopijos
 # Bet kurį valdiklį galima nukopijuoti (pvz. dvi Flags plytelės skirtingose ekrano vietose).
-NOT_COPYABLE = {"chat", "cover", "perf", "connection"}
+NOT_COPYABLE = {"chat", "garage_cover", "perf", "connection"}
 
 
 def copy_name(base: str, n: int) -> str:

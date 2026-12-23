@@ -70,9 +70,9 @@ class ReplaySource:
         self.i = 0
         self.session = None
         if self.session_yaml:
-            from .irsdk import repair
+            from .irsdk import clean_yaml, repair
             from .sessioninfo import build_model, parse_yaml
-            self.session = build_model(repair(parse_yaml(self.session_yaml)))
+            self.session = build_model(repair(parse_yaml(clean_yaml(self.session_yaml))))
 
     def frame(self, i: int) -> Frame:
         vals = {}
@@ -137,7 +137,7 @@ def analyze_updates(arrays: dict, session=None) -> dict:
     return out
 
 
-def engine_jitter(source: ReplaySource, max_cars_hint=None) -> dict:
+def engine_jitter(source: ReplaySource) -> dict:
     """Paleidžia variklį per įrašą ir matuoja gap'o šuolius tarp 0,1 s kadrų.
 
     Palygina su iRacing CarIdxF2Time (jei įrašytas).

@@ -1,13 +1,14 @@
 """Overview (Dashboard): sveikinimas, trasos kontūras, statistika iš išsaugotų sesijų."""
 from __future__ import annotations
 
+import html
 import json
 import math
 import os
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from lth_timing import telemetry as T
@@ -506,7 +507,7 @@ class OverviewPage(Page):
                     pl = sn.player
                     return pl.lap_pct if sn.connected and sn.on_track and pl is not None else None
                 self.glow.set_live(live)
-                self.track_cap.setText(f"<b style='color:{TH['text']}'>{snap.track_name or 'Current track'}</b>"
+                self.track_cap.setText(f"<b style='color:{TH['text']}'>{html.escape(snap.track_name or 'Current track')}</b>"
                                        f"&nbsp;&nbsp;·&nbsp;&nbsp;live")
             return
         pts = _track_points(last.get("track_key")) if last else None
@@ -533,7 +534,7 @@ class OverviewPage(Page):
             how = f"best lap {T.fmt(lap.lap_time)}"
         else:
             how = "last driven"
-        self.track_cap.setText(f"<b style='color:{TH['text']}'>{name}</b>&nbsp;&nbsp;·&nbsp;&nbsp;{how}")
+        self.track_cap.setText(f"<b style='color:{TH['text']}'>{html.escape(str(name))}</b>&nbsp;&nbsp;·&nbsp;&nbsp;{how}")
 
     def _hello(self):
         snap = self.ctx.engine.latest

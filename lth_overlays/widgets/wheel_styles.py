@@ -11,7 +11,6 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (QBrush, QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient,
                            QTransform)
 
-DEFAULT = "gt3"
 
 RED = QColor(226, 38, 44)
 BTN = [QColor(226, 38, 44), QColor(246, 190, 40), QColor(40, 120, 230), QColor(40, 190, 90), QColor(236, 236, 240)]
@@ -224,33 +223,6 @@ def _formula(q, r):
     _marker(q, 0, -h / 2 - r * 0.01, r * 0.08, r * 0.06)
 
 
-def _prototype(q, r):
-    """Atviras viršus (yoke): dvi rankenos su skersiniu, platus centras."""
-    path = QPainterPath()
-    path.addRoundedRect(QRectF(-r * 0.62, -r * 0.42, r * 1.24, r * 0.78), r * 0.14, r * 0.14)
-    for sx in (-1, 1):
-        h = QPainterPath()
-        h.addRoundedRect(QRectF(-r * 0.97 if sx < 0 else r * 0.62, -r * 0.62, r * 0.35, r * 1.18), r * 0.16, r * 0.16)
-        path = path.united(h)
-    _shadow(q, path, r)
-    q.setPen(_edge(r))
-    q.setBrush(_carbon(r, -r * 0.6, r * 0.6))
-    q.drawPath(path)
-    for sx in (-1, 1):
-        x0 = -r * 0.95 if sx < 0 else r * 0.66
-        grip = QPainterPath()
-        grip.addRoundedRect(QRectF(x0, -r * 0.58, r * 0.29, r * 1.10), r * 0.13, r * 0.13)
-        q.setBrush(_grip_brush(r, x0, x0 + r * 0.29))
-        q.drawPath(grip)
-    _leds(q, 0, -r * 0.335, r * 0.95, 13, r * 0.026)
-    _display(q, QRectF(-r * 0.36, -r * 0.26, r * 0.72, r * 0.42), r)
-    for i, (x, y) in enumerate(((-0.50, -0.18), (-0.50, 0.06), (0.50, -0.18), (0.50, 0.06))):
-        _button(q, x * r, y * r, r * 0.055, BTN[i])
-    for x in (-0.22, 0.22):
-        _rotary(q, x * r, r * 0.26, r * 0.065)
-    _marker(q, 0, -r * 0.44, r * 0.08, r * 0.07)
-
-
 def _spokes(q, r, hub_r, width, angles, color=(52, 54, 60)):
     q.setPen(QPen(QColor(0, 0, 0, 200), width + max(1.5, r * 0.025), Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
     for a in angles:
@@ -274,44 +246,7 @@ def _round(q, r):
     _marker(q, 0, -r * 0.94, r * 0.08, r * 0.16)
 
 
-def _rally(q, r):
-    rim = _circle(r * 0.86)
-    _shadow(q, rim, r)
-    _spokes(q, r, r * 0.30, r * 0.13, (100, 260, 180), color=(150, 152, 158))
-    # „dish“: gilus - stipinai su skylutėmis
-    for a in (100, 260):
-        x, y = math.sin(math.radians(a)) * r * 0.55, -math.cos(math.radians(a)) * r * 0.55
-        q.setPen(Qt.PenStyle.NoPen)
-        q.setBrush(QColor(20, 20, 24))
-        q.drawEllipse(QPointF(x, y), r * 0.035, r * 0.035)
-    _rim(q, rim, r * 0.17, r, colors=((70, 70, 76), (44, 44, 50), (28, 28, 32)))
-    q.setPen(QPen(QColor(250, 200, 30), r * 0.17, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
-    q.drawArc(QRectF(-r * 0.86, -r * 0.86, r * 1.72, r * 1.72), 84 * 16, 12 * 16)
-
-
-def _drift(q, r):
-    rim = _circle(r * 0.86)
-    _shadow(q, rim, r)
-    _spokes(q, r, r * 0.26, r * 0.15, (90, 270, 180), color=(120, 122, 128))
-    _rim(q, rim, r * 0.19, r, colors=((52, 50, 52), (34, 32, 34), (22, 21, 23)))
-    q.setPen(QPen(QColor(235, 40, 45, 200), max(0.8, r * 0.012), Qt.PenStyle.DashLine))
-    q.drawEllipse(QPointF(0, 0), r * 0.86 + r * 0.06, r * 0.86 + r * 0.06)
-    q.drawEllipse(QPointF(0, 0), r * 0.86 - r * 0.06, r * 0.86 - r * 0.06)
-    _marker(q, 0, -r * 0.96, r * 0.10, r * 0.20)
-
-
-def _classic(q, r):
-    rim = _circle(r * 0.86)
-    _shadow(q, rim, r)
-    _spokes(q, r, r * 0.28, r * 0.07, (60, 300, 180, 120, 240, 0), color=(200, 202, 206))
-    _rim(q, rim, r * 0.13, r, colors=((150, 96, 52), (112, 66, 34), (78, 44, 22)))
-    q.setPen(QPen(QColor(255, 255, 255, 40), max(0.6, r * 0.01)))
-    for k in (-0.03, 0.03):
-        q.drawEllipse(QPointF(0, 0), r * (0.86 + k), r * (0.86 + k))
-
-
-PAINTERS = {"gt3": _gt3, "gt3_round": _gt3_round, "formula": _formula, "prototype": _prototype, "round": _round,
-            "rally": _rally, "drift": _drift, "classic": _classic}
+PAINTERS = {"gt3": _gt3, "gt3_round": _gt3_round, "formula": _formula, "round": _round}
 
 
 def paint(q: QPainter, style: str, r: float):

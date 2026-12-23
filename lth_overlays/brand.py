@@ -10,9 +10,7 @@ BRAND_DIR = os.path.join(os.path.dirname(__file__), "data", "brand")
 LOGO_PATH = os.path.join(BRAND_DIR, "lth-logo.png")
 
 # Spalvos iš logotipo gradiento
-GOLD_LIGHT = "#FBD069"
 GOLD = "#ECBE58"
-GOLD_DARK = "#D1A03A"
 
 _logo = None
 _icon = None

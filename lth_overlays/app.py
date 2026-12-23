@@ -20,8 +20,8 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import QAbstractNativeEventFilter, QObject, QPoint, QRect, Qt, QTimer
-from PySide6.QtGui import QAction, QColor, QFont, QGuiApplication, QIcon, QImage, QLinearGradient, QPainter, QPixmap
+from PySide6.QtCore import QAbstractNativeEventFilter, QObject, QRect, Qt, QTimer
+from PySide6.QtGui import QAction, QColor, QFont, QGuiApplication, QIcon, QImage, QLinearGradient, QPainter
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
 from lth_timing import VERSION
@@ -38,8 +38,6 @@ HOTKEY_RAIN = 0x4C56
 HOTKEY_PROFILE = 0x4C57
 HOTKEY_WIDGET0 = 0x4D00  # + valdiklio indeksas registre
 
-# Valdiklio atnaujinimo dažnis: kas kiek UI „tikų“ (1 tikas = 0,1 s) - iš registro
-RATES = {w.name: w.rate for w in WIDGETS}
 
 
 # ----------------------------------------------------------------------
@@ -137,9 +135,7 @@ class EngineThread(threading.Thread):
             dt = (time.perf_counter() - t0) * 1e6
             self.update_us = self.update_us * 0.98 + dt * 0.02
             now = time.monotonic()
-            active = True
-            period = 0.1 if active else 1.0  # garaže / meniu - 1 Hz
-            if now - last_snap < period:
+            if now - last_snap < 0.1:
                 continue
             last_snap = now
             snap = eng.snapshot()
@@ -319,13 +315,6 @@ class OverlayApp(QObject):
         """Pagrindinis monitorius."""
         return self.screens()[0][1]
 
-    def screen_for(self, x: int, y: int) -> QRect | None:
-        """Monitorius, kuriame yra taškas (arba None - pvz. atjungtas monitorius)."""
-        for _, r in self.screens():
-            if r.contains(int(x), int(y)):
-                return r
-        return None
-
     def screen_for_rect(self, r: QRect) -> QRect | None:
         """Monitorius, kuriame yra didžiausia lango dalis (None - nė viename)."""
         best, area = None, 0
@@ -365,6 +354,7 @@ class OverlayApp(QObject):
         ow = self.obs._inst.get(name)
         if ow is not None:
             ow.apply_settings()
+        self.obs.rev += 1  # stream langelis dydį matuoja iš naujo
         self.save_config_soon()
         self._update_inputs_flag()
         self._refresh_visibility(force=True)
@@ -381,10 +371,9 @@ class OverlayApp(QObject):
         self._refresh_visibility(force=True)
         self._sync_tray()
 
-    theme_changed = all_widgets_changed
-
     def geometry_changed(self, name):
         """Valdiklis nutemptas / pakeistas dydis ekrane - Control Center atnaujina formą."""
+        self.obs.rev += 1
         if self.control is not None:
             self.control.geometry_changed(name)
 
@@ -420,6 +409,9 @@ class OverlayApp(QObject):
         ow = self.obs._inst.pop(name, None) if hasattr(self.obs, "_inst") else None
         if ow is not None:
             ow.deleteLater()
+        act = getattr(self, "_widget_actions", {}).pop(name, None)  # tray meniu eilutė
+        if act is not None:
+            act.deleteLater()
         remove_copy(name)
         self.config.data["copies"] = [c for c in self.config.data.get("copies", []) if c.get("name") != name]
         for p in self.config.data["profiles"].values():
@@ -455,9 +447,12 @@ class OverlayApp(QObject):
         self.engine.inputs_wanted = any(
             spec.needs_inputs and self.config.widget(spec.name).get("visible") for spec in WIDGETS)
 
+    def _watch_screen(self, screen):
+        """Pakeista to paties monitoriaus rezoliucija - screenAdded / Removed tada neateina."""
+        screen.geometryChanged.connect(lambda *_: QTimer.singleShot(800, self._screens_changed))
+
     # ---- paleidimas ----
     def start(self, tray=True):
-        win32.lower_priority()
         self.engine.start()
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.TimerType.CoarseTimer)
@@ -476,6 +471,9 @@ class OverlayApp(QObject):
         gapp = QGuiApplication.instance()
         gapp.screenAdded.connect(lambda *_: QTimer.singleShot(800, self._screens_changed))
         gapp.screenRemoved.connect(lambda *_: QTimer.singleShot(800, self._screens_changed))
+        gapp.screenAdded.connect(self._watch_screen)
+        for s in gapp.screens():
+            self._watch_screen(s)
         self._filter = HotkeyFilter({HOTKEY_EDIT: self.toggle_edit, HOTKEY_HIDE: self.toggle_hide_all,
                                      HOTKEY_RAIN: self.next_rain_tip,
                                      win32.SHOW_REQUEST: self._show_request,
@@ -607,7 +605,7 @@ class OverlayApp(QObject):
             self._spike_check(cpu)
             self.perf_hist.append((cpu, ram, self.engine.fps))
             del self.perf_hist[:-120]
-            if self.control is not None and self.control.isVisible():
+            if self.control is not None and self.control.isVisible() and not self.control.isMinimized():
                 self.control.tick(snap)
         pl = snap.player
         # stovi garaže / boksuose / po finišo: greiti valdikliai (Inputs, žemėlapis) sulėtinami
@@ -642,7 +640,8 @@ class OverlayApp(QObject):
         for name, w in self.widgets.items():
             if not w.isVisible():
                 continue
-            if self._tick % RATES.get(name, 1) == 0:
+            spec = BY_NAME.get(name)  # kas kiek UI „tikų“ (0,1 s) - iš registro (ir kopijoms)
+            if self._tick % (spec.rate if spec is not None else 1) == 0:
                 w.push(snap)
 
     def _spike_check(self, cpu: float):
@@ -675,6 +674,8 @@ class OverlayApp(QObject):
             pass
 
     def _auto_profile(self, snap):
+        if not snap.track_key:  # sesijos aprašas dar neperskaitytas - tipas dar tik spėjamas
+            return
         cfg = self.config.data
         changed = False
         if cfg.get("auto_profile") and snap.session_type in cfg["profiles"] and snap.session_type != self.config.profile_key:
@@ -687,8 +688,11 @@ class OverlayApp(QObject):
         if changed:
             for w in self.widgets.values():
                 w.apply_settings()
+            self.obs.all_widgets_changed()
             self._update_inputs_flag()
             self._sync_tray()
+            if self.control is not None:  # atidaryta forma rodytų (ir išsaugotų) senojo profilio reikšmes
+                self.control.profile_changed()
 
     def _apply_class_colors(self, snap):
         """Vartotojo klasių spalvos (Appearance) - pagal klasės pavadinimą."""
@@ -873,13 +877,11 @@ class OverlayApp(QObject):
 
     def _first_run_autostart(self):
         """Pirmą kartą paleidus - įsijungia automatinis paleidimas (galima išjungti meniu)."""
-        d = self.config.data
         exe = self._launcher_exe()
         win32.migrate_autostart(exe)  # senas .vbs Startup aplanke -> registro Run įrašas
         fix_autostart(exe)
         # v0.6.1: įrašas į Windows paleidimą daromas tik vartotojui sutikus (tutorialo paskutinis žingsnis
         # arba General). Tylus „persistence“ pirmo paleidimo metu - viena iš antivirusų euristikų.
-        return
 
     def save_preview(self):
         """Išsaugo visų valdiklių vaizdą (demo duomenys) į %APPDATA%\\LTH Overlays\\preview.png."""
@@ -907,7 +909,6 @@ class OverlayApp(QObject):
         if self.control is not None:
             self.control.profile_changed()
 
-    _set_profile = set_profile
 
 
 class _BgWorker:
@@ -1175,6 +1176,7 @@ def main(argv=None):
 
     _install_excepthook()
     config = Config(args.config)
+    webview.set_gpu((config.data.get("stream_ui") or {}).get("gpu") is not False)
     if args.demo:
         from .sources import DemoSource
         make_source = DemoSource

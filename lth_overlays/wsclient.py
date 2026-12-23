@@ -172,9 +172,6 @@ class WebSocket:
     def send_text(self, text: str):
         self._send(OP_TEXT, text.encode("utf-8"))
 
-    def send_binary(self, data: bytes):
-        self._send(OP_BINARY, data)
-
     def ping(self, data: bytes = b""):
         self._send(OP_PING, data)
 

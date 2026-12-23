@@ -21,8 +21,9 @@ class FlagsWidget(PanelWidget):
     MIN_WIDTH = 160
     # (fonas, tekstas) - None = paletės spalva
     from ..flags import RACE_FLAG_STYLE as STYLE  # (fonas, tekstas)
-    # vėliavos, kurios trumpos (mirksi) - jas laikome bent `hold` sekundžių
-    SHORT = {"blue", "yellow", "yellow_waving", "debris", "black", "repair"}
+    # vėliavos, kurios trumpos (mirksi) - jas laikome bent `hold` sekundžių. Juoda / meatball / DQ - ne: jos
+    # rodomos tiksliai tiek, kiek galioja (trumpus blyksnius išvalo lth_timing.player.PenaltyFilter)
+    SHORT = {"blue", "yellow", "yellow_waving", "debris"}
 
     def __init__(self, ctx):
         self._seen = {}  # key -> (pirmą kartą, paskutinį kartą, tekstas)
@@ -48,13 +49,15 @@ class FlagsWidget(PanelWidget):
         if not self.cfg.get("show_green"):  # žalia / „one to green“ / formuotė - tik įjungus
             for k in ("green", "one_to_green", "formation"):
                 active.pop(k, None)
+        # sesijos laikas prasidėjo iš naujo (praktika -> lenktynės, replay): senos vėliavos nebegalioja
+        self._seen = {k: v for k, v in self._seen.items() if v[1] <= t}
         for k, txt in active.items():
             first = self._seen.get(k, (t, t, txt))[0]
             self._seen[k] = (first, t, txt)
         show = None
         for k, (first, last, txt) in sorted(self._seen.items(), key=lambda kv: self._rank(kv[0])):
             on = k in active or (k in self.SHORT and t - last < hold)
-            if not on:
+            if not on or not self._allowed(k):  # filtruota kopija (pvz. tik mėlyna) nerodo tuščio langelio
                 continue
             if k == "green" and (not self.cfg.get("show_green") or t - first > hold):
                 continue
@@ -114,8 +117,6 @@ class FlagsWidget(PanelWidget):
 
     def paint_content(self, p: QPainter):
         view = self._view
-        if view is not None and not self._allowed(view[0]):
-            view = None
         if view is None:
             if not self.editing:
                 return

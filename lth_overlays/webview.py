@@ -37,6 +37,15 @@ def available() -> bool:
     return _available
 
 
+_gpu = True
+
+
+def set_gpu(on: bool):
+    """False - Studio piešia procesorius (Stream > Settings > Performance). Veikia tik iki pirmo vaizdo sukūrimo."""
+    global _gpu
+    _gpu = bool(on)
+
+
 def prepare_app():
     """Prieš kuriant QApplication: WebEngine reikalauja bendrų OpenGL kontekstų. Nieko nekainuoja, jei jo nėra."""
     if not available():
@@ -67,7 +76,10 @@ def _flags():
     """Chromium parametrai - tik kol WebEngine dar nepaleistas. Kalba - en-US (pakete tik en-US.pak)."""
     cur = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
     if "--lang=" not in cur:
-        os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (cur + " --lang=en-US").strip()
+        cur = (cur + " --lang=en-US").strip()
+    if not _gpu and "--disable-gpu" not in cur:
+        cur += " --disable-gpu --disable-gpu-compositing"
+    os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = cur
 
 
 _classes = None

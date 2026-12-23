@@ -15,7 +15,7 @@ from PySide6.QtGui import (QColor, QFont, QFontMetrics, QKeySequence, QPainter, 
 from PySide6.QtWidgets import (QAbstractButton, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout, QScrollArea,
                                QSizePolicy, QSplitter, QStackedLayout, QTextBrowser, QVBoxLayout, QWidget)
 
-from .. import webview
+from .. import obslaunch, webview
 from ..obs import STREAM_SCENES, STREAM_TITLES
 from .components import Badge, Pill, Segmented, Toggle, button, label
 from .style import T, icon_pixmap, qcolor, qss, ui_font
@@ -35,7 +35,7 @@ EVENT_STYLE = {  # tipas -> (ikona, spalva, pavadinimas)
     "resub": ("star", "#B18CFF", "Resub"),
 }
 NOTE_PREVIEW = "Preview uses about 150 MB of memory and some GPU."
-EMPTY_CHAT = "Set your Twitch or YouTube channel in Widgets > Stream chat."
+EMPTY_CHAT = "Set your Twitch or YouTube channel in Stream > Settings."
 EMPTY_EVENTS = "Add your Streamlabs socket token in Stream > Settings to see donations and follows here."
 
 
@@ -90,6 +90,13 @@ def _named(name: str, text: str) -> str:
     if not text or name.lower() in text.lower():
         return text or name
     return f"{name}: {text[:1].lower()}{text[1:]}"
+
+
+def obs_status(ws) -> tuple:
+    """OBS ryšio ženkliukas: (tekstas, spalva)."""
+    if ws.connected:
+        return "OBS connected", "good"
+    return (_named("OBS", ws.state[0]), ws.state[1]) if ws.active() else ("OBS off", "faint")
 
 
 def chat_source(config_data: dict) -> tuple:
@@ -758,6 +765,11 @@ class StreamControl(QWidget):
         self.p_view = Pill("Viewers -", "faint")
         for p in (self.p_obs, self.p_live, self.p_rec, self.p_sl, self.p_view):
             st.addWidget(p)
+        self.b_obs = button("Start OBS", None, "play")
+        self.b_obs.clicked.connect(self._start_obs)
+        self.b_obs.setFixedHeight(28)
+        self.b_obs.setStyleSheet("padding: 0px 12px;")
+        st.addWidget(self.b_obs)
         self.p_live.hide()
         self.p_rec.hide()
         top_w = QWidget()
@@ -1002,6 +1014,20 @@ class StreamControl(QWidget):
         e.ignore()
         self.hide()
 
+    def _start_obs(self):
+        """OBS su kameros leidimu; kai exe nerandamas ar OBS jau veikia - klausia Stream puslapis."""
+        exe = obslaunch.find_obs(str(self.pkg.get("obs_exe", "") or ""))
+        try:
+            if exe and not obslaunch.obs_running():
+                obslaunch.start_obs(exe)
+                self.pkg.obs_camera_error = ""
+                return
+        except OSError:
+            pass
+        opener = getattr(self.ctx, "open_control_center", None)
+        if opener is not None:
+            opener("stream")
+
     # ---- sinchronizavimas ----
     def _pkg_changed(self, path):
         top = path.split(".")[0]
@@ -1039,13 +1065,8 @@ class StreamControl(QWidget):
             self.cd_state.setText(text)
 
     def _sync_status(self):
-        ws = self.pkg.obs
-        if ws.connected:
-            self.p_obs.set("OBS connected", "good")
-        elif ws.active():
-            self.p_obs.set(_named("OBS", ws.state[0]), ws.state[1])
-        else:
-            self.p_obs.set("OBS off", "faint")
+        self.p_obs.set(*obs_status(self.pkg.obs))
+        self.b_obs.setVisible(obslaunch.supported() and not self.pkg.obs.connected)
         text, color = self.pkg.sl_status
         self.p_sl.set("Streamlabs off" if text == "Off" else _named("Streamlabs", text), color)
         self._sync_obs_pills()

@@ -13,9 +13,12 @@ Intro / Outro - nė vieno vaizdo šaltinio.
 Puslapis pats seka sceną (intro / starting / live / brb / outro); sync_sources tik perdėlioja vaizdo šaltinius
 ir kamerą pagal dabartinę sceną (sutraukiama: ne dažniau kaip kas 150 ms). Žmogaus šaltinių nelietė.
 Žaidimo vaizdas, platesnis už 16:9 (trys monitoriai, 21:9, 32:9), apkarpomas iš šonų - matosi centras per visą
-ekraną. Kol prisijungta, kas CHECK_S tikrinama: ar pasikeitė žaidimo vaizdo dydis (pagautas tik paleidus žaidimą)
-ir ar „LTH Graphics“ vis dar viršuje (jei ne - pataisoma). Siunčiama tik tai, kas pasikeitė.
-Senas „LTH Screen“ (monitor capture) neištrinamas - setup_stream jį išjungia, sync_sources nebeįjungia
+ekraną. Tai daroma VIENĄ kartą: kai pirmą kartą sužinomas žaidimo dydis ir vėliau tik jam ar OBS drobei pasikeitus
+(fit_game; dydis įsimenamas ir tarp paleidimų). Įjungiant Live vaizdas nebeperstatomas, o ranka OBS'e pakeistas
+dydis lieka. OBS išjungto šaltinio dydį rodo 0x0, todėl 0x0 niekada nereiškia „nebekarpyti“.
+Kol prisijungta, kas CHECK_S tikrinama: ar pasikeitė žaidimo dydis ir ar „LTH Graphics“ vis dar viršuje.
+„LTH Screen“ (monitor capture): Not in game / BRB rėme vietoj iRacing UI, jei būsenoje game_frame == "screen"
+(sukuriamas tada, kai pasirenkama). Kitaip setup_stream jį išjungia (neištrina), sync_sources nebeįjungia
 (nebent naujų šaltinių scenoje dar nėra - tada jis valdomas kaip anksčiau).
 """
 from __future__ import annotations
@@ -26,6 +29,7 @@ import hashlib
 import itertools
 import json
 import queue
+import re
 import sys
 import threading
 import time
@@ -38,7 +42,7 @@ from . import wsclient
 DEFAULT_PORT = 4455
 SCENES = ("intro", "starting", "live", "brb", "outro")
 STREAM_SCENE = "LTH Stream"
-SCREEN = "LTH Screen"  # senas (iki 2026-12) vienas ekrano šaltinis - tik migracijai
+SCREEN = "LTH Screen"  # visas monitorius: Not in game / BRB, jei pasirinkta; seniau (iki 2026-12) - viskam
 UI = "LTH iRacing UI"  # iRacing UI programos langas: Starting soon / BRB
 GAME = "LTH Game"  # simuliatorius: Live
 CAPTURES = (UI, GAME)
@@ -51,6 +55,8 @@ CANVAS = (1920, 1080)
 DEFAULT_GAME = (560, 300, 800, 450)
 SYNC_GAP_S = 0.15
 CHECK_S = 2.0  # kas kiek prisijungus tikrinama žaidimo vaizdo dydis ir sluoksnių tvarka
+FIRST_FIT_S = 0.3  # kol žaidimo dydis dar niekada nežinotas - tikrinama dažniau, kad iškart būtų geras
+STABLE_CHECKS = 2  # naujas dydis turi pasikartoti tiek kartų (paleidžiant žaidimą langas trumpam būna mažas)
 WIDE_TOLERANCE = 1.01  # šaltinis iki 1 % platesnis už rėmą dar nepjaunamas
 
 # OBS lango atpažinimas (pavadinimas, klasė, exe). Abu šaltiniai ieško pagal exe (priority 2),
@@ -75,6 +81,19 @@ def capture_settings() -> dict:
         GAME: ("game_capture", {"capture_mode": "window", "window": obs_window(*GAME_WINDOW),
                                 "priority": PRIORITY_EXE, "capture_cursor": False}),
     }
+
+
+def screen_frame(state: dict) -> bool:
+    """Ar Not in game / BRB rėme rodomas visas monitorius (kitaip - iRacing UI langas)."""
+    return (state or {}).get("game_frame") == "screen"
+
+
+def main_monitor(items) -> str:
+    """Pagrindinis monitorius iš OBS „monitor_id“ sąrašo: [{itemName: "Dell: 2560x1440 @ 0,0 (Primary Monitor)",
+    itemValue}]. Pagrindinis Windows monitorius visada prasideda taške 0,0 (žodis „Primary“ - išverstas)."""
+    ok = [(str(i.get("itemName") or ""), str(i.get("itemValue") or "")) for i in items or []]
+    ok = [(n, v) for n, v in ok if v and v != "DUMMY"]
+    return next((v for n, v in ok if re.search(r"@ 0,0(?!\d)", n)), ok[0][1] if ok else "")
 
 
 def auth_string(password: str, salt: str, challenge: str) -> str:
@@ -120,7 +139,8 @@ def _rect(v):
 def source_plan(layout: dict, state: dict) -> dict:
     """Vaizdo šaltinių ir kameros vieta dabartinei scenai (taip pat kaip engine.js gameRect / camRect).
     -> {UI | GAME | SCREEN | CAMERA: (stačiakampis | None, įjungtas)}
-    UI - Starting soon / BRB žaidimo rėme; GAME - Live per visą ekraną; SCREEN (senas) - abu atvejai."""
+    UI - Not in game / BRB žaidimo rėme; GAME - Live per visą ekraną; SCREEN - rėme vietoj UI, jei pasirinkta,
+    kitaip (senas, nemigruotas) - abu atvejai."""
     scene = state.get("scene")
     if scene not in SCENES:
         scene = "starting"
@@ -135,6 +155,8 @@ def source_plan(layout: dict, state: dict) -> dict:
         r = _rect(g.get("rect")) or game_rect(layout, scene) or DEFAULT_GAME
         ui = (tuple(r), not g.get("hidden"))
     screen = game if scene == "live" else ui
+    if screen_frame(state):
+        screen, ui = ui, (ui[0], False)
     cam = state.get("camera") if isinstance(state.get("camera"), dict) else {}
     o = over.get("cam") if isinstance(over.get("cam"), dict) else {}
     if o.get("hidden") is not None:
@@ -276,11 +298,14 @@ def full_transform(canvas_out) -> dict:
 class ObsConnection:
     """Vienas prisijungęs seansas. Metodai blokuoja - kviesti tik darbo gijoje."""
 
-    def __init__(self, host: str, port: int, password: str = "", timeout: float = 5.0):
+    def __init__(self, host: str, port: int, password: str = "", timeout: float = 5.0, game_fit=None):
         self.ws = wsclient.connect(f"ws://{host}:{int(port)}", timeout=timeout)
         self.timeout = timeout
         self._ids = itertools.count(1)
         self.sent = {}  # sceneItemId -> paskutinė mūsų nusiųsta transformacija (check_sources nekartoja)
+        self.game_fit = tuple(game_fit) if game_fit else None  # (žaidimo w, h, drobės w, h), kuriems jau pritaikyta
+        self.new_size = (None, 0)  # (naujas žaidimo dydis, kiek kartų iš eilės matytas)
+        self.screen_failed = False  # „LTH Screen“ sukurti nepavyko (nebebandom)
         self.alerts_url = None  # paskutinė „LTH Alerts“ nuoroda, kurią nusiuntėm į OBS
         self.alerts_failed = None  # nuoroda, su kuria „LTH Alerts“ sukurti nepavyko (nebebandom)
         self.chat_url = None  # paskutinė „LTH Chat“ nuoroda, kurią nusiuntėm į OBS
@@ -371,10 +396,59 @@ class ObsConnection:
         except (TypeError, ValueError):
             return (0, 0)
 
-    def item_transform(self, scene: str, name: str, iid, rect, canvas_in, canvas_out) -> dict:
-        if name == GAME:
-            return capture_transform(rect, canvas_in, canvas_out, self.source_size(scene, iid))
-        return rect_transform(rect, canvas_in, canvas_out)
+    def fit_game(self, scene: str, iid, rect, canvas_in, canvas_out, force: bool = False, sure: bool = False) -> int:
+        """Žaidimo vaizdo vieta ir apkarpymas - tik kai reikia: force (Set up in OBS), pirmą kartą sužinojus dydį,
+        jam ar drobei pasikeitus. Kitais atvejais neliečiama (nei įjungus Live, nei žmogui pakeitus ranka).
+        sure - naujo dydžio nelaukti pasikartojant. -> 1, jei pakeista."""
+        size = self.source_size(scene, iid)
+        known = self.game_fit[:2] if self.game_fit else None
+        if size[0] <= 0 or size[1] <= 0:  # išjungtas ar nepagautas: OBS dydžio nerodo - lieka žinomas
+            size = known
+        if size is None:
+            if force:
+                self.set_transform(scene, iid, capture_transform(rect, canvas_in, canvas_out))
+            return int(force)
+        fit = (*size, *canvas_out)
+        if fit == self.game_fit and not force:
+            self.new_size = (None, 0)
+            return 0
+        if known is not None and size != known and not force and not sure:
+            seen = self.new_size[1] + 1 if self.new_size[0] == size else 1
+            self.new_size = (size, seen)
+            if seen < STABLE_CHECKS:
+                return 0
+        self.new_size = (None, 0)
+        tr = capture_transform(rect, canvas_in, canvas_out, size)
+        old = known and capture_transform(rect, canvas_in, self.game_fit[2:], known)
+        self.game_fit = fit
+        if not force and tr in (old, self.sent.get(iid)):  # tas pats apkarpymas (pvz. 1080p -> 1440p)
+            return 0
+        self.set_transform(scene, iid, tr)
+        return 1
+
+    def move_item(self, scene: str, iid, tr: dict) -> int:
+        """Transformacija, tik jei kitokia nei paskutinė mūsų siųsta. -> 1, jei siųsta."""
+        if self.sent.get(iid) == tr:
+            return 0
+        self.set_transform(scene, iid, tr)
+        return 1
+
+    def enable_item(self, scene: str, item: dict, on: bool) -> int:
+        """Šaltinis įjungiamas / išjungiamas, tik jei OBS'e dabar kitaip. -> 1, jei siųsta."""
+        if bool(item.get("sceneItemEnabled", True)) == bool(on):
+            return 0
+        self.request("SetSceneItemEnabled", {"sceneName": scene, "sceneItemId": item.get("sceneItemId"),
+                                             "sceneItemEnabled": bool(on)})
+        return 1
+
+    def pick_monitor(self):
+        """Ką tik sukurtam „LTH Screen“ - pagrindinis monitorius (OBS numatytai nerodo jokio)."""
+        r = self.request("GetInputPropertiesListPropertyItems", {"inputName": SCREEN, "propertyName": "monitor_id"},
+                         check=False)
+        mid = main_monitor(r.get("propertyItems"))
+        if mid:
+            self.request("SetInputSettings", {"inputName": SCREEN, "inputSettings": {"monitor_id": mid},
+                                              "overlay": True}, check=False)
 
     def set_transform(self, scene: str, iid, tr: dict):
         self.request("SetSceneItemTransform", {"sceneName": scene, "sceneItemId": iid, "sceneItemTransform": tr})
@@ -395,14 +469,11 @@ class ObsConnection:
         except ObsError:
             return 0
         n = self.fix_order(STREAM_SCENE, listed)
-        game = next((it.get("sceneItemId") for it in listed if it.get("sourceName") == GAME), None)
+        game = next((it for it in listed if it.get("sourceName") == GAME), None)
         rect = source_plan(layout, state)[GAME][0]
-        if game is not None and rect is not None:
-            canvas_in = tuple((layout.get("canvas") or CANVAS)[:2])
-            tr = self.item_transform(STREAM_SCENE, GAME, game, rect, canvas_in, self.canvas())
-            if self.sent.get(game) != tr:
-                self.set_transform(STREAM_SCENE, game, tr)
-                n += 1
+        if game is not None and rect is not None and game.get("sceneItemEnabled", True):
+            n += self.fit_game(STREAM_SCENE, game.get("sceneItemId"), rect,
+                               tuple((layout.get("canvas") or CANVAS)[:2]), self.canvas())
         return n
 
     # ---- scenos paruošimas ----
@@ -436,8 +507,15 @@ class ObsConnection:
                 plan.append((name, kind, settings, rect_transform(rect or full, canvas_in, canvas_out), on))
             else:
                 report["notes"].append(f"Add {how[name]} named \"{name}\".")
+        if screen_frame(state):
+            rect, on = where[SCREEN]
+            if windows or SCREEN in inputs:
+                plan.insert(0, (SCREEN, "monitor_capture", {"capture_cursor": True},
+                                rect_transform(rect or full, canvas_in, canvas_out), on))
+            else:
+                report["notes"].append(f"Add a screen capture named \"{SCREEN}\".")
         old = next((it for it in listed if it.get("sourceName") == SCREEN), None)
-        if old is not None and any(p[0] in CAPTURES for p in plan):  # migracija: senas ekranas lieka, bet išjungtas
+        if old is not None and not screen_frame(state) and any(p[0] in CAPTURES for p in plan):  # migracija: senas ekranas lieka, bet išjungtas
             if old.get("sceneItemEnabled", True):
                 report["notes"].append(f"Turned off the old \"{SCREEN}\".")
             self.request("SetSceneItemEnabled", {"sceneName": sname, "sceneItemId": old.get("sceneItemId"),
@@ -498,20 +576,23 @@ class ObsConnection:
                 ids[name] = r.get("sceneItemId")
                 inputs.add(name)
                 report["created"].append(name)
+                if name == SCREEN:
+                    self.pick_monitor()
             if name == ALERTS:
                 self.alerts_url = settings["url"]
             if name == CHAT:
                 self.chat_url = settings["url"]
                 self.chat_size = (settings["width"], settings["height"])
             if name == GAME:  # platus vaizdas (trys monitoriai, 21:9, 32:9) - tik centras
-                tr = with_crop(tr, self.source_size(sname, ids[name]))
-            self.set_transform(sname, ids[name], tr)
+                self.fit_game(sname, ids[name], full, canvas_in, canvas_out, force=True)
+            else:
+                self.set_transform(sname, ids[name], tr)
         # tvarka: vaizdo šaltiniai apačioje (UI, po juo žaidimas), kamera virš žmogaus šaltinių, grafika - viršuje.
         # CreateInput deda naują šaltinį į viršų, todėl tvarka nustatoma po visų kūrimų ir dar patikrinama.
         n = len(self.request("GetSceneItemList", {"sceneName": sname}).get("sceneItems", []))
         for name, *_ in plan:
             self.request("SetSceneItemIndex", {"sceneName": sname, "sceneItemId": ids[name],
-                                               "sceneItemIndex": 0 if name in CAPTURES else n - 1})
+                                               "sceneItemIndex": 0 if name in (SCREEN, *CAPTURES) else n - 1})
         self.fix_order(sname, self.request("GetSceneItemList", {"sceneName": sname}).get("sceneItems", []))
         self.request("SetCurrentProgramScene", {"sceneName": sname})
         return report
@@ -616,15 +697,27 @@ class ObsConnection:
             self.request("SetInputSettings", {"inputName": CHAT, "inputSettings": upd, "overlay": True})
             self.chat_url, self.chat_size = url, size
             n += 1
-        tr = rect_transform(rect, canvas_in, self.canvas())
-        if self.sent.get(iid) != tr:
-            self.set_transform(STREAM_SCENE, iid, tr)
-            n += 1
-        if bool(it.get("sceneItemEnabled", True)) != shown:
-            self.request("SetSceneItemEnabled", {"sceneName": STREAM_SCENE, "sceneItemId": iid,
-                                                 "sceneItemEnabled": shown})
-            n += 1
-        return n
+        n += self.move_item(STREAM_SCENE, iid, rect_transform(rect, canvas_in, self.canvas()))
+        return n + self.enable_item(STREAM_SCENE, it, shown)
+
+    def add_screen(self) -> bool:
+        """„LTH Screen“ įdedamas, kai pasirinkta rodyti monitorių, o scenoje jo dar nėra (po setup)."""
+        if self.screen_failed:
+            return False
+        try:
+            inputs = {i.get("inputName") for i in self.request("GetInputList").get("inputs", [])}
+            if SCREEN in inputs:
+                self.request("CreateSceneItem", {"sceneName": STREAM_SCENE, "sourceName": SCREEN,
+                                                 "sceneItemEnabled": False})
+            else:
+                self.request("CreateInput", {"sceneName": STREAM_SCENE, "inputName": SCREEN,
+                                             "inputKind": "monitor_capture", "sceneItemEnabled": False,
+                                             "inputSettings": {"capture_cursor": True}})
+                self.pick_monitor()
+            return True
+        except ObsError:  # pvz. ne Windows
+            self.screen_failed = True
+            return False
 
     def sync_sources(self, layout: dict, state: dict) -> int:
         """Vaizdo šaltiniai, kamera, „LTH Chat“ ir „LTH Alerts“ „LTH Stream“ scenoje pagal dabartinę sceną.
@@ -635,25 +728,28 @@ class ObsConnection:
             listed = self.request("GetSceneItemList", {"sceneName": STREAM_SCENE}).get("sceneItems", [])
         except ObsError:
             return 0  # scenos dar nėra
-        mine = [(it.get("sourceName"), it.get("sceneItemId")) for it in listed
-                if it.get("sourceName") in (UI, GAME, SCREEN, CAMERA)]
+        names = {it.get("sourceName") for it in listed}
+        if screen_frame(state) and SCREEN not in names and names & set(CAPTURES) and self.add_screen():
+            listed = self.request("GetSceneItemList", {"sceneName": STREAM_SCENE}).get("sceneItems", [])
+        mine = [it for it in listed if it.get("sourceName") in (UI, GAME, SCREEN, CAMERA)]
         self.fix_order(STREAM_SCENE, listed)  # alertai ir grafika - viršuje (tik jei kas nors juos uždengė)
-        alerts = self.sync_chat(listed, layout, state) + self.sync_alerts(listed, state)
+        n = self.sync_chat(listed, layout, state) + self.sync_alerts(listed, state)
         if not mine:
-            return alerts
+            return n
         canvas_out = self.canvas()
         canvas_in = tuple((layout.get("canvas") or CANVAS)[:2])
         where = source_plan(layout, state)
-        if any(name in CAPTURES for name, _ in mine):
-            where[SCREEN] = (None, False)  # migruota: senas ekranas lieka išjungtas
-        for name, iid in mine:
-            rect, on = where[name]
-            if rect is not None:
-                self.set_transform(STREAM_SCENE, iid,
-                                   self.item_transform(STREAM_SCENE, name, iid, rect, canvas_in, canvas_out))
-            self.request("SetSceneItemEnabled", {"sceneName": STREAM_SCENE, "sceneItemId": iid,
-                                                 "sceneItemEnabled": bool(on)})
-        return len(mine)
+        if names & set(CAPTURES) and not screen_frame(state):
+            where[SCREEN] = (None, False)  # nepasirinktas: ekranas lieka išjungtas
+        for it in mine:  # pirma vieta, tada įjungimas - eteryje nesimato persistatymo
+            rect, on = where[it.get("sourceName")]
+            iid = it.get("sceneItemId")
+            if rect is not None and it.get("sourceName") == GAME:
+                n += self.fit_game(STREAM_SCENE, iid, rect, canvas_in, canvas_out)
+            elif rect is not None:
+                n += self.move_item(STREAM_SCENE, iid, rect_transform(rect, canvas_in, canvas_out))
+            n += self.enable_item(STREAM_SCENE, it, on)
+        return n
 
 
 def setup_text(r: dict) -> str:
@@ -676,6 +772,7 @@ class ObsWs(QObject):
 
     status = Signal(str, str)
     setup_done = Signal(bool, str)
+    game_fitted = Signal(object)  # (žaidimo w, h, drobės w, h) - įsiminti kitam kartui
 
     RETRY_MAX = 20.0
 
@@ -692,6 +789,7 @@ class ObsWs(QObject):
         self._sync_data = None  # paskutinė (layout, state), dar nepritaikyta
         self._sync_last = 0.0
         self._check_data = None  # paskutinė pritaikyta (layout, state) - periodiniam patikrinimui
+        self.game_fit = None  # kuriam žaidimo dydžiui ir drobei vaizdas jau pritaikytas (iš nustatymų)
         self.sync_count = 0
         self.check_count = 0
         self.check_s = CHECK_S
@@ -730,6 +828,7 @@ class ObsWs(QObject):
 
         def job(c):
             r = c.setup_stream(base_url, layout, state, win)
+            self._keep_fit(c)
             with self._sync_lock:
                 if self._check_data is None:
                     self._check_data = data
@@ -767,6 +866,7 @@ class ObsWs(QObject):
             self._check_data = data
         try:
             conn.sync_sources(*data)
+            self._keep_fit(conn)
             self.sync_count += 1
         except ObsError:
             pass
@@ -781,10 +881,18 @@ class ObsWs(QObject):
         if data is not None:
             try:
                 conn.check_sources(*data)
+                self._keep_fit(conn)
                 self.check_count += 1
             except ObsError:
                 pass
+            if conn.game_fit is None and data[1].get("scene") == "live":
+                return now + min(self.check_s, FIRST_FIT_S)
         return now + self.check_s
+
+    def _keep_fit(self, conn):
+        if conn.game_fit != self.game_fit:
+            self.game_fit = conn.game_fit
+            self.game_fitted.emit(self.game_fit)
 
     def request(self, rtype: str, data: dict | None = None) -> Future:
         return self._submit(lambda c: c.request(rtype, data))
@@ -813,7 +921,7 @@ class ObsWs(QObject):
         while not stop.is_set():
             st("Connecting", "warn")
             try:
-                conn = ObsConnection(host, port, password)
+                conn = ObsConnection(host, port, password, game_fit=self.game_fit)
             except ObsError as e:
                 st(str(e), "bad")
                 self._drain(q, e)

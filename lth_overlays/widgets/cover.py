@@ -21,6 +21,15 @@ class GarageCoverWidget(OverlayWidget):
         self._view = None
         super().__init__(ctx)
 
+    def _place(self):
+        super()._place()
+        # iki 0.9.0 numatyta vieta buvo beveik už apatinio ekrano krašto - setup'as likdavo matomas
+        scr = self.ctx.screen_for_rect(self.geometry()) or self.ctx.screen_rect()
+        h = self.final_height()
+        if self.y() + h * 0.5 > scr.bottom() and h < scr.height():
+            self.cfg["y"] = scr.y() + (scr.height() - h) // 2
+            self.move(self.x(), self.cfg["y"])
+
     def wants_visible(self, snap) -> bool:
         if not super().wants_visible(snap):
             return False

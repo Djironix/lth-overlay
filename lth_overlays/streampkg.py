@@ -32,6 +32,9 @@ DEFAULT_LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", 
 PLACEHOLDER_LOGO = os.path.join(DATA_DIR, "placeholder-logo.png")
 
 SCENES = ("intro", "starting", "live", "brb", "outro")
+OBS_KEYS = ("scene", "camera", "layout", "streamlabs", "game_frame")  # būsenos laukai, keičiantys OBS šaltinius
+GAME_FRAMES = ("ui", "screen")
+QUALITIES = ("full", "light", "still")  # stream puslapio fonas: 30 k/s, 15 k/s, nejudantis
 BAR_ITEMS = ("viewers", "last_donation", "top_donor", "last_follow", "last_sub")
 DEFAULT_THEME = "trackmap-gold"
 LONGPOLL_S = 25.0
@@ -84,6 +87,9 @@ def defaults(driver_name: str = "") -> dict:
         "bar": {"show": True, "pos": "bottom", "items": ["viewers", "last_donation", "top_donor", "last_follow"]},
         "streamlabs": {"alert_url": "", "socket_token": "", "chat_url": ""},
         "layout": {}, "style": {}, "custom": {}, "media": {},
+        "goal": {"title": "Donation goal", "target": 100, "raised": 0, "currency": "EUR", "raised_edit": 0},
+        "quality": "full",
+        "game_frame": "ui",  # Not in game / BRB rėme: ui - iRacing UI langas, screen - visas pagrindinis monitorius
         "obs_ws": {"host": "127.0.0.1", "port": 4455, "password": "", "auto": False},
         "obs_exe": "",
     }
@@ -291,7 +297,7 @@ def _check_rect(v, what):
     _need(isinstance(v, list) and len(v) == 4 and all(_num_ok(x) for x in v) and v[2] > 0 and v[3] > 0, what)
 
 
-STUDIO_KEYS = ("theme", "scene", "brand", "texts", "camera", "countdown", "bar", "layout", "style", "custom",
+STUDIO_KEYS = ("theme", "scene", "game_frame", "quality", "goal", "brand", "texts", "camera", "countdown", "bar", "layout", "style", "custom",
                "media", "streamlabs")
 _STR_FIELDS = {"brand": ("title", "subtitle", "logo", "accent", "accent2"),
                "camera": ("name", "corner", "size", "source", "device", "device_name"), "bar": ("pos",)}
@@ -306,9 +312,11 @@ def check_studio_state(data) -> dict:
         if k not in data:
             continue
         v = data[k]
-        if k in ("theme", "scene"):
+        if k in ("theme", "scene", "game_frame", "quality"):
             _need(isinstance(v, str) and len(v) <= 100, k)
             _need(k != "scene" or v in SCENES, k)
+            _need(k != "game_frame" or v in GAME_FRAMES, k)
+            _need(k != "quality" or v in QUALITIES, k)
             out[k] = v
             continue
         _need(isinstance(v, dict), k)
@@ -323,6 +331,11 @@ def check_studio_state(data) -> dict:
             _need(isinstance(pal, dict) and all(isinstance(x, str) for x in pal.values()), "brand.palette")
         elif k == "camera":
             _need(v.get("source", "lth") in ("lth", "obs"), "camera.source")
+        elif k == "goal":
+            _need(all(isinstance(v.get(f, ""), str) and len(v.get(f, "")) <= n for f, n in (("title", 80), ("currency", 8)))
+                  and all(_num_ok(v.get(f, 0)) and 0 <= v.get(f, 0) <= 1e13
+                          for f in ("target", "raised", "raised_edit")), "goal")
+            v = {f: v[f] for f in ("title", "currency", "target", "raised", "raised_edit") if f in v}
         elif k == "texts":
             _need(all(isinstance(x, str) for x in v.values()), "texts")
         elif k == "countdown":
@@ -508,7 +521,28 @@ def parse_viewers(text: str):
 
 
 class LiveInfo:
-    """Seanso reikšmės (nuo programos paleidimo). Gijoms saugu."""
+    """Paskutinė auka, didžiausias aukotojas, sekėjas, prenumeratorius ir žiūrovai. Gijoms saugu."""
+
+    def saved(self) -> dict:
+        """Kas įsimenama nustatymuose (tarp stream'ų ir programos paleidimų)."""
+        with self._lock:
+            return {"last_donation": self.last_donation, "top_donor": self.top_donor, "top_value": self._top_value,
+                    "last_follow": self.last_follow, "last_sub": self.last_sub}
+
+    def restore(self, d):
+        """Iš nustatymų; blogi laukai praleidžiami."""
+        d = d if isinstance(d, dict) else {}
+
+        def donor(v):
+            ok = isinstance(v, dict) and isinstance(v.get("name"), str) and isinstance(v.get("amount"), str)
+            return {"name": v["name"], "amount": v["amount"]} if ok else None
+
+        def name(v):
+            return v if isinstance(v, str) and v else None
+        with self._lock:
+            self.last_donation, self.top_donor = donor(d.get("last_donation")), donor(d.get("top_donor"))
+            self._top_value = float(d["top_value"]) if self.top_donor and _num_ok(d.get("top_value")) else None
+            self.last_follow, self.last_sub = name(d.get("last_follow")), name(d.get("last_sub"))
 
     def __init__(self):
         self._lock = threading.Lock()
@@ -568,6 +602,8 @@ class StreamPackage(QObject):
     status_changed = Signal()  # Streamlabs / OBS būsena, kamerų sąrašas
     media_saved = Signal(str, str)  # scena, klaida ("" - pavyko); fono įkėlimui iš Stream skirtuko
     event_added = Signal()  # naujas Streamlabs įvykis (gali būti išsiųstas iš Streamlabs gijos)
+    live_event = Signal(object)  # tikras (ne bandomasis) Streamlabs įvykis - įsiminti, pridėti prie tikslo
+    _yt_poke = Signal()  # HTTP gija klausia žiūrovų: YouTube skaičių žino chat centras (konfigūruojamas UI gijoje)
     _call = Signal(object)  # (fn, Future) - darbas UI gijai iš HTTP gijų
 
     def __init__(self, ctx):
@@ -583,6 +619,9 @@ class StreamPackage(QObject):
         self._cache = (0, b"{}")
         self._stopping = False
         self.live = LiveInfo()
+        self.live.restore(self.ctx.config.data.get("stream_live"))
+        self.live_event.connect(self._live_event, Qt.ConnectionType.QueuedConnection)
+        self._yt_poke.connect(self._poke_youtube, Qt.ConnectionType.QueuedConnection)
         self._ev_lock = threading.Lock()
         self._events = collections.deque(maxlen=EVENTS_MAX)
         self._ev_ids = collections.deque(maxlen=500)
@@ -595,6 +634,7 @@ class StreamPackage(QObject):
         self._viewers_stop = threading.Event()
         self.obs = ObsWs(self)
         self.obs.status.connect(self._obs_status)
+        self.obs.game_fitted.connect(self._game_fitted)
         self.layout = load_layout()
         st = self.ctx.config.data.setdefault("stream_pkg", {})
         _fill(st, defaults(self.ctx.config.data.get("driver_name", "")))
@@ -644,6 +684,18 @@ class StreamPackage(QObject):
         self.changed.emit(path)
         return True
 
+    def reset(self):
+        """„Reset all settings“: nustatymai jau numatytieji - puslapiai, OBS ir Streamlabs turi tai pamatyti."""
+        old = self._cache[0]
+        self.obs.disconnect()
+        self.state["version"] = max(self.version, old) + 1
+        self.live.restore({})
+        self._apply_streamlabs()
+        self._rebuild()
+        for k in list(self.state):
+            self.changed.emit(k)
+        self.status_changed.emit()
+
     def _rebuild(self):
         st = self.state
         body = json.dumps(public_state(st), ensure_ascii=False).encode("utf-8")
@@ -654,9 +706,7 @@ class StreamPackage(QObject):
     def _side_effects(self, path, value):
         if path.startswith("streamlabs.socket_token") or path == "streamlabs":
             self._apply_streamlabs()
-        elif path.split(".")[0] in ("scene", "camera", "layout"):
-            self.sync_obs()
-        if path.split(".")[0] == "streamlabs":  # Alert Box nuoroda -> OBS šaltinis „LTH Alerts“
+        if path.split(".")[0] in OBS_KEYS:  # scena, rėmai, kamera, Alert Box / Chat Box nuorodos
             self.sync_obs()
 
     # ---- darbai UI gijai ----
@@ -697,6 +747,10 @@ class StreamPackage(QObject):
                 v.setdefault("logo", cur)
             elif k == "media":
                 v = self._merge_media(v)
+            elif k == "goal":  # surinkta suma: Studio kopija gali būti senesnė už ką tik gautą auką
+                cur = st.get("goal") or {}
+                if "raised" not in v or v.get("raised_edit", 0) == cur.get("raised_edit", 0):
+                    v["raised"] = cur.get("raised", 0)
             if isinstance(v, dict) and isinstance(base.get(k), dict):
                 _fill(v, base[k])  # trūkstami raktai - numatytieji (kaip ir paleidžiant)
             if st.get(k) != v:
@@ -709,7 +763,7 @@ class StreamPackage(QObject):
         save = getattr(self.ctx, "save_config_soon", None)
         if save is not None:
             save()
-        if any(k in changed for k in ("scene", "camera", "layout", "streamlabs")):
+        if any(k in changed for k in OBS_KEYS):
             self.sync_obs()
         for k in changed:
             self.changed.emit(k)
@@ -914,17 +968,21 @@ class StreamPackage(QObject):
         return len(out)
 
     # ---- OBS šaltinių sinchronizavimas ----
-    @staticmethod
-    def _obs_links(st) -> dict:
+    def _obs_state(self) -> dict:
+        """Būsenos dalis, kurios reikia OBS šaltiniams išdėstyti (kopija - keliauja į OBS giją)."""
+        st = self.state
         sl = st.get("streamlabs") or {}
-        return {"alert_url": str(sl.get("alert_url") or ""), "chat_url": str(sl.get("chat_url") or "")}
+        out = {k: copy.deepcopy(st.get(k)) for k in OBS_KEYS if k != "streamlabs"}
+        out["streamlabs"] = {k: str(sl.get(k) or "") for k in ("alert_url", "chat_url")}
+        return out
 
     def sync_obs(self):
         if self.obs.active():
-            st = self.state
-            self.obs.sync_sources(self.layout, {"scene": st.get("scene"), "layout": copy.deepcopy(st.get("layout")),
-                                                "camera": copy.deepcopy(st.get("camera")),
-                                                "streamlabs": self._obs_links(st)})
+            self.obs.sync_sources(self.layout, self._obs_state())
+
+    def _game_fitted(self, fit):
+        """Žaidimo vaizdas OBS'e pritaikytas šiam dydžiui - kitą kartą (ir kitą dieną) nebeliečiam."""
+        self.set("obs_ws.game_fit", list(fit) if fit else None)
 
     def _obs_status(self, *_):
         if self.obs.connected:
@@ -945,8 +1003,56 @@ class StreamPackage(QObject):
             v, body = self._cache
             return (v, body) if v != have else (v, None)
 
+    # ---- kas lieka tarp stream'ų ----
+    def _live_event(self, ev: dict):
+        """UI gija: aukos, sekėjai ir prenumeratos įsimenami; auka tikslo valiuta pridedama prie tikslo."""
+        self._keep_live()
+        value = ev.get("value")
+        if ev.get("kind") != "donation" or not _num_ok(value) or value <= 0:
+            return
+        cur, want = str(ev.get("currency") or "").upper(), str(self.get("goal.currency", "") or "").strip().upper()
+        if cur and want and cur != want:
+            return  # kursų nežinom - kitos valiutos nepridedam (Studio galima pridėti ranka)
+        have = self.get("goal.raised", 0)
+        self.set("goal.raised", round((have if _num_ok(have) else 0) + value, 2))
+
+    def _keep_live(self):
+        self.ctx.config.data["stream_live"] = self.live.saved()
+        save = getattr(self.ctx, "save_config_soon", None)
+        if save is not None:
+            save()
+
+    def clear_live(self):
+        """Naujas startas: paskutinė auka, top, sekėjas, prenumerata ir surinkta tikslo suma - iš naujo."""
+        self.live.restore({})
+        self._keep_live()
+        self.set("goal.raised", 0)
+        self.status_changed.emit()
+
+    def set_channels(self, twitch: str, youtube: str):
+        """Twitch / YouTube kanalas visiems profiliams (tas pats, kurį naudoja Stream chat valdiklis)."""
+        for key, prof in (self.ctx.config.data.get("profiles") or {}).items():
+            c = ((prof or {}).get("widgets") or {}).get("chat")
+            if isinstance(c, dict):
+                c["twitch"], c["youtube"] = twitch.strip(), youtube.strip()
+        save = getattr(self.ctx, "save_config_soon", None)
+        if save is not None:
+            save()
+        self.status_changed.emit()
+
+    def _poke_youtube(self):
+        from .control.stream_control import chat_source
+        hub = getattr(self.ctx, "chat", None)
+        tw, yt = chat_source(self.ctx.config.data)
+        if hub is not None and yt.strip():
+            hub.configure(tw, yt)
+            hub.touch()
+
     def touch_live(self):
-        self._live_touch = time.monotonic()
+        now = time.monotonic()
+        if now - self._live_touch > 2.0:
+            self._yt_poke.emit()
+        self._live_touch = now
         ch = self.twitch_channel()
         th = self._viewers_thread
         if ch and not self._stopping and (th is None or not th.is_alive()):
@@ -958,10 +1064,16 @@ class StreamPackage(QObject):
     def live_info(self) -> dict:
         out = self.live.snapshot()
         chat = getattr(self.ctx, "chat", None)
+        yt = None
         try:
             chat_live = bool(chat.stream_live()) if chat is not None else False
+            yt = chat.yt_viewers() if chat is not None else None
         except Exception:  # noqa: BLE001
             chat_live = False
+        tw = out["viewers"]
+        out["viewers_by"] = {"twitch": tw, "youtube": yt}
+        if yt is not None:
+            out["viewers"] = yt + (tw or 0)
         out["live"] = out["viewers"] is not None or chat_live
         out["obs_camera_error"] = self.obs_camera_error
         return out
@@ -979,7 +1091,13 @@ class StreamPackage(QObject):
                 if c.get("twitch"):
                     w = c
                     break
-        return twitch_channel(str(w.get("twitch") or ""))
+        name = twitch_channel(str(w.get("twitch") or ""))
+        if name:
+            return name
+        for s in self.get("brand.socials") or []:  # kanalo chat valdiklyje nėra - bet jis parašytas prie socials
+            if isinstance(s, str) and "twitch.tv/" in s.lower() and "yourname" not in s.lower():
+                return twitch_channel(s)
+        return ""
 
     # ---- įvykių sąrašas (Stream Control) ----
     def record_event(self, ev: dict, when: float | None = None) -> bool:
@@ -1046,6 +1164,9 @@ class StreamPackage(QObject):
     def connect_obs(self):
         o = self.get("obs_ws") or {}
         self.set("obs_ws.auto", True)
+        fit = o.get("game_fit")
+        self.obs.game_fit = tuple(fit) if isinstance(fit, list) and len(fit) == 4 and all(
+            _num_ok(x) and x > 0 for x in fit) else None
         self.obs.connect(str(o.get("host") or "127.0.0.1"), int(o.get("port") or 4455), str(o.get("password") or ""))
 
     def disconnect_obs(self):
@@ -1053,11 +1174,7 @@ class StreamPackage(QObject):
         self.obs.disconnect()
 
     def setup_obs(self, base_url: str):
-        st = self.state
-        return self.obs.setup_stream(base_url, self.layout, {"scene": st.get("scene"),
-                                                             "layout": copy.deepcopy(st.get("layout")),
-                                                             "camera": copy.deepcopy(st.get("camera")),
-                                                             "streamlabs": self._obs_links(st)})
+        return self.obs.setup_stream(base_url, self.layout, self._obs_state())
 
     # ---- žiūrovai ----
     def _viewers_loop(self, channel, stop):
@@ -1092,6 +1209,7 @@ class StreamPackage(QObject):
             self._set_sl("Off", "faint")
             return
         self._sl_stop = threading.Event()
+        self._set_sl("Connecting", "warn")
         self._sl_thread = threading.Thread(target=self._sl_run, args=(token, self._sl_stop),
                                            name="lth-streamlabs", daemon=True)
         self._sl_thread.start()
@@ -1099,7 +1217,8 @@ class StreamPackage(QObject):
     def _sl_run(self, token, stop, url=None):
         delay = 2.0
         while not stop.is_set():
-            self._set_sl("Connecting", "warn", stop)
+            if self.sl_status[1] != "bad":  # klaida matoma, kol tikrai prisijungiam
+                self._set_sl("Connecting", "warn", stop)
             try:
                 ws = wsclient.connect(url or SL_URL.format(token=token), timeout=10)
             except wsclient.WsHandshakeError as e:
@@ -1115,7 +1234,8 @@ class StreamPackage(QObject):
                     pass
                 finally:
                     ws.close()
-                self._set_sl("Reconnecting", "warn", stop)
+                if self.sl_status[1] != "bad":
+                    self._set_sl("Reconnecting", "warn", stop)
             stop.wait(delay)
             delay = min(60.0, delay * 2)
 
@@ -1143,7 +1263,8 @@ class StreamPackage(QObject):
                     self._set_sl("Connected", "good", stop)
                 elif kind == "event" and data[0] == "event":
                     for ev in streamlabs_events(data[1] if len(data) > 1 else None):
-                        self.live.apply(ev)
+                        if self.live.apply(ev):
+                            self.live_event.emit(ev)
                         self.record_event(ev)
                         if ev.get("test"):
                             self._set_sl("Connected, test alert seen", "good", stop)
