@@ -1,4 +1,4 @@
-LTH Overlays 0.9.0
+LTH Overlays 0.9.1
 ==================
 
 In-house iRacing overlays for the LTH community. 35 widgets, all set up from one Control
@@ -7,6 +7,22 @@ Sectors, Session, Race engineer, Flags, Radar, Overtake alert, Rejoin indicator,
 Pit helper, Pit commands, Pit window, Incidents, Stint, Formation, Radio, Fuel, Dash,
 Inputs, G-force, Tyres, Car setting changes, Engine warnings, Track map, Flat track map,
 Weather, Rain Master, Garage cover, Stream chat, Connection and Performance.
+
+New in 0.9.1
+------------
+Stream
+- Standings, Relative and the other overlays on stream keep their size: more or fewer classes, rows
+  or columns only change the height. The width you set stays.
+- What you place in Studio > Edit is exactly what OBS shows.
+- The box fits the overlay. Corners change the size, the new handles on the left and right side
+  change only the width and leave the text as it is. Also as Width in the Element panel.
+- iRacing UI / Main screen can be switched in Stream Control and at the top of the Studio in Live.
+- Overlays placed before keep the size they had. Check them once in Edit.
+
+Fixed
+- Chat text size S / M / L in Stream Control is kept after a restart.
+- Aston Martin Valkyrie shows the Aston Martin logo.
+- Undo / Redo in the Studio work again.
 
 New in 0.9.0
 ------------

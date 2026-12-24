@@ -77,11 +77,12 @@ def _load_brands():
 _BRANDS = _load_brands()
 
 
-def brand_for(car_path: str, screen_name: str = "") -> dict:
-    key = (car_path or "").lower() + " " + (screen_name or "").lower()
-    for needle, brand in _BRANDS:
-        if needle in key:
-            return brand
+def brand_for(car_path: str, screen_name: str = "", full_name: str = "") -> dict:
+    """full_name (CarScreenName) - tik jei iš kodo ir trumpo vardo neaišku (pvz. amvalkyriegtp, „AMR-LMH“)."""
+    for key in ((car_path or "").lower() + " " + (screen_name or "").lower(), (full_name or "").lower()):
+        for needle, brand in _BRANDS:
+            if needle in key:
+                return brand
     short = (screen_name or car_path or "?")[:3].upper()
     return {"name": screen_name or car_path or "", "short": short, "color": "#808080"}
 
@@ -217,7 +218,7 @@ def build_model(data: dict, update: int = -1) -> SessionModel:
             class_est_lap=_num(d.get("CarClassEstLapTime"), 0.0),
             car_path=car_path,
             car_name=car_name,
-            brand=brand_for(car_path, car_name),
+            brand=brand_for(car_path, car_name, str(d.get("CarScreenName") or "")),
             irating=int(_num(d.get("IRating"), 0)),
             license=str(d.get("LicString") or ""),
             is_pace_car=bool(int(_num(d.get("CarIsPaceCar"), 0))),

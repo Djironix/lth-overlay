@@ -351,10 +351,7 @@ class OverlayApp(QObject):
 
     def widget_changed(self, name):
         self.widgets[name].apply_settings()
-        ow = self.obs._inst.get(name)
-        if ow is not None:
-            ow.apply_settings()
-        self.obs.rev += 1  # stream langelis dydį matuoja iš naujo
+        self.obs.widget_changed(name)
         self.save_config_soon()
         self._update_inputs_flag()
         self._refresh_visibility(force=True)
@@ -406,9 +403,7 @@ class OverlayApp(QObject):
         if w is not None:
             w.hide()
             w.deleteLater()
-        ow = self.obs._inst.pop(name, None) if hasattr(self.obs, "_inst") else None
-        if ow is not None:
-            ow.deleteLater()
+        self.obs.drop(name)
         act = getattr(self, "_widget_actions", {}).pop(name, None)  # tray meniu eilutė
         if act is not None:
             act.deleteLater()

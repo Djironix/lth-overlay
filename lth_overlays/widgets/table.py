@@ -80,7 +80,8 @@ class TableWidget(OverlayWidget):
         return [c for c in cols if c not in self.COLLAPSIBLE or c in used or self.editing]
 
     def content_min_width(self) -> int:
-        cols = getattr(self, "_cols", None) or []
+        # stream scenoje plotis pastovus: skaičiuojami visi pasirinkti stulpeliai, ne tik dabar rodomi
+        cols = getattr(self, "_all_cols" if self.obs_width else "_cols", None) or []
         if not cols:
             return 0
         em = self.fonts.em_base

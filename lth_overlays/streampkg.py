@@ -368,7 +368,7 @@ def check_studio_state(data) -> dict:
                     if "w" in it:  # LTH overlay'us (Relative, Standings...); ištrinta kopija - tiesiog tuščias langelis
                         _need(isinstance(it["w"], str) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", it["w"]) is not None
                               and isinstance(it.get("name", ""), str)
-                              and all(_num_ok(it.get(f, 1)) and 0 < it.get(f, 1) < 10000 for f in ("nw", "nh")), "custom")
+                              and all(_num_ok(it.get(f, 1)) and 0 < it.get(f, 1) < 10000 for f in ("nw", "nh", "lw")), "custom")
         elif k == "media":
             for sc, m in v.items():
                 _need(sc in SCENES and isinstance(m, dict), "media")
@@ -638,7 +638,29 @@ class StreamPackage(QObject):
         self.layout = load_layout()
         st = self.ctx.config.data.setdefault("stream_pkg", {})
         _fill(st, defaults(self.ctx.config.data.get("driver_name", "")))
+        self._migrate_overlays(st)
         self._rebuild()
+
+    def _migrate_overlays(self, st: dict):
+        """Iki 0.9.1 overlay'us buvo talpinamas į laisvos formos langelį. Dabar langelis = overlay'aus plotis („lw“),
+        o aukštis pagal turinį: langelis sumažinamas iki to, kas jame matėsi, kad vaizdas nepasikeistų."""
+        for sc, items in (st.get("custom") or {}).items():
+            for it in items if isinstance(items, list) else []:
+                if not isinstance(it, dict) or not it.get("w") or it.get("lw"):
+                    continue
+                try:
+                    width = int(self.ctx.config.widget(it["w"]).get("width") or 0)
+                except (AttributeError, KeyError, TypeError, ValueError):
+                    width = 0
+                nw, nh = it.get("nw"), it.get("nh")
+                it["lw"] = width if width > 0 else round(nw) if _num_ok(nw) and nw >= 1 else 400
+                el = ((st.get("layout") or {}).get(sc) or {}).get(it.get("id")) or {}
+                r = el.get("rect")
+                if isinstance(r, list) and len(r) >= 4 and all(_num_ok(x) for x in r) and _num_ok(nw) and _num_ok(nh) \
+                        and nw > 0 and nh > 0:
+                    k = min(r[2] / nw, r[3] / nh)
+                    w, h = nw * k, nh * k
+                    el["rect"] = [round(r[0] + (r[2] - w) / 2), round(r[1] + (r[3] - h) / 2), round(w), round(h)]
 
     # ---- būsena ----
     @property

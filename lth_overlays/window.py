@@ -38,6 +38,7 @@ class OverlayWidget(QWidget):
     HEIGHT_MODE = "auto"
     obs_demo = False
     obs_mode = False  # OBS kopija (preview_mode, bet su tikrais duomenimis)
+    obs_width = 0  # stream scenoje: savas plotis (be mastelio), nepriklauso nuo pločio ekrane; 0 - kaip ekrane
     obs_dpr = 0.0  # OBS kopija: kiek kartų smulkiau piešiama (nepriklauso nuo Windows ekrano mastelio)
     preview_mode = False  # Control Center peržiūros kopija: be redagavimo rėmelio
     FAST_CAPABLE = False
@@ -134,7 +135,8 @@ class OverlayWidget(QWidget):
         return max(self.desired_height(), 8)
 
     def target_width(self) -> int:
-        return max(self.min_width(), int(round(int(self.cfg.get("width", 300)) * self._scale())))
+        w = self.obs_width or int(self.cfg.get("width", 300))
+        return max(self.min_width(), int(round(w * self._scale())))
 
     def _place(self):
         """Padėtis iš nustatymų. Nuo v0.5 x / y - absoliučios virtualaus darbalaukio koordinatės

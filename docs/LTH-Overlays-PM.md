@@ -1,6 +1,6 @@
 # LTH Overlays — produkto ir darbų planas (handoff)
 
-Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.9.0** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
+Atnaujinta: 2026-12-24 · Dabartinė versija: **v0.9.1** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
 
 ---
 
@@ -27,6 +27,18 @@ Atnaujinta: 2026-10-28 · Dabartinė versija: **v0.9.0** · Toliau: Windows pati
    - Antivirusams draugiškai: jokio PyInstaller one-file, UPX, klaviatūros hook'ų, admin teisių ar kodo atsisiuntimo.
 
 ---
+
+## v0.9.1 — stream overlay'ų dydis, chat dydis, Valkyrie (2026-12-24)
+- Overlay'us scenoje: langelis = overlay'aus plotis (`custom[].lw`, be mastelio), aukštis pagal turinį. Puslapis
+  `/w/<name>?fit=w` atmintinės nebeturi: mastelis = lango plotis / `max(lw, X-Min)`, dydį praneša `LTH_STREAM.overlaySize`.
+  0.9.0 „didžiausias matytas dydis“ Studio ir OBS buvo skirtingas - iš čia neatitikimai ir augimas vienoje klasėje.
+- `TableWidget.content_min_width` scenoje skaičiuoja visus pasirinktus stulpelius (`_all_cols`), ne tik dabar matomus.
+- `ObsServer` raktas (name, demo, lw): Studio ir OBS turi savo valdiklius; nenaudojami ištrinami po `DROP_S`.
+- `engine.js wBox`: kraštas, prie kurio langelis arčiau (viršus / apačia), stovi vietoje. Šoninės rankenėlės keičia `lw`.
+- `StreamPackage._migrate_overlays`: seni langeliai be `lw` sumažinami iki to, kas juose matėsi.
+- Stream Control chat dydis - ir stiliuje (lango qss perrašydavo šriftą). `brand_for` žiūri ir CarScreenName.
+- `game_frame` jungiklis Stream Control ir Studio Live juostoje; tai eteris, todėl Undo jo nekeičia.
+- 0.9.0 klaida: `restore()` eilutės galas buvo komentare - Undo / Redo nieko nerodė ir neišsaugojo.
 
 ## v0.9.0 — Šymkos sąrašas, viso kodo ir saugumo peržiūra (2026-12-24)
 - OBS: `ObsConnection.fit_game` - žaidimo transformacija siunčiama tik per setup, pirmą kartą sužinojus dydį ir jam ar

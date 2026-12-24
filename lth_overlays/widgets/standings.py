@@ -38,7 +38,7 @@ class StandingsWidget(TableWidget):
                            laps=self.laps_width(), brand=2.9 if c.get("brand_style", "logo") == "logo" else 2.3,
                            pit=self.pit_width())
         self._rel = {rr.idx: rr for rr in snap.relative}
-        self._cols = ["classbar"] + cols
+        self._cols = self._all_cols = ["classbar"] + cols
         self._footer = self.footer_info(snap)
         self._friends = self.ctx.config.friends()
         rows = self._build_rows(snap, cols)

@@ -30,6 +30,7 @@ header .seg button{min-height:32px;padding:5px 12px}
   <img id="hlogo" alt=""><h1>Stream studio</h1>
   <div class="tabs" id="scenes"></div>
   <span class="sp"></span>
+  <div class="seg" id="gf" role="group" aria-label="Game frame" title="What viewers see in the frame on Not in game and BRB"><button data-v="ui">iRacing UI</button><button data-v="screen">Main screen</button></div>
   <div class="cd" id="cd"></div>
   <span class="note" id="saved"></span>
   <button class="tb" id="undo" title="Undo (Ctrl+Z)">Undo</button>
@@ -80,7 +81,7 @@ body.live #sc{display:none}
 body.live #pv{display:block}
 body.live .layers,body.live .hint,body.live #undo,body.live #redo,body.live #saved,body.live .ptabs,body.live .pane{display:none!important}
 body.live .livebar{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-top:8px;flex:none}
-#cd{display:none}
+#cd,#gf{display:none}
 /* Live: the screen buttons switch what's on air - big and clear */
 body.live #scenes{gap:6px}
 body.live #scenes button{min-height:40px;padding:7px 18px;font-size:15px;font-weight:600;background:#20242c;border:1.5px solid #343944;color:#fff}
@@ -105,6 +106,7 @@ body.live #scenes button.on::before{content:"";display:inline-block;width:8px;he
   header{position:sticky;top:0}
 }
 body.live #cd{display:flex}
+body.live #gf{display:inline-flex}
 #sc,#pv{color-scheme:light}  /* transparent holes stay transparent (no white page behind them) */
 body.live .livepanel{display:flex;flex-direction:column;flex:1;min-height:0}
 .tile{background:var(--p2);border:1px solid var(--line);border-radius:8px;padding:6px 10px;min-width:0}
@@ -287,7 +289,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
           const v = +(r.headers.get("X-Version") || -1), st = await r.json();
           version = v;
           if (!mine.has(v) && !dirty && !saving && api) { S = st; api.replace(S); renderAll(); }
-          else if (!mine.has(v) && S && mode === "edit") { S.scene = st.scene; S.countdown = st.countdown; }  // on air: the app decides
+          else if (!mine.has(v) && S && mode === "edit") { S.scene = st.scene; S.countdown = st.countdown; S.game_frame = st.game_frame; sceneTabs(); }  // on air: the app decides
           mine.delete(v);
         }
       } catch (e) { await new Promise((ok) => setTimeout(ok, 2000)); }
@@ -305,9 +307,11 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
   }
   function buttons() { $("undo").disabled = !undo.length; $("redo").disabled = !redo.length; }
   function restore(json) {  // undo / redo change the design, never what's on air right now
-    const keep = {scene: S.scene, countdown: S.countdown}, g = S.goal || {};
+    clearTimeout(typing); typing = null;
+    const keep = {scene: S.scene, countdown: S.countdown, game_frame: S.game_frame}, g = S.goal || {};
     S = Object.assign(JSON.parse(json), keep);
-    if (S.goal) { S.goal.raised = g.raised; S.goal.raised_edit = g.raised_edit; }  // money raised is not a design change sel = api.selected; api.replace(S); save(); buttons(); renderAll();
+    if (S.goal) { S.goal.raised = g.raised; S.goal.raised_edit = g.raised_edit; }  // money raised is not a design change
+    sel = api.selected; api.replace(S); save(); buttons(); renderAll();
   }
   function liveSet(fn) { if (!S) return; fn(S); if (api) api.replace(S); save(); }  // on-air changes: no undo step
   function doUndo() { if (!undo.length || !api) return; redo.push(JSON.stringify(S)); restore(undo.pop()); }
@@ -358,13 +362,19 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
   function onScene(e) {
     if (e.type === "select") { sel = e.id; if (sel && pane !== "el") showPane("el"); else if (pane === "el") paneEl(); layers(); }
     else if (e.type === "change") { remember(); S = clone(api.state); save(); layers(); if (pane === "el") paneEl(); }
+    else if (e.type === "size") { if (e.id === sel && pane === "el" && !typing) paneEl(); }
     else if (e.type === "undo") doUndo();
     else if (e.type === "redo") doRedo();
     else if (e.type === "delete") delEl(e.id);
     else if (e.type === "edit-text") { sel = e.id; showPane("el"); const t = $("f-text"); if (t) { t.focus(); t.select(); } }
   }
   function renderAll() { sceneTabs(); layers(); gallery(); paneEl(); ovbar(); if (pane === "co") paneCo(); if (pane === "tx") paneTx(); if (pane === "ca") paneCa(); if (pane === "me") paneMe(); }
+  $("gf").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b || !S || S.game_frame === b.dataset.v) return;
+    liveSet((s) => { s.game_frame = b.dataset.v; }); sceneTabs();
+  });
   function sceneTabs() {
+    $("gf").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === ((S && S.game_frame) || "ui")));
     const cur = mode === "live" ? (S && S.scene) : scene();
     $("scenes").innerHTML = SCENES.map(([k, t]) => `<button data-k="${k}" class="${k === cur ? "on" : ""}">${t}</button>`).join("");
   }
@@ -527,16 +537,19 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
         if (r.status === 200) {
           const bmp = await createImageBitmap(await r.blob());
           const z = +(r.headers.get("X-Zoom") || 1);  // drawn finer for an overlay that's already shown bigger
-          if (bmp.width > 8 && bmp.height > 8) return [Math.round(bmp.width / z), Math.round(bmp.height / z)];
+          if (bmp.width > 8 && bmp.height > 8) {
+            const ww = Math.round(bmp.width / z);
+            return [ww, Math.round(bmp.height / z), +(r.headers.get("X-W") || 0) || ww];
+          }
         }
       } catch (e) { /* try again */ }
       await new Promise((ok) => setTimeout(ok, 350));
     }
-    return [w.w, w.h];
+    return [w.w, w.h, w.w];
   }
   async function addOverlay(w0, sc) {
     if (!w0 || !S) return;
-    const [nw, nh] = await nativeSize(w0);
+    const [nw, nh, lw] = await nativeSize(w0);
     const w = Object.assign({}, w0, {w: nw, h: nh});
     const id = "w" + Date.now().toString(36);
     const k = Math.min(1, 640 / w.w, 720 / w.h);  // native size, but never bigger than a third of the screen
@@ -544,7 +557,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     const n = ((S.custom || {})[sc] || []).filter((c) => c.w).length;
     const rect = [1920 - ww - 40 - n * 24, 120 + n * 24, ww, hh];
     const add = (s) => {
-      s.custom = s.custom || {}; (s.custom[sc] = s.custom[sc] || []).push({id, w: w.name, name: w.title, nw: w.w, nh: w.h});
+      s.custom = s.custom || {}; (s.custom[sc] = s.custom[sc] || []).push({id, w: w.name, name: w.title, nw: w.w, nh: w.h, lw});
       s.layout = s.layout || {}; (s.layout[sc] = s.layout[sc] || {})[id] = {rect};
     };
     if (mode === "live") { liveSet(add); ovbar(); return; }  // on air right now
@@ -558,10 +571,11 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     const r = (((s.layout || {})[sc] || {})[id] || {}).rect;
     return r ? r.slice(0, 4).map(Number) : [1400, 140, 480, 300];
   }
+  function ovInfo(id) { return (api && api.overlayInfo && api.overlayInfo(id)) || {}; }
+  function ovWidth(s, sc, id) { const it = ovItem(s, sc, id) || {}; return it.lw ? Math.max(it.lw, ovInfo(id).um || 0) : it.nw || ovRect(s, sc, id)[2]; }  // 100 %
   function ovScaled(s, sc, id, f, pct) {
-    const it = ovItem(s, sc, id), r = ovRect(s, sc, id);
-    const nw = (it && it.nw) || r[2], nh = (it && it.nh) || r[3];
-    let w = pct != null ? nw * pct : r[2] * f, h = w * (pct != null ? nh / nw : r[3] / r[2]);
+    const r = ovRect(s, sc, id);
+    let w = pct != null ? ovWidth(s, sc, id) * pct : r[2] * f, h = w * r[3] / r[2];
     if (w < 80) { h *= 80 / w; w = 80; }
     if (w > 1920) { h *= 1920 / w; w = 1920; }
     if (h > 1080) { w *= 1080 / h; h = 1080; }
@@ -571,14 +585,11 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     return [x, y, w, h];
   }
   function ovResize(s, sc, id, f, pct) {
-    const it = ovItem(s, sc, id);
-    if (it && !it.nw) { const r0 = ovRect(s, sc, id); it.nw = r0[2]; it.nh = r0[3]; }  // added before 0.8.8: today's size = 100%
     s.layout = s.layout || {}; const L2 = (s.layout[sc] = s.layout[sc] || {});
     L2[id] = Object.assign({}, L2[id] || {}, {rect: ovScaled(s, sc, id, f, pct)});
   }
   function ovPct(s, sc, id) {
-    const it = ovItem(s, sc, id), r = ovRect(s, sc, id);
-    return Math.round(100 * r[2] / ((it && it.nw) || r[2]));
+    return Math.round(100 * ovRect(s, sc, id)[2] / ovWidth(s, sc, id));
   }
   function ovbar() {
     if (mode !== "live" || !S) return;
@@ -661,7 +672,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     if (frame) {
       const r = frameRect(sel);
       h += `<div class="row"><label>Position</label><div class="f"><span class="num"><i>X</i><input type="number" id="f-x" value="${r[0]}" aria-label="X"></span><span class="num"><i>Y</i><input type="number" id="f-y" value="${r[1]}" aria-label="Y"></span><span class="unit"></span></div></div>` +
-        `<div class="row"><label>Size</label><div class="f"><span class="num"><i>W</i><input type="number" id="f-w" value="${r[2]}" aria-label="Width"></span><span class="num"><i>H</i><input type="number" id="f-h" value="${r[3]}" aria-label="Height"></span><span class="note unit">${drawn ? "" : "16:9"}</span></div></div>`;
+        (ov ? "" : `<div class="row"><label>Size</label><div class="f"><span class="num"><i>W</i><input type="number" id="f-w" value="${r[2]}" aria-label="Width"></span><span class="num"><i>H</i><input type="number" id="f-h" value="${r[3]}" aria-label="Height"></span><span class="note unit">${drawn ? "" : "16:9"}</span></div></div>`);
     } else {
       const s = +o.s || 1;
       h += `<div class="row"><label>Size</label><div class="f"><input type="range" id="f-s" min="20" max="400" value="${Math.round(s * 100)}"><span class="val" id="f-sv">${Math.round(s * 100)}%</span></div></div>`;
@@ -690,7 +701,11 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
         `<div class="row"><label class="sw"><input type="checkbox" data-bb="socials" ${b.socials === true || (b.socials == null && !items.length) ? "checked" : ""}> Socials</label></div></div>`;
     }
     if (ov) h += `<div class="row"><label>Scale</label><div class="f"><input type="range" id="f-ws" min="20" max="250" value="${ovPct(S, scene(), sel)}"><span class="val" id="f-wsv">${ovPct(S, scene(), sel)}%</span></div></div>`;
-    if (ov) h += `<p class="note">The app draws this overlay with its own settings (Widgets tab). It shows live data while you drive; here it shows sample data.</p>`;
+    if (ov) {
+      const i = ovInfo(sel), u = Math.round(ovWidth(S, scene(), sel)), lo = Math.max(60, i.um || 60);
+      h += `<div class="row"><label>Width</label><div class="f"><input type="range" id="f-lw" min="${lo}" max="${Math.max(lo * 2, 900, u)}" value="${u}"><span class="val" id="f-lwv">${u}</span></div></div>` +
+        `<p class="note">Corners change the size, the side handles change only the width. The height follows the rows. For a narrower table turn some columns off in Widgets. Live data while iRacing is on, sample data otherwise.</p>`;
+    }
     h += "<h3>Look</h3>";
     if (!drawn && sel !== "game") {
       h += `<div class="row"><label>Font</label><div class="f"><select id="f-font"><option value="">Theme font</option>` +
@@ -719,12 +734,12 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
         const r = frameRect(sel).slice(), v = Math.round(+e.target.value || 0);
         if (k < 2) r[k] = v;
         else if (sel === "chat") { if (k === 2) r[2] = Math.max(160, v); else r[3] = Math.max(90, v); }
-        else if (ov) { const ar = r[2] / Math.max(1, r[3]); if (k === 2) { r[2] = Math.max(80, v); r[3] = Math.round(r[2] / ar); } else { r[3] = Math.max(40, v); r[2] = Math.round(r[3] * ar); } }
         else if (k === 2) { r[2] = Math.max(160, v); r[3] = Math.round(r[2] * 9 / 16); }
         else { r[3] = Math.max(90, v); r[2] = Math.round(r[3] * 16 / 9); }
         change(() => setL(sel, {rect: r}));
       };
-      $("f-x").onchange = upd(0); $("f-y").onchange = upd(1); $("f-w").onchange = upd(2); $("f-h").onchange = upd(3);
+      $("f-x").onchange = upd(0); $("f-y").onchange = upd(1);
+      if ($("f-w")) { $("f-w").onchange = upd(2); $("f-h").onchange = upd(3); }
     } else {
       $("f-s").oninput = (e) => { $("f-sv").textContent = e.target.value + "%"; changeTyping(() => setL(sel, {s: +e.target.value / 100})); };
       if ($("f-x")) {
@@ -732,7 +747,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
         $("f-y").onchange = (e) => change(() => setL(sel, {y: e.target.value === "" ? null : Math.round(+e.target.value)}));
       }
     }
-    if ($("f-gf")) $("f-gf").onclick = (e) => { const b = e.target.closest("button"); if (b) change((s) => { s.game_frame = b.dataset.v; }); };
+    if ($("f-gf")) $("f-gf").onclick = (e) => { const b = e.target.closest("button"); if (b) { liveSet((s) => { s.game_frame = b.dataset.v; }); sceneTabs(); paneEl(); } };
     if ($("g-title")) {
       const G = (s) => (s.goal = s.goal || {}), num = (e) => Math.max(0, Math.min(1e9, +e.target.value || 0));
       const raised = (v) => { liveSet((s) => { G(s).raised = v; G(s).raised_edit = Date.now(); }); };
@@ -746,6 +761,17 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
       $("f-wsv").textContent = e.target.value + "%";
       const pct = +e.target.value / 100, sc = scene(), id = sel;
       changeTyping((s) => ovResize(s, sc, id, 1, pct));
+    };
+    if ($("f-lw")) $("f-lw").oninput = (e) => {  // wider / narrower with the same text size: the left edge stays
+      const lw = +e.target.value, sc = scene(), id = sel;
+      $("f-lwv").textContent = lw;
+      changeTyping((s) => {
+        const it = ovItem(s, sc, id), r = ovRect(s, sc, id), k = r[2] / ovWidth(s, sc, id);
+        if (!it) return;
+        const w = Math.max(40, Math.round(lw * k));
+        s.layout[sc][id] = Object.assign({}, s.layout[sc][id], {rect: [r[0], r[1], w, r[3]]});
+        it.lw = lw;
+      });
     };
     if ($("f-font")) $("f-font").onchange = (e) => change(() => setST(sel, {font: e.target.value}));
     if ($("f-dir")) $("f-dir").onclick = (e) => { const b = e.target.closest("button"); if (b) change(() => setST("socials", {dir: b.dataset.v === "col" ? "col" : ""})); };

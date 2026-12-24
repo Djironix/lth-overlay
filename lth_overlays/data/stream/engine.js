@@ -145,6 +145,26 @@
     const o = lay(ct.id);
     return o.rect ? o.rect.slice(0, 4).map(Number) : [W - 520, 140, 480, 300];
   }
+  // The app draws an overlay as wide as its box; its height follows the content (rows, classes). What's drawn is
+  // reported by the overlay's page: {w, h} px, uw = width in the app's units, um = the narrowest it can be.
+  const wsizes = new Map();
+  function wBox(ct) {
+    const r = wRect(ct), z = wsizes.get(ct.id);
+    if (!z) return r;
+    const h = Math.round(r[2] * z.h / z.w);
+    let y = r[1] + r[3] / 2 > H / 2 ? r[1] + r[3] - h : r[1];  // grows away from the nearest edge of the screen
+    if (r[1] >= 0 && r[1] + r[3] <= H + 1) y = Math.max(0, Math.min(y, H - h));  // and never off the screen by itself
+    return [r[0], Math.round(y), r[2], h];
+  }
+  function overlaySize(frame, z) {
+    const el = frame.closest("[data-el]"), id = el && el.dataset.el, o = wsizes.get(id);
+    if (!id || (o && o.w === z.w && o.h === z.h && o.uw === z.uw && o.um === z.um)) return;
+    wsizes.set(id, z);
+    if (drag && drag.id === id) {
+      if (drag.side) el.style.height = Math.round(parseFloat(el.style.width) * z.h / z.w) + "px";
+    } else build();
+    if (editing) { drawSelection(); if (!o || o.um !== z.um) emit({type: "size", id}); }
+  }
   function wItem(id) { return ((state.custom || {})[scene] || []).find((c) => c.id === id && c.w); }
   function gameRect() {
     if (!LAYOUT.game[scene] || isHidden("game", false)) return null;
@@ -254,6 +274,7 @@
         const neu = t.content.firstElementChild, f = n && n.querySelector(FRAME), g = neu.querySelector(FRAME);
         if (f && g && f.getAttribute("src") === g.getAttribute("src")) {  // the same iframe, only moved or restyled: a re-inserted iframe would reload
           n.className = neu.className; n.style.cssText = neu.style.cssText;
+          if (g.dataset.lw) f.dataset.lw = g.dataset.lw;
         } else {
           const vid = camVideo && camVideo.parentNode && n && n.contains(camVideo);
           if (n) n.replaceWith(neu); else if (prev) prev.after(neu); else ui.prepend(neu);
@@ -310,10 +331,10 @@
     }
     for (const ct of ((state.custom || {})[scene] || [])) {  // free text and LTH overlays the streamer added
       if (ct.w) {  // an LTH overlay (Relative, Standings...): the app draws it, the page shows it in its box
-        const r = wRect(ct), hid = isHidden(ct.id, false);
+        const r = wBox(ct), hid = isHidden(ct.id, false);
         if (hid && !editing) continue;
         add(ct.id, `<div class="el wbox${hid ? " hid" : ""}" data-el="${esc(ct.id)}" style="left:${r[0]}px;top:${r[1]}px;width:${r[2]}px;height:${r[3]}px;${styleVars(ct.id)}">` +
-          `<iframe class="wf" src="${BASE}/../w/${encodeURIComponent(ct.w)}?fit=1${DEMO ? "&demo=1" : ""}" scrolling="no" tabindex="-1"></iframe></div>`);
+          `<iframe class="wf" src="${BASE}/../w/${encodeURIComponent(ct.w)}?fit=w${DEMO ? "&demo=1" : ""}" data-lw="${Math.round(+ct.lw || 0)}" scrolling="no" tabindex="-1"></iframe></div>`);
         continue;
       }
       if (!DEF[scene][ct.id]) DEF[scene][ct.id] = [960, 540, .5];
@@ -1718,7 +1739,7 @@
   function ensureEditorDom() {
     if (!selBox) {
       selBox = document.createElement("div"); selBox.id = "sel";
-      selBox.innerHTML = '<b></b><i class="h tl" data-h="tl"></i><i class="h tr" data-h="tr"></i><i class="h bl" data-h="bl"></i><i class="h br" data-h="br"></i>';
+      selBox.innerHTML = '<b></b><i class="h tl" data-h="tl"></i><i class="h tr" data-h="tr"></i><i class="h bl" data-h="bl"></i><i class="h br" data-h="br"></i><i class="h l" data-h="l"></i><i class="h r" data-h="r"></i>';
       guideBox = document.createElement("div"); guideBox.id = "guides";
     }
     if (selBox.parentNode !== root) { root.appendChild(guideBox); root.appendChild(selBox); }
@@ -1729,6 +1750,7 @@
     if (!editing || !el) { selBox.style.display = "none"; return; }
     const b = boxOf(el);
     Object.assign(selBox.style, {display: "block", left: b.l + "px", top: b.t + "px", width: b.w + "px", height: b.h + "px"});
+    selBox.classList.toggle("ov", !!wItem(selId));
     selBox.querySelector("b").textContent = elName(selId) + (el.classList.contains("hid") ? " (hidden)" : "");
   }
   function elName(id) {
@@ -1747,7 +1769,7 @@
     if (id === "game") return {rect: gameRect()};
     if (id === "chat") return {rect: chatRect()};
     const wi = wItem(id);
-    if (wi) return {rect: wRect(wi)};
+    if (wi) return {rect: wBox(wi)};
     if (id === "bar") { const s = +o.s || 1; return {y: o.y != null ? +o.y : ((state.bar || {}).pos === "top" ? 0 : H - 40 * s), s}; }
     const d = (DEF[scene] || {})[id] || [960, 540, .5];
     return {x: o.x != null ? +o.x : d[0], y: o.y != null ? +o.y : d[1], s: +o.s || 1};
@@ -1805,7 +1827,8 @@
     ev.preventDefault();
     root.setPointerCapture && root.setPointerCapture(ev.pointerId);
     const p0 = pageXY(ev), box = boxOf(el);
-    drag = {id, el, mode: handle ? handle.dataset.h : "move", p0, box, start: curPos(id), lines: snapLines(box, id), moved: false};
+    drag = {id, el, mode: handle ? handle.dataset.h : "move", p0, box, start: curPos(id), lines: snapLines(box, id), moved: false,
+      size: wsizes.get(id)};
   });
   root.addEventListener("pointermove", (ev) => {
     if (!drag) return;
@@ -1829,12 +1852,21 @@
         drag.patch = {x: Math.round(start.x + dx), y: Math.round(start.y + dy)};
         el.style.left = drag.patch.x + "px"; el.style.top = drag.patch.y + "px";
       }
+    } else if (drag.mode === "l" || drag.mode === "r") {  // overlay: wider / narrower, the text keeps its size
+      const r = start.rect, z = drag.size, left = drag.mode === "l";
+      if (!z) return;
+      const k = r[2] / z.uw, max = left ? r[0] + r[2] : W - r[0];
+      const want = Math.max(k * z.um, Math.min(Math.max(max, r[2]), left ? r[0] + r[2] - px : px - r[0]));
+      const lw = Math.max(z.um, Math.round(want / k / 4) * 4), w = Math.round(lw * k), x = left ? r[0] + r[2] - w : r[0];
+      drag.lw = lw; drag.side = true; drag.patch = {rect: [x, r[1], w, r[3]]};
+      el.style.left = x + "px"; el.style.width = w + "px";
+      el.querySelector("iframe").dataset.lw = lw;
     } else if (start.rect) {  // resize a frame from the opposite corner, 16:9 unless Shift
       const r = start.rect, m = drag.mode;
       const ox = m.includes("l") ? r[0] + r[2] : r[0], oy = m.includes("t") ? r[1] + r[3] : r[1];
       const small = !!wItem(drag.id);  // overlays like the relative can be narrow
       let w = Math.max(small ? 80 : 160, Math.abs(px - ox)), h = Math.max(small ? 40 : 90, Math.abs(py - oy));
-      if (drag.id === "chat" ? ev.shiftKey : !ev.shiftKey) { const ar = r[2] / r[3]; if (w / h > ar) h = w / ar; else w = h * ar; }
+      if (drag.id === "chat" ? ev.shiftKey : small || !ev.shiftKey) { const ar = r[2] / r[3]; if (w / h > ar) h = w / ar; else w = h * ar; }
       w = Math.round(w); h = Math.round(h);
       const x = m.includes("l") ? ox - w : ox, y = m.includes("t") ? oy - h : oy;
       drag.patch = {rect: [Math.round(x), Math.round(y), w, h]};
@@ -1854,6 +1886,12 @@
     if (!drag) return;
     const d = drag; drag = null;
     guideBox && (guideBox.innerHTML = "");
+    if (d.side) {
+      const it = wItem(d.id), r = d.patch.rect;
+      if (it) it.lw = d.lw;
+      r[3] = Math.round(parseFloat(d.el.style.height)) || r[3];
+      if (d.start.rect[1] + d.start.rect[3] / 2 > H / 2) r[1] = d.start.rect[1] + d.start.rect[3] - r[3];
+    }
     if (d.moved && d.patch) commit(d.id, d.patch);
   };
   root.addEventListener("pointerup", endDrag);
@@ -1959,6 +1997,8 @@
     fonts: () => Object.keys(FONT_FILES).sort(),
     cameras,
     slWidget,
+    overlaySize,  // called by the overlay pages (/w/<name>?fit=w)
+    overlayInfo: (id) => { const it = wItem(id), z = wsizes.get(id); return it ? {rect: wBox(it), uw: z ? z.uw : +it.lw || 0, um: z ? z.um : 0} : null; },
     get cameraError() { return camErr; },
   };
   build();

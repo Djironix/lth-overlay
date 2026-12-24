@@ -41,7 +41,8 @@ and added to OBS as Browser Sources, 1920x1080, transparent background.
   "streamlabs": {"alert_url": "", "chat_url": ""},  // Streamlabs Alert Box / Chat Box browser-source links
   "layout": {scene: {elementId: {x, y, s, hidden} | {rect: [x, y, w, h], hidden}}},   // editor overrides
   "style": {elementId: {color, accent, panel, panelA, font, opacity, dir}},
-  "custom": {scene: [{id, text}]},          // free text added in the studio
+  "custom": {scene: [{id, text} |           // free text added in the studio
+                     {id, w, name, lw}]},   // LTH overlay: box = its width, height follows the content, lw = width in app units
   "goal": {"title", "target", "raised", "currency", "raised_edit"},   // element id "goal", hidden by default
   "game_frame": "ui" | "screen",            // what OBS shows in the game frame off air
   "quality": "full" | "light" | "still",    // animated background

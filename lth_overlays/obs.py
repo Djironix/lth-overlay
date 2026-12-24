@@ -26,6 +26,7 @@ POST (tik studijai: X-LTH-Studio: 1, Host / Origin - šis serveris, Content-Leng
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import secrets
@@ -44,37 +45,48 @@ from .registry import BY_NAME, WIDGETS
 
 DEFAULT_PORT = 8399
 ZOOM_MAX = 2.0
+DROP_S = 10.0  # tiek laiko laikomas nebenaudojamo pločio valdiklis (tempiant Studio jų atsiranda daug)
 IDLE_S = 3.0  # tiek sekundžių be užklausų - valdiklio kadrai nebepiešiami
 BLANK_PNG = bytes.fromhex(
     "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360606060000000050001"
     "a5f645400000000049454e44ae426082")  # 1x1 permatomas
 
-# fit: valdiklis telpa į langą (stream scenos langelis). Mastelis skaičiuojamas pagal DIDŽIAUSIĄ matytą valdiklio
-# dydį, todėl keičiantis eilučių ar stulpelių skaičiui tekstas nešokinėja; &z - kiek kartų smulkiau piešti,
-# kad padidintas vaizdas būtų ryškus. Pakeitus valdiklio nustatymus (X-Rev) dydis matuojamas iš naujo.
+# fit=w: LTH overlay'us stream scenoje. Vaizdas visada tiksliai lango pločio, aukštis - pagal turinį (puslapis jį
+# praneša scenai: LTH_STREAM.overlaySize). Mastelis = lango plotis / valdiklio plotis (iframe data-lw), todėl jis
+# nepriklauso nuo eilučių, klasių ar to, ką puslapis matė anksčiau - Studio ir OBS visada rodo tą patį.
+# fit=1: valdiklis telpa į langą (chat langelis). Mastelis - pagal didžiausią matytą dydį (X-Rev - iš naujo).
+# &z - kiek kartų smulkiau piešti, kad padidintas vaizdas būtų ryškus.
 PAGE_ONE = """<!doctype html><html><head><meta charset="utf-8"><title>LTH %(title)s</title>
 <style>html,body{margin:0;background:transparent;overflow:hidden}img{display:block;position:absolute;left:0;top:0}</style>
 </head><body><img id="i" alt=""><script>
-const name=%(name)s, iv=%(iv)d, fit=%(fit)s; let seq=-1, last=null, rev='', mw=0, mh=0, w=0, h=0;
+const name=%(name)s, iv=%(iv)d, fit=%(fit)s; let seq=-1, last=null, rev='', mw=0, mh=0, w=0, h=0, uw=0, um=0;
 const img=document.getElementById('i');
-const scale=()=>fit&&mw?Math.min(innerWidth/mw,innerHeight/mh):1;
+const want=()=>{ if(fit!=='w') return 0; try{ return +frameElement.dataset.lw||0; }catch(e){ return 0; } };
+let ask=0, askT=0;  // tempiant plotis keičiasi greičiau nei spėjam nupiešti: laukiam prašyto kadro ir tik tada kito
+const lwNow=()=>{ const l=want(); if(l!==ask&&(!askT||performance.now()-askT>600)){ ask=l; askT=performance.now(); } return ask; };
+const scale=()=>{
+  if(fit==='w'){ if(!w) return 1; const l=want(); return innerWidth/(l&&uw?w*Math.max(l,um)/uw:w); }
+  return fit&&mw?Math.min(innerWidth/mw,innerHeight/mh):1;
+};
 function place(){
   if(!w) return;
   const k=scale(); img.style.width=w*k+'px'; img.style.height=h*k+'px';
-  if(fit){ img.style.left=(innerWidth-mw*k)/2+'px'; img.style.top=(innerHeight-mh*k)/2+'px'; }
+  if(fit===true){ img.style.left=(innerWidth-mw*k)/2+'px'; img.style.top=(innerHeight-mh*k)/2+'px'; }
 }
 addEventListener('resize',place);
 async function loop(){
   try{
     const z=Math.min(2,Math.max(1,Math.ceil(scale()*(window.devicePixelRatio||1)*4)/4));
-    const r=await fetch('/f/'+name+'.png?have='+seq+'&z='+z+'%(demo)s',{cache:'no-store'});
+    const r=await fetch('/f/'+name+'.png?have='+seq+'&z='+z+'&lw='+lwNow()+'%(demo)s',{cache:'no-store'});
     if(r.status===200){
-      seq=+(r.headers.get('X-Seq')||0);
+      seq=+(r.headers.get('X-Seq')||0); askT=0;
       const rz=+(r.headers.get('X-Zoom')||1), rr=r.headers.get('X-Rev')||'', u=URL.createObjectURL(await r.blob());
       await new Promise(ok=>{ img.onload=img.onerror=ok; img.src=u; });
       if(last) URL.revokeObjectURL(last); last=u;
       w=img.naturalWidth/rz; h=img.naturalHeight/rz;
-      if(w>1&&h>1){ if(rr!==rev){ rev=rr; mw=mh=0; } mw=Math.max(mw,w); mh=Math.max(mh,h); }
+      if(w>1&&h>1){ if(rr!==rev){ rev=rr; mw=mh=0; } mw=Math.max(mw,w); mh=Math.max(mh,h);
+        uw=+(r.headers.get('X-W')||w); um=+(r.headers.get('X-Min')||0);
+        if(fit==='w'){ try{ parent.LTH_STREAM.overlaySize(frameElement,{w,h,uw,um}); }catch(e){} } }
       place();
     }
   }catch(e){ await new Promise(s=>setTimeout(s,1500)); }
@@ -204,10 +216,14 @@ class _Handler(BaseHTTPRequestHandler):
                 if name not in BY_NAME:
                     return self._send(404, b"unknown widget", "text/plain")
                 have = int(q.get("have", ["-1"])[0] or -1)
-                seq, png, zoom = obs.frame(name, demo, q.get("z", [""])[0])
+                lw = q.get("lw", ["0"])[0]
+                lw = min(4000, int(lw)) if lw.isdecimal() else 0
+                seq, png, zoom = obs.frame(name, demo, q.get("z", [""])[0], lw)
+                uw, um = obs.frame_width(name, demo, lw)
                 if png is None or seq == have:
                     return self._send(204)
                 return self._send(200, png, "image/png", {"X-Seq": str(seq), "X-Zoom": f"{zoom:g}",
+                                                          "X-W": str(uw), "X-Min": str(um),
                                                           "X-Rev": str(obs.rev)}, cors=False)
             if path.startswith("/w/"):
                 name = path[3:]
@@ -215,7 +231,7 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._send(404, b"unknown widget", "text/plain")
                 html = PAGE_ONE % {"title": BY_NAME[name].title, "name": json.dumps(name),
                                    "iv": obs.interval_ms(), "demo": "&demo=1" if demo else "",
-                                   "fit": "true" if q.get("fit", ["0"])[0] == "1" else "false"}
+                                   "fit": {"1": "true", "w": "'w'"}.get(q.get("fit", ["0"])[0], "false")}
                 return self._send(200, html.encode())
             if path == "/layout":
                 scr = int(q.get("screen", ["0"])[0] or 0)
@@ -511,13 +527,17 @@ class ObsServer(QObject):
         super().__init__()
         self.ctx = ctx
         self._lock = threading.Lock()
-        self._frames = {}  # (name, demo) -> (seq, png, zoom)
-        self._zoom = {}  # (name, demo) -> {zoom: paskutinės užklausos laikas}
+        # raktas - (name, demo, lw): lw - stream scenos overlay'aus plotis (be mastelio), 0 - kaip ekrane.
+        # Kiekvienam raktui - savas nematomas valdiklis: kitaip Studio (demo) ir OBS vaizdai vienas kitą perpieštų.
+        self._frames = {}  # raktas -> (seq, png, zoom)
+        self._widths = {}  # raktas -> (plotis, mažiausias plotis) be mastelio
+        self._zoom = {}  # raktas -> {zoom: paskutinės užklausos laikas}
         self.rev = 0  # didėja pakeitus valdiklių nustatymus - puslapis mastelį skaičiuoja iš naujo
-        self._wanted = {}  # (name, demo) -> paskutinės užklausos laikas
-        self._inst = {}  # name -> nematomas valdiklis
-        self._done = {}  # (name, demo) -> (momentinė būsena, rev, tema, zoom, demo), kuriai jau nupiešta
-        self._state = {}  # (name, demo) -> paskutinis turinio raktas
+        self._wanted = {}  # raktas -> paskutinės užklausos laikas
+        self._inst = {}  # raktas -> nematomas valdiklis
+        self._idle = {}  # raktas -> kada paskutinį kartą prašyta (ilgai nereikalingi valdikliai ištrinami)
+        self._done = {}  # raktas -> (momentinė būsena, rev, tema, zoom), kuriai jau nupiešta
+        self._state = {}  # raktas -> paskutinis turinio raktas
         self._seq = 0
         self.studio_key = secrets.token_urlsafe(18)  # Studio tik programoje: naršyklė rakto nežino
         self._layout = {}  # screen -> dict
@@ -593,17 +613,24 @@ class ObsServer(QObject):
         for w in self._inst.values():
             w.deleteLater()
         self._inst.clear()
+        self._idle.clear()
         with self._lock:
             self._frames.clear()
+            self._widths.clear()
             self._zoom.clear()
             self._wanted.clear()
         self._state.clear()
         self._done.clear()
 
     # ---- HTTP gijai (tik su užraktu) ----
-    def frame(self, name: str, demo: bool, zoom=""):
+    def frame_width(self, name: str, demo: bool, lw: int = 0):
+        """(plotis, mažiausias plotis) be valdiklio mastelio - Studio pločio keitimui."""
+        with self._lock:
+            return self._widths.get((name, demo, lw), (0, 0))
+
+    def frame(self, name: str, demo: bool, zoom="", lw: int = 0):
         """(seq, png, zoom). zoom - kiek kartų smulkiau piešti (1..ZOOM_MAX); klausiant keliems - didžiausias."""
-        key = (name, demo)
+        key = (name, demo, lw)
         now = time.monotonic()
         try:
             z = float(zoom) if zoom else 0.0
@@ -655,58 +682,83 @@ class ObsServer(QObject):
             self._layout = out
             self._screens = [(n, (r.x(), r.y(), r.width(), r.height())) for n, r in screens]
 
-    def _widget(self, name):
-        w = self._inst.get(name)
+    def _widget(self, key):
+        w = self._inst.get(key)
         if w is None:
+            name, demo, lw = key
             w = BY_NAME[name].load()(self.ctx)
             w.preview_mode = True  # be greito laikmačio ir redagavimo rėmelio - kadrus piešiam patys
             w.obs_mode = True
-            self._inst[name] = w
+            w.obs_demo = demo
+            w.obs_width = lw
+            self._inst[key] = w
         return w
+
+    def widget_changed(self, name: str):
+        """Pakeisti vieno valdiklio nustatymai."""
+        self.rev += 1  # chat langelis dydį matuoja iš naujo
+        for key, w in self._inst.items():
+            if key[0] == name:
+                w.apply_settings()
+
+    def drop(self, name: str):
+        """Valdiklio kopija ištrinta."""
+        for key in [k for k in self._inst if k[0] == name]:
+            self._inst.pop(key).deleteLater()
+            self._idle.pop(key, None)
+        with self._lock:
+            for d in (self._wanted, self._frames, self._widths, self._zoom):
+                for key in [k for k in d if k[0] == name]:
+                    del d[key]
 
     def _tick(self):
         now = time.monotonic()
         with self._lock:
             wanted = [k for k, t in self._wanted.items() if now - t < IDLE_S]
             for k in [k for k, t in self._wanted.items() if now - t >= IDLE_S]:
-                self._wanted.pop(k, None)
-                self._frames.pop(k, None)
-                self._zoom.pop(k, None)
-                self._done.pop(k, None)
-                self._state.pop(k, None)
+                for d in (self._wanted, self._frames, self._widths, self._zoom, self._done, self._state):
+                    d.pop(k, None)
+        for k in wanted:
+            self._idle[k] = now
+        for k in [k for k, t in self._idle.items() if now - t > (DROP_S if k[2] else 600.0)]:
+            del self._idle[k]
+            w = self._inst.pop(k, None)
+            if w is not None:
+                w.deleteLater()
         self._ticks = getattr(self, "_ticks", 0) + 1
         if self._ticks % max(1, self.fps()) == 0:
             self._refresh_layout()
         if not wanted:
             return
         live = self.ctx.engine.latest
-        for name, demo in wanted:
+        for key in wanted:
+            name, demo, _ = key
+            if name not in BY_NAME:
+                continue
             snap = live
             if not snap.connected and not getattr(BY_NAME[name].load(), "OBS_ALWAYS", False):
                 if not demo:
-                    self._state.pop((name, demo), None)  # vėl prisijungus - perpiešti, net jei turinys tas pats
-                    self._done.pop((name, demo), None)
-                    self._store((name, demo), None)
+                    self._state.pop(key, None)  # vėl prisijungus - perpiešti, net jei turinys tas pats
+                    self._done.pop(key, None)
+                    self._store(key, None)
                     continue
                 snap = self.ctx.preview_snapshot()
-            w = self._inst.get(name)
+            w = self._inst.get(key)
             if w is not None and not w.FAST_CAPABLE and not getattr(w, "OBS_ALWAYS", False):
                 # laikmatis tankesnis (30/s) nei duomenys (10/s): to paties momento antrą kartą neskaičiuojam
-                done = (snap, self.rev, self.ctx.theme, self._zoom_for((name, demo), now), w.obs_demo)
-                old = self._done.get((name, demo))
+                done = (snap, self.rev, self.ctx.theme, self._zoom_for(key, now))
+                old = self._done.get(key)
                 if old is not None and old[0] is snap and old[1:] == done[1:]:
                     continue
-                self._done[(name, demo)] = done
+                self._done[key] = done
             try:
-                self._render(name, demo, snap)
+                self._render(*key[:2], snap, key[2])
             except Exception:  # noqa: BLE001 - vienas valdiklis neturi sustabdyti kitų
                 pass
 
-    def _render(self, name, demo, snap):
-        w = self._widget(name)
-        if w.obs_demo != demo:
-            w.obs_demo = demo
-            w._key = object()
+    def _render(self, name, demo, snap, lw=0):
+        fkey = (name, demo, lw)
+        w = self._widget(fkey)
         w.push(snap)
         changed = False
         if w.FAST_CAPABLE and snap.connected and w.cfg.get("smooth", True):
@@ -717,11 +769,14 @@ class ObsServer(QObject):
         h = w.final_height()
         if w.width() != width or w.height() != h:
             w.resize(width, h)
-        zoom = self._zoom_for((name, demo), time.monotonic())
-        key = (w._key, width, h, self.ctx.theme, demo, zoom)
-        if not changed and self._state.get((name, demo)) == key:
+        zoom = self._zoom_for(fkey, time.monotonic())
+        key = (w._key, width, h, self.ctx.theme, zoom)
+        if not changed and self._state.get(fkey) == key:
             return
-        self._state[(name, demo)] = key
+        self._state[fkey] = key
+        sc = w._scale()
+        with self._lock:
+            self._widths[fkey] = (round(width / sc), math.ceil(w.min_width() / sc))
         # visada loginis dydis × zoom (ne Windows ekrano mastelis: 125-150 % vaizdas OBS'e būdavo per didelis)
         img = QImage(max(1, round(width * zoom)), max(1, round(h * zoom)), QImage.Format.Format_ARGB32_Premultiplied)
         img.setDevicePixelRatio(zoom)
@@ -733,7 +788,7 @@ class ObsServer(QObject):
         buf.open(QIODevice.OpenModeFlag.WriteOnly)
         img.save(buf, "PNG", 85)  # greitesnis suspaudimas (dydis lokaliai nesvarbus)
         buf.close()
-        self._store((name, demo), bytes(ba.data()), zoom)
+        self._store(fkey, bytes(ba.data()), zoom)
 
     def _store(self, key, png, zoom=1.0):
         with self._lock:

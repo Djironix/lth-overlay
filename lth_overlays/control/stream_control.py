@@ -324,7 +324,6 @@ class ChatPanel(QFrame):
         self.view.setFrameShape(QFrame.Shape.NoFrame)
         self.view.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse
                                           | Qt.TextInteractionFlag.TextSelectableByKeyboard)
-        self.view.setStyleSheet(f"QTextBrowser {{ background: {T['surface']}; border: none; }}")
         self.view.document().setDocumentMargin(2)
         self.stack.addWidget(self.empty)
         self.stack.addWidget(self.view)
@@ -346,7 +345,10 @@ class ChatPanel(QFrame):
 
     # ---- šriftas ----
     def _apply_font(self):
-        self.view.document().setDefaultFont(ui_font(FONT_PX[self.font_key]))
+        # dydis ir stiliuje: vien setDefaultFont lango stilius rodant langą perrašo (po perkrovimo būdavo vėl 13 px)
+        px = FONT_PX[self.font_key]
+        self.view.setStyleSheet(f"QTextBrowser {{ background: {T['surface']}; border: none; font-size: {px}px; }}")
+        self.view.document().setDefaultFont(ui_font(px))
 
     def _font(self, key):
         self.font_key = key
@@ -736,6 +738,16 @@ class StreamControl(QWidget):
         cd_w = QWidget()
         cd = FlowLayout(8)
         cd_w.setLayout(cd)
+        fr_lbl = label("Game frame", "h3")
+        fr_lbl.setFixedHeight(34)
+        cd.addWidget(fr_lbl)
+        self.s_frame = Segmented({"ui": "iRacing UI", "screen": "Main screen"}, "ui")
+        self.s_frame.setToolTip("What viewers see in the frame on Not in game and BRB")
+        self.s_frame.changed.connect(lambda v: self.pkg.set("game_frame", v))
+        cd.addWidget(self.s_frame)
+        gap = QWidget()
+        gap.setFixedSize(12, 34)
+        cd.addWidget(gap)
         cd_lbl = label("Countdown", "h3")
         cd_lbl.setFixedHeight(34)
         cd.addWidget(cd_lbl)
@@ -1035,11 +1047,14 @@ class StreamControl(QWidget):
             self._sync_scene()
         elif top == "countdown":
             self._sync_countdown()
+        elif top == "game_frame":
+            self._sync_frame()
         elif top == "streamlabs":
             self._sync_events()
 
     def _sync_all(self):
         self._sync_scene()
+        self._sync_frame()
         self._sync_countdown()
         self._sync_status()
         self._sync_viewers()
@@ -1050,6 +1065,9 @@ class StreamControl(QWidget):
         cur = self.pkg.get("scene", "starting")
         for k, b in self.screen_btns.items():
             b.setChecked(k == cur)
+
+    def _sync_frame(self):
+        self.s_frame.set_value(self.pkg.get("game_frame", "ui"))
 
     def _sync_countdown(self):
         end = int(self.pkg.get("countdown.end_ms", 0) or 0)

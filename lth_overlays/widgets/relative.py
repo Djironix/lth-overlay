@@ -30,7 +30,7 @@ class RelativeWidget(TableWidget):
         self.WIDTHS = dict(type(self).WIDTHS, license=3.6 if c.get("license_style") == "full" else 2.0,
                            laps=self.laps_width(), brand=2.9 if c.get("brand_style", "logo") == "logo" else 2.3,
                            status=self.pit_width() if c.get("pit_style", "stop") != "badge" else 2.4)
-        self._cols = ["classbar"] + cols
+        self._cols = self._all_cols = ["classbar"] + cols
         rel = snap.relative
         me_i = next((i for i, r in enumerate(rel) if r.is_me), None)
         self._footer = self.footer_info(snap)

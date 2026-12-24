@@ -244,7 +244,7 @@ def test_stream_widget_is_drawn_sharp_at_logical_size(oapp):
         img = QImage.fromData(png)
         return img.width() / z, img.height() / z, z
     w, h, z = size("")
-    assert z == 1.0 and w == oapp.obs._inst["relative"].target_width()
+    assert z == 1.0 and w == oapp.obs._inst[("relative", True, 0)].target_width()
     w2, h2, z2 = size("2")
     assert z2 == 2.0 and (w2, h2) == (w, h)
     assert size("1.6")[2] == 1.5 and size("99")[2] == 1.0 and size("nan")[2] == 1.0 and size("x")[2] == 1.0
