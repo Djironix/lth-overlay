@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .fmt import lap_time
+
 CHANNELS = ("time", "speed", "throttle", "brake", "clutch", "steer", "gear", "rpm", "abs")
 FORMAT = 1
 MAX_LAPS = 80
@@ -47,10 +49,7 @@ class Lap:
 
 
 def fmt(t) -> str:
-    if t is None or not math.isfinite(t) or t <= 0:
-        return "–"
-    m, s = divmod(t, 60)
-    return f"{int(m)}:{s:06.3f}" if m else f"{s:.3f}"
+    return lap_time(t, minutes=False) or "–"
 
 
 class LapRecorder:

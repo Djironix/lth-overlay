@@ -10,6 +10,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+from .fmt import lap_time
+
 MIN_GAP_S = 20.0
 SHOW_S = 6.0
 QUEUE_TTL_S = 8.0
@@ -175,7 +177,4 @@ def on_straight(frame) -> bool:
 
 
 def fmt_lap(s: float) -> str:
-    if not s or s <= 0 or not math.isfinite(s):
-        return "-"
-    m, sec = divmod(s, 60)
-    return f"{int(m)}:{sec:06.3f}"
+    return lap_time(s) or "-"
