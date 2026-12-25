@@ -386,7 +386,7 @@ def test_sessions_saved_listed_and_loaded(engine, tmp_path):
 
 
 def test_suggested_driver_lists_are_optional(oapp, qapp):
-    from lth_overlays.control.drivers_page import SUGGESTED, suggested_drivers
+    from lth_overlays.control.drivers_page import suggested_drivers
     drivers = suggested_drivers()
     assert len(drivers) == 112 and len({d["id"] for d in drivers}) == 112
     oapp.config.data["onboarding_done"] = True

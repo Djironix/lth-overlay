@@ -50,7 +50,8 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install
-        run: pip install --require-hashes --no-deps --only-binary=:all: -r packaging/requirements-test.txt
+        run: |
+          pip install --require-hashes --no-deps --only-binary=:all: -r packaging/requirements-test.txt
       - name: Tests
         env:
           PYTHONUTF8: "1"  # kaip programos paleidiklis (-X utf8)

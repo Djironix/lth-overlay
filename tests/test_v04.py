@@ -587,7 +587,7 @@ def test_onboarding_walkthrough_applies_preset(oapp, qapp):
 
 
 def test_edit_mode_settings_button_opens_settings(oapp, qapp):
-    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
     oapp.preview_snapshot(wait=True)
     oapp.config.data["onboarding_done"] = True

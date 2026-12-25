@@ -20,12 +20,17 @@ downloaded separately and only the files in WEB_KEEP are copied in (no Qt 3D, Mu
 debug paks or other locales). The same files also go into dist/LTH-Overlays-webengine-<runtime>.zip (+ .sha256):
 installs without WebEngine (0.8.0 and small updates from it) download it once from the Stream tab.
 --no-web builds the old, smaller package.
+
+Supply chain: the Python archive and every wheel are pinned to an exact version and SHA-256 (PY_SHA256,
+requirements-app.txt, requirements-web.txt - see tools/update_lock.py). Anything else stops the build.
 """
 from __future__ import annotations
 
 import argparse
 import glob
+import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -39,9 +44,21 @@ from lth_timing import VERSION  # noqa: E402
 
 PY_URL = ("https://github.com/astral-sh/python-build-standalone/releases/download/20261026/"
           "cpython-3.13.18+20261026-x86_64-pc-windows-msvc-install_only_stripped.tar.gz")
-QT = "6.12.0"
-PACKAGES = [f"PySide6-Essentials=={QT}", "numpy", "pyyaml"]
-WEB_PACKAGES = [f"PySide6-Addons=={QT}", f"PySide6-WebEngine=={QT}.140"]
+# SHA256SUMS of that release; the unpacked files also match the 0.9.2 package that is already in use
+PY_SHA256 = "7369f7a35f261222a6ac8b3a87c1c88eeebee8af945d85346202591a64038dd3"
+APP_LOCK = os.path.join(ROOT, "packaging", "requirements-app.txt")
+WEB_LOCK = os.path.join(ROOT, "packaging", "requirements-web.txt")
+
+
+def locked(path: str) -> list:
+    """Užrakinto sąrašo paketai: ["PySide6-Essentials==6.12.0", ...]."""
+    with open(path, encoding="utf-8") as fh:
+        return re.findall(r"^([A-Za-z0-9_.-]+==[0-9][\w.]*)", fh.read(), re.M)
+
+
+PACKAGES = locked(APP_LOCK)
+WEB_PACKAGES = locked(WEB_LOCK)
+QT = PACKAGES[0].split("==")[1]
 # Qt WebEngine Widgets + what its DLLs and Python modules load (relative to site-packages/PySide6).
 # Python: QtWebEngineWidgets imports QtWebEngineCore, QtNetwork, QtPrintSupport, QtWebChannel; QtQuick (+ QtQml,
 # QtOpenGL) is imported first on purpose (see lth_overlays/webview.py). DLLs: dependency closure of those modules
@@ -87,7 +104,6 @@ def runtime_id() -> str:
     """Python + paketų rinkinio žymė. Pasikeitus - programos atnaujinimui reikia pilno zip.
     Qt WebEngine į ją neįeina: diegimai be jo atsinaujina mažu zip, o variklį (Studio programoje)
     parsisiunčia atskirai - LTH-Overlays-webengine-<runtime>.zip (žr. lth_boot.apply_addon)."""
-    import re
     py = re.search(r"cpython-([\d.]+)", PY_URL).group(1)
     qt = next((p.split("==")[1] for p in PACKAGES if p.startswith("PySide6")), "x")
     return f"py{py}-qt{qt}"
@@ -110,14 +126,37 @@ def log(*a):
     print("[build]", *a, flush=True)
 
 
-def fetch(url: str, cache: str) -> str:
+def sha256(path: str) -> str:
+    with open(path, "rb") as fh:
+        return hashlib.file_digest(fh, "sha256").hexdigest()
+
+
+def fetch(url: str, cache: str, sha: str) -> str:
+    """Parsiunčia (arba ima iš podėlio) ir patikrina SHA-256 - nesutapus kūrimas sustoja."""
     os.makedirs(cache, exist_ok=True)
     path = os.path.join(cache, url.rsplit("/", 1)[-1].replace("%2B", "+"))
     if not os.path.exists(path):
         log("downloading", url)
         urllib.request.urlretrieve(url, path + ".part")
         os.replace(path + ".part", path)
+    got = sha256(path)
+    if got != sha.lower():
+        os.remove(path)
+        raise SystemExit(f"checksum mismatch: {os.path.basename(path)}\n  expected {sha}\n  got      {got}")
     return path
+
+
+def pip_install(target: str, lock: str):
+    """Tik lock faile esantys paketai, tik wheel'ai, tik su sutampančiomis kontrolinėmis sumomis."""
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
+                           "--target", target, "--platform", "win_amd64", "--python-version", "3.13",
+                           "--implementation", "cp", "--only-binary=:all:", "--no-compile", "--no-deps",
+                           "--require-hashes", "-r", lock])
+
+
+def write_sha(path: str):
+    with open(path + ".sha256", "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(f"{sha256(path)}  {os.path.basename(path)}\n")
 
 
 def rm(path):
@@ -151,10 +190,7 @@ def add_web(site: str, work: str):
     """PySide6-Addons + PySide6-WebEngine į laikiną aplanką; į site/PySide6 - tik WEB_KEEP failai."""
     rm(work)
     log("installing", " ".join(WEB_PACKAGES), "(Qt WebEngine only)")
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
-                           "--target", work, "--platform", "win_amd64", "--python-version", "3.13",
-                           "--implementation", "cp", "--only-binary=:all:", "--no-compile", "--no-deps",
-                           *WEB_PACKAGES])
+    pip_install(work, WEB_LOCK)
     for rel in WEB_KEEP:
         dst = os.path.join(site, "PySide6", *rel.split("/"))
         if os.path.exists(dst):
@@ -178,6 +214,7 @@ def size_mb(path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--python-url", default=PY_URL)
+    ap.add_argument("--python-sha256", default=PY_SHA256, help="needed when --python-url is another archive")
     ap.add_argument("--out", default=os.path.join(ROOT, "dist"))
     ap.add_argument("--sign", action="store_true", help="sign the .exe files with signtool (Windows)")
     ap.add_argument("--no-web", action="store_true", help="without Qt WebEngine (Studio opens in the browser)")
@@ -191,7 +228,7 @@ def main():
     os.makedirs(target)
 
     # 1) portable Python
-    tgz = fetch(args.python_url, cache)
+    tgz = fetch(args.python_url, cache, args.python_sha256)
     log("extracting Python")
     with tarfile.open(tgz) as tf:
         tf.extractall(target, filter="data")  # creates python/
@@ -203,9 +240,7 @@ def main():
     # 2) Windows wheels into site-packages
     site = os.path.join(py, "Lib", "site-packages")
     log("installing", " ".join(PACKAGES))
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
-                           "--target", site, "--platform", "win_amd64", "--python-version", "3.13",
-                           "--implementation", "cp", "--only-binary=:all:", "--no-compile", *PACKAGES])
+    pip_install(site, APP_LOCK)
     prune(site, {"PySide6/" + k for k in WEB_KEEP} if web else set())
     if web:
         add_web(site, os.path.join(args.out, "_web"))
@@ -227,6 +262,7 @@ def main():
     for exe in ("LTH Overlays.exe", "LTH Diagnostics.exe"):
         shutil.copy2(os.path.join(ROOT, "packaging", "launcher", exe), os.path.join(target, exe))
     shutil.copy2(os.path.join(ROOT, "packaging", "README.txt"), os.path.join(target, "README.txt"))
+    shutil.copy2(os.path.join(ROOT, "THIRD-PARTY-NOTICES.md"), os.path.join(target, "THIRD-PARTY-NOTICES.txt"))
 
     with open(os.path.join(target, "runtime.txt"), "w", encoding="utf-8") as fh:
         fh.write(rid + "\n")
@@ -235,7 +271,6 @@ def main():
         sign(target)
 
     # atnaujinimo zip: tik app/ (programos atnaujinimas per Control Center)
-    import hashlib
     upath = os.path.join(args.out, f"LTH-Overlays-{VERSION}-update.zip")
     rm(upath)
     with zipfile.ZipFile(upath, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
@@ -243,10 +278,9 @@ def main():
             for f in files:
                 full = os.path.join(dp, f)
                 z.write(full, "app/" + os.path.relpath(full, app).replace(os.sep, "/"))
+        z.write(os.path.join(ROOT, "THIRD-PARTY-NOTICES.md"), "THIRD-PARTY-NOTICES.txt")
         z.writestr("update.json", f'{{"version": "{VERSION}", "runtime": "{rid}"}}')
-    h = hashlib.sha256(open(upath, "rb").read()).hexdigest()
-    with open(upath + ".sha256", "w", encoding="utf-8") as fh:
-        fh.write(f"{h}  {os.path.basename(upath)}\n")
+    write_sha(upath)
     with open(os.path.join(args.out, "runtime.txt"), "w", encoding="utf-8") as fh:
         fh.write(rid + "\n")
     with open(os.path.join(args.out, "release-runtime.txt"), "w", encoding="utf-8") as fh:
@@ -260,9 +294,7 @@ def main():
         with zipfile.ZipFile(wpath, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
             for rel in WEB_KEEP:
                 z.write(os.path.join(site, "PySide6", *rel.split("/")), "python/Lib/site-packages/PySide6/" + rel)
-        h = hashlib.sha256(open(wpath, "rb").read()).hexdigest()
-        with open(wpath + ".sha256", "w", encoding="utf-8") as fh:
-            fh.write(f"{h}  {os.path.basename(wpath)}\n")
+        write_sha(wpath)
         log(f"studio engine zip {os.path.getsize(wpath) / 1048576:.1f} MB -> {wpath}")
 
     log(f"folder size {size_mb(target):.0f} MB")
