@@ -8,6 +8,7 @@ Efektyvumas:
 """
 from __future__ import annotations
 
+import codecs
 import ctypes
 import mmap
 import re
@@ -58,16 +59,23 @@ _LOST = "\x81\x8d\x8f\x90\x9d"  # baitai, kurių cp1252 neturi: iRacing juos pal
 _BAD_YAML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f]")
 
 
+# „Ä“ + prarastas baitas po balsės - č (Petkevič, Kačinskas): ā po balsės nebūna, Đ - tik vardo pradžioje.
+# Kitur (Jānis, Đurić) neaišku, kuri raidė dingo, todėl nespėjam.
+_LOST_C = re.compile("(?<=[aeiouyąęėįųūāēīAEIOUY])Ä\ufffd")
+
+
 def repair_text(s: str) -> str:
     """Pataiso vardus, išsaugotus 0.7.0 ir senesnių versijų (UTF-8, perskaitytas kaip cp1252):
     "Å½iÅ«raitis" -> "Žiūraitis". Tikri vardai (pvz. "Åsa") nepakinta: grįžtama tik jei gaunasi teisingas UTF-8."""
     if not isinstance(s, str) or not any(m in s for m in _MOJI):
         return s
+    if _LOST_C.search(s):  # iki 0.9.2 išsaugoti vardai; „č“ jau tikra raidė, tad likusias dalis taisom atskirai
+        return "č".join(repair_text(x) for x in _LOST_C.split(s))
     out = bytearray()
     for ch in s:
-        if ch == "\ufffd":  # baitas prarastas (cp1252 neturi 0x81/0x8D/0x8F/0x90/0x9D): č, ā, Đ... neatspėsi
+        if ch == "\ufffd":  # baitas prarastas (cp1252 neturi 0x81/0x8D/0x8F/0x90/0x9D) - neatspėsi
             return s
-        if ch in _LOST:
+        if "\x80" <= ch <= "\x9f":  # baitas, paliktas kaip yra (č = "Ä" + 0x8D)
             out.append(ord(ch))
             continue
         try:
@@ -99,14 +107,25 @@ def clean_yaml(text: str) -> str:
     return _BAD_YAML.sub("", text)
 
 
+def _bad_byte(e):
+    """Netinkamas UTF-8 baitas - tik jis (ne visas tekstas) skaitomas kaip Windows-1252."""
+    if not isinstance(e, UnicodeDecodeError):
+        raise e
+    b, nxt = e.object[e.start], e.object[e.start + 1:e.start + 2]
+    if b in (0xC4, 0xC5) and nxt in (b"", b"\n", b"\r", b'"'):
+        return "", e.start + 1  # iRacing nukirpo vardą per vidurį raidės - pusės raidės nerodom
+    return (chr(b) if chr(b) in _LOST else bytes([b]).decode("cp1252")), e.start + 1
+
+
+codecs.register_error("lth-cp1252", _bad_byte)
+
+
 def decode_session(raw: bytes) -> str:
-    """Sesijos YAML tekstas. Nuo 2026 S4 iRacing jį rašo UTF-8 (lietuviškos raidės vardų laukuose);
-    senesni įrašai ir senesnės versijos - Windows-1252. Bandom UTF-8, nepavykus - cp1252."""
-    raw = raw.split(b"\0", 1)[0]
-    try:
-        return raw.decode("utf-8")
-    except UnicodeDecodeError:
-        return raw.decode("cp1252", errors="replace")
+    """Sesijos YAML tekstas. Nuo 2026 S4 iRacing jį rašo UTF-8 (lietuviškos raidės vardų laukuose); senesni įrašai -
+    Windows-1252. Pasitaiko ir abiejų viename tekste (vienas netinkamas baitas svetimame varde ar setup'o
+    pavadinime): iki 0.9.2 dėl jo visas tekstas buvo skaitomas kaip cp1252 ir dingdavo visų „č“."""
+    return raw.split(b"\0", 1)[0].decode("utf-8", errors="lth-cp1252")
+
 
 class LiveSource:
     """Teikia telemetrijos kadrus iš veikiančio iRacing."""

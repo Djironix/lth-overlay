@@ -60,6 +60,7 @@ class EngineThread(threading.Thread):
         """Gija nenutrūksta dėl klaidos: viską rašom į engine.log ir bandom iš naujo."""
         log = _EngineLog()
         log.write(f"start v{VERSION}")
+        win32.raise_reader_thread()
         last_err, repeats = None, 0
         while not self.stop_flag.is_set():
             try:
@@ -632,12 +633,39 @@ class OverlayApp(QObject):
             self._auto_profile(snap)
             self._apply_class_colors(snap)
         self._refresh_visibility(snap=snap)
+        due, smooth = [], False
         for name, w in self.widgets.items():
             if not w.isVisible():
                 continue
+            smooth = smooth or w.fast_active()
             spec = BY_NAME.get(name)  # kas kiek UI „tikų“ (0,1 s) - iš registro (ir kopijoms)
             if self._tick % (spec.rate if spec is not None else 1) == 0:
+                due.append(name)
+        rest = getattr(self, "_push_args", None)
+        if rest is not None and rest[0]:  # praėjęs ciklas nespėjo - likusius piešiam dabar, su naujais duomenimis
+            due = [n for n in rest[0] if n not in due] + due
+        if rest is not None:
+            self._push_timer.stop()
+        self._push_args = None
+        self._push_due(due, snap, 4 if smooth and len(due) > 1 else 0)
+
+    def _push_due(self, names: list, snap, gap_ms: int):
+        """Atnaujina valdiklius. gap_ms > 0 - po vieną su tarpais: visus nupiešus iš karto (10 kartų per s.)
+        sklandūs valdikliai (Inputs, radaras) kaskart užstrigdavo."""
+        while names:
+            w = self.widgets.get(names.pop(0))  # tarp žingsnių valdiklis galėjo būti išjungtas
+            if w is not None and w.isVisible():
                 w.push(snap)
+            if gap_ms and names:
+                t = getattr(self, "_push_timer", None)
+                if t is None:
+                    t = self._push_timer = QTimer(self)
+                    t.setSingleShot(True)
+                    t.setTimerType(Qt.TimerType.PreciseTimer)
+                    t.timeout.connect(lambda: self._push_due(*self._push_args))
+                self._push_args = (names, snap, gap_ms)
+                t.start(gap_ms)
+                return
 
     def _spike_check(self, cpu: float):
         """CPU šuolių žurnalas: kai apkrova šokteli, užrašom, kas tą sekundę dirbo

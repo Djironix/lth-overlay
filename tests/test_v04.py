@@ -1,5 +1,6 @@
 """v0.4 testai: valdiklių registras, standings klasės / aukštis, žaidėjo duomenys,
 config migracija, visų valdiklių piešimas ir Control Center (offscreen)."""
+import time
 import json
 import math
 import os
@@ -457,6 +458,8 @@ def test_inputs_fast_path_reads_engine_directly(oapp):
     w = oapp.widgets["inputs"]
     seq = eng.player.inp_seq
     w.show()
+    w.fast_tick(eng)
+    time.sleep(0.1)  # kreivė dar pasislenka iki paskutinio mėginio
     w.fast_tick(eng)
     assert not w.fast_tick(eng)  # nėra naujo mėginio - neperpiešiam
     eng.update(sim.step())

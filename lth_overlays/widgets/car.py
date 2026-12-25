@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import time
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -275,6 +276,9 @@ class InputsWidget(PanelWidget):
 
     def __init__(self, ctx):
         self._seq = -1
+        self._head = None  # kreivės dešinio krašto vieta mėginiais (trupmeninė): slenka pagal laikrodį
+        self._head_t = 0.0
+        self._flat = False
         self._wheel = None
         self._fcache = {}
         super().__init__(ctx)
@@ -289,28 +293,52 @@ class InputsWidget(PanelWidget):
         n = int(float(self.cfg.get("seconds", 4.0)) * 60)
         tr = {k: v[-n:] for k, v in (p.inputs or {}).items()}
         self._view = (tr, round(p.throttle, 2), round(p.brake, 2), round(p.clutch, 2), p.abs_active,
-                      p.speed, p.gear, p.steer, int(p.t * 60))
+                      p.speed, p.gear, p.steer, int(p.t * 60), None, 0)
         return (len(tr.get("throttle", ())), p.t, self.width(), self.height())
+
+    LAG = 2.0  # kreivė rodoma tiek mėginių (33 ms) vėliau, kad vėluojantis kadras jos nesustabdytų; stulpeliai - iškart
+
+    def _advance(self, seq: int, wall: float, now: float) -> bool:
+        """Kreivės slinkimas pagal laikrodį. Kadrai ateina netolygiai ir laikmatis su jais nesutampa, tad slenkant
+        po sveiką mėginį kreivė trūkčiojo. Vieta švelniai pritraukiama prie gautų duomenų. True - pasislinko."""
+        goal = seq + min(max(0.0, now - wall) * 60.0, 2.0) - self.LAG
+        dt = now - self._head_t
+        self._head_t = now
+        h = self._head
+        if h is None or abs(goal - h) > 12 or dt > 0.5:
+            new = goal
+        else:
+            new = h + dt * 60.0
+            new += (goal - new) * min(1.0, dt * 4.0)
+            new = max(h, new)
+        self._head = min(new, float(seq))
+        return self._head != h
 
     def fast_tick(self, timing) -> bool:
         pl = timing.player
-        if pl.inp_seq == self._seq:
-            return False  # naujo mėginio nėra (pauzė) - neperpiešiam
-        self._seq = pl.inp_seq
+        seq = int(pl.inp_seq)
+        moved = self._advance(seq, pl.inp_wall, time.perf_counter())
+        fresh = seq != self._seq
+        if not fresh and (not moved or self._flat or self._view is None):
+            return False  # nieko naujo (pauzė) arba visos kreivės lygios
         n = int(float(self.cfg.get("seconds", 4.0)) * 60)
-        arr = pl.input_trace(n)
-        if arr is None:
-            return False
-        f = timing.frame
-        speed, gear = round(float(f.get("Speed", 0.0) or 0.0), 1), int(f.get("Gear", 0) or 0)
-        last = getattr(self, "_last_arr", None)
-        if (last is not None and last[0].shape == arr.shape and last[1] == (speed, gear)
-                and np.array_equal(last[0], arr)):
-            return False  # stovint niekas nesikeičia - nepiešiam iš naujo
-        self._last_arr = (arr.copy(), (speed, gear))
-        tr = dict(zip(self.KEYS, arr))
-        self._view = (tr, float(arr[0, -1]), float(arr[1, -1]), float(arr[2, -1]), bool(arr[4, -1] > 0.5),
-                      speed, gear, float(arr[3, -1]), int(pl.inp_seq))
+        if fresh:
+            arr = pl.input_trace(n + 16)
+            if arr is None:
+                return False
+            self._seq = seq
+            f = timing.frame
+            speed, gear = round(float(f.get("Speed", 0.0) or 0.0), 1), int(f.get("Gear", 0) or 0)
+            flat, last = bool((arr == arr[:, :1]).all()), getattr(self, "_last", None)
+            now_vals = (arr.shape, tuple(arr[:, -1].tolist()), speed, gear)
+            if flat and self._flat and last == now_vals:
+                return False  # stovint niekas nesikeičia - nepiešiam iš naujo
+            self._flat, self._last = flat, now_vals
+            tr = dict(zip(self.KEYS, arr))
+            self._view = (tr, float(arr[0, -1]), float(arr[1, -1]), float(arr[2, -1]), bool(arr[4, -1] > 0.5),
+                          speed, gear, float(arr[3, -1]), seq, self._head, n)
+        else:
+            self._view = self._view[:9] + (self._head, n)
         return True
 
     def desired_height(self) -> int:
@@ -372,7 +400,7 @@ class InputsWidget(PanelWidget):
     def paint_content(self, p: QPainter):
         if self._view is None:
             return
-        tr, thr, brk, clu, abs_on, speed, gear, steer, seq = self._view
+        tr, thr, brk, clu, abs_on, speed, gear, steer, seq, head, span = self._view
         r = QRectF(self.rect())
         pal = self.pal
         lkey = (self.width(), self.height(), self.style_rev, tuple(sorted((k, repr(v)) for k, v in self.cfg.items()
@@ -413,7 +441,7 @@ class InputsWidget(PanelWidget):
         self._drew_bg = True
 
         if L["has_graph"]:
-            self._paint_traces(p, tr, graph, seq)
+            self._paint_traces(p, tr, graph, seq, head, span)
         if L["bars"]:
             x = rects["bars"].left()
             vals = [(thr, pal.good), (brk, pal.yellow if abs_on else pal.bad)]
@@ -454,14 +482,21 @@ class InputsWidget(PanelWidget):
         if L["wheel"]:
             self._paint_wheel(p, rects["wheel"], L, steer, gear, speed)
 
-    def _paint_traces(self, p: QPainter, tr: dict, graph: QRectF, seq: int):
+    def _paint_traces(self, p: QPainter, tr: dict, graph: QRectF, seq: int, head=None, span: int = 0):
+        """head - kuris mėginys (trupmeninis) yra ties dešiniu kraštu, span - kiek mėginių telpa į plotį.
+        Be head (peržiūra) kreivė užima visą plotį."""
         pal = self.pal
         pen_w = max(1.5, self._scale() * 1.8)
+        p.save()
+        p.setClipRect(graph.adjusted(0, -2 * pen_w, 0, 2 * pen_w), Qt.ClipOperation.IntersectClip)
         buckets = max(8, int(graph.width() / 5))  # grupė ~5 px (min + max): pikai lieka, piešti pigu
 
         def to_poly(idx, v, n, center, scale):
             v = np.clip(v * scale, -1, 1) if center else np.clip(v, 0, 1)
-            xs = graph.left() + idx * (graph.width() / max(1, n - 1))
+            if head is None:
+                xs = graph.left() + idx * (graph.width() / max(1, n - 1))
+            else:
+                xs = graph.right() - (head - (seq - (n - 1) + idx)) * (graph.width() / max(1, span - 1))
             ys = graph.center().y() - v * graph.height() / 2 if center else graph.bottom() - v * graph.height()
             return QPolygonF(list(map(QPointF, xs.tolist(), ys.tolist())))
 
@@ -495,6 +530,7 @@ class InputsWidget(PanelWidget):
                 idx = np.arange(lo, hi + 1)
                 p.drawPolyline(to_poly(idx, np.asarray(brake)[idx], n, False, 1.0))
         trace(tr.get("throttle"), pal.good)
+        p.restore()
 
     def _wheel_choice(self):
         """(paveikslėlio kelias arba "", nupiešto stiliaus raktas). Savas PNG > pasirinkta nuotrauka > stilius."""

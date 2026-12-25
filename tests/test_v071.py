@@ -320,8 +320,9 @@ def test_saved_mojibake_names_are_repaired(tmp_path):
         broken = n.encode("utf-8").decode("cp1252", errors="replace")
         assert repair_text(broken) == n, (broken, n)
         assert repair_text(n) == n  # real names never change
-    # lost byte (č = C4 8D, Latvian ā = C4 81, Đ = C4 90 all became "Ä\ufffd"): left as is, never guessed
-    for n in ("Jonas Kačinskas", "Jānis", "Đurić"):
+    # lost byte (č = C4 8D, Latvian ā = C4 81, Đ = C4 90 all became "Ä\ufffd"): left as is when unsure
+    # (after a vowel it can only be č, see test_v092)
+    for n in ("Jānis", "Đurić"):
         broken = n.encode("utf-8").decode("cp1252", errors="replace")
         assert repair_text(broken) == broken
     assert repair({"driver_name": "Ignas Å½iÅ«raitis", "x": [1, "Å½"]}) == {"driver_name": "Ignas Žiūraitis", "x": [1, "Ž"]}

@@ -1,6 +1,6 @@
 # LTH Overlays — produkto ir darbų planas (handoff)
 
-Atnaujinta: 2026-12-24 · Dabartinė versija: **v0.9.1** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
+Atnaujinta: 2026-12-26 · Dabartinė versija: **v0.9.2** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
 
 ---
 
@@ -27,6 +27,17 @@ Atnaujinta: 2026-12-24 · Dabartinė versija: **v0.9.1** · Toliau: Windows pati
    - Antivirusams draugiškai: jokio PyInstaller one-file, UPX, klaviatūros hook'ų, admin teisių ar kodo atsisiuntimo.
 
 ---
+
+## v0.9.2 — logotipai, Inputs slinkimas, LT raidės (2026-12-26)
+- Logotipai iš github.com/filippofilip95/car-logos-dataset per `tools/build_logos.py` (ženklas be užrašo, tamsūs - šviesūs).
+  StickPNG iš debesies nepasiekiamas. HPD, Ray, Williams rinkinyje nėra: HPD ir Williams kraštai išvalyti, Ray senas.
+- Inputs: `InputsWidget._advance` - kreivė slenka pagal laikrodį (trupmeninis mėginys, 33 ms vėlavimas), stulpeliai iškart.
+  Iki tol slinko po sveiką mėginį, kai ateidavo kadras. `sample_inputs` praleistus kadrus užpildo pagal SessionTime.
+  Vietos paklaida demo režime: 4,4 ms -> 0,5 ms; su praleidžiamais kadrais 104 ms -> 9 ms.
+- `_push_due`: kai rodomas sklandus valdiklis, kiti 10 Hz valdikliai piešiami po vieną kas 4 ms, ne visi iš karto.
+- `win32.raise_reader_thread`: telemetrijos gija gauna aukštesnį prioritetą programos klasės viduje (Windows netikrinta).
+- LT raidės: `decode_session` netinkamą UTF-8 baitą taiso vietoje. Iki tol dėl vieno tokio visas tekstas buvo skaitomas
+  kaip cp1252 ir dingdavo „č“ (0x8D). Jau išsaugotuose varduose „Ä�“ po balsės - č; kitur nespėjama.
 
 ## v0.9.1 — stream overlay'ų dydis, chat dydis, Valkyrie (2026-12-24)
 - Overlay'us scenoje: langelis = overlay'aus plotis (`custom[].lw`, be mastelio), aukštis pagal turinį. Puslapis

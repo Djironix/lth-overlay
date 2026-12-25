@@ -538,6 +538,17 @@ def adapter_key(instance: str) -> str:
     return m.group(1) if m else instance
 
 
+def raise_reader_thread() -> bool:
+    """Telemetrijos skaitymo gija: programos prioritetas žemas, bet ši gija (vos keli % vieno branduolio) turi
+    pabusti laiku, kitaip, kai žaidimas apkrauna procesorių, praleidžiami kadrai ir Inputs kreivė trūkčioja."""
+    if not IS_WIN:
+        return False
+    try:
+        return bool(_k32.SetThreadPriority(ctypes.c_void_p(-2), 2))  # GetCurrentThread(), THREAD_PRIORITY_HIGHEST
+    except OSError:
+        return False
+
+
 def set_low_priority(on: bool) -> bool:
     """Programos prioritetas Windows'e: Below normal (rekomenduojama) arba Normal.
     iRacing visada gauna procesorių pirmas - mūsų trumpi darbo šuoliai jam netrukdo. Admin teisių nereikia."""

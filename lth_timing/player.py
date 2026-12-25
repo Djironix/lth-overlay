@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import re
+import time
 from collections import deque
 from dataclasses import dataclass, field
 
@@ -230,11 +231,13 @@ class PlayerTracker:
         self._inc_last = (0, -1e9)
         self._dc_prev = {}
         self._dc_events = deque(maxlen=6)
-        n = int(INPUT_SECONDS * 60)
+        n = int(INPUT_SECONDS * 60) + 24  # atsarga: Inputs kreivė slenka truputį vėliau nei duomenys
         self._inp = np.zeros((5, n), dtype=np.float32)
         self._inp_i = 0
         self._inp_n = 0
         self.inp_seq = 0  # didėja su kiekvienu nauju mėginiu (Inputs valdiklis žino, ar perpiešti)
+        self.inp_wall = 0.0  # kada (perf_counter) atėjo paskutinis mėginys
+        self._inp_t = None  # jo SessionTime
         self._g = deque(maxlen=20)
         self._last_t = None
         self._prev_fuel = None
@@ -247,14 +250,30 @@ class PlayerTracker:
             return
         i = self._inp_i
         buf = self._inp
-        buf[0, i] = f.get("Throttle", 0.0)
-        buf[1, i] = f.get("Brake", 0.0)
-        buf[2, i] = 1.0 - float(f.get("Clutch", 1.0))  # iRacing: 1 = sankaba atleista
-        buf[3, i] = f.get("SteeringWheelAngle", 0.0)
-        buf[4, i] = 1.0 if f.BrakeABSactive else 0.0
-        self._inp_i = (i + 1) % buf.shape[1]
-        self._inp_n = min(self._inp_n + 1, buf.shape[1])
-        self.inp_seq += 1
+        size = buf.shape[1]
+        new = np.array((f.get("Throttle", 0.0) or 0.0, f.get("Brake", 0.0) or 0.0,
+                        1.0 - float(f.get("Clutch", 1.0)),  # iRacing: 1 = sankaba atleista
+                        f.get("SteeringWheelAngle", 0.0) or 0.0, 1.0 if f.BrakeABSactive else 0.0), dtype=np.float32)
+        t = f.get("SessionTime", None)
+        gap = 1.0 / 60 if t is None or self._inp_t is None else float(t) - self._inp_t
+        self._inp_t = None if t is None else float(t)
+        old = buf[:, i - 1]
+        if self._inp_n and abs(gap) < 0.004 and np.array_equal(old, new):
+            return  # tas pats kadras (pauzė)
+        # kompiuteriui užstrigus dalis kadrų praleidžiama: tarpą užpildom, kad kreivė slinktų laiko, o ne kadrų greičiu
+        k = int(round(gap * 60)) if self._inp_n and 0 < gap <= 0.25 else 1
+        if k > 1:
+            w = (np.arange(1, k + 1, dtype=np.float32) / k)[None, :]
+            seg = old[:, None] * (1 - w) + new[:, None] * w
+            seg[4] = new[4]
+            buf[:, (i + np.arange(k)) % size] = seg
+        else:
+            k = 1
+            buf[:, i] = new
+        self._inp_i = (i + k) % size
+        self._inp_n = min(self._inp_n + k, size)
+        self.inp_wall = time.perf_counter()
+        self.inp_seq += k
 
     def input_trace(self, n: int):
         """Paskutiniai n mėginių (5, n) - kopija; saugu skaityti iš UI gijos."""
