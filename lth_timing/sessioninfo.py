@@ -38,8 +38,118 @@ def _quote(m: re.Match) -> str:
     return '%s: "%s"' % (m.group(1), value.replace("\\", "\\\\").replace('"', '\\"'))
 
 
+# ---- greitas skaitymas ----
+# iRacing tekstas - tik „raktas: reikšmė“ ir „- “ sąrašai, tad pakanka paprasto skaitytuvo (~6x greičiau; kol
+# skaitoma, langų gija dėl GIL piešia protarpiais). Rezultatas turi būti toks pat kaip PyYAML: viskas, kas bent
+# kiek neįprasta, meta _Odd, ir tekstą skaito PyYAML.
+class _Odd(ValueError):
+    pass
+
+
+_QUOTED_KEYS = frozenset(re.findall(r"\w+", _UNSAFE_KEYS.pattern.split("(?:", 1)[1].split(")", 1)[0]))
+# Simboliai, kuriuos YAML laiko eilutės pabaiga ar klaida (tabuliacija, NEL, BOM...)
+_ODD_CHARS = re.compile("[^\n\x20-\x7e\xa0-\u2027\u202a-\ud7ff\ue000-\ufefe\uff00-\ufffd\U00010000-\U0010ffff]")
+_BLANK = re.compile(r"\n(?: *\n)+")
+_LINE = re.compile(r"^( *+)(- )?+([A-Za-z0-9_][\w ()/.%+-]{0,200}+)(?<! ):( .*+)?+$", re.MULTILINE | re.ASCII)
+_INT = re.compile(r"-?(?:0|[1-9][0-9]*)")
+_FLOAT = re.compile(r"-?[0-9]+\.[0-9]*")
+_UNIT = re.compile(r"[^0-9A-Fa-fxinINFTtZz_:+. -]")  # yra ženklas, kurio neturi joks YAML skaičius ar data („6.93 km“)
+_WORDS = frozenset(("yes", "no", "true", "false", "on", "off", "null", "y", "n"))  # YAML jas paverčia bool / None
+
+
+def _scalar(v: str):
+    """Reikšmė be kabučių ar su jomis (viena eilutė) - kaip ją supranta PyYAML."""
+    c = v[0]
+    if c == '"':
+        if v[-1] == '"' and len(v) > 1 and "\\" not in v and '"' not in v[1:-1]:
+            return v[1:-1]
+    elif _INT.fullmatch(v):
+        return int(v)
+    elif _FLOAT.fullmatch(v):
+        return float(v)
+    elif ": " in v or " #" in v or v[-1] == ":":
+        raise _Odd(v)
+    elif c > "\x7f" or c == "_" or ("a" <= c.lower() <= "z" and v.lower() not in _WORDS):
+        return v
+    elif c not in "'+-.~" and not c.isalnum() or v[:2] == "- " or v == "-":
+        raise _Odd(v)
+    elif c in "+-.0123456789" and _UNIT.search(v):
+        return v
+    return yaml.load("k: " + v, Loader=_Loader)["k"]  # datos, 0x..., 1:30, kabutės viduje ir pan.
+
+
+def _parse_fast(text: str) -> dict:
+    """Kaip yaml.load(_UNSAFE_KEYS.sub(_quote, text)), bet tik įprastam iRacing tekstui. _Odd - neįprastas."""
+    if "\r" in text:
+        text = text.replace("\r\n", "\n")
+    if _ODD_CHARS.search(text):
+        raise _Odd("chars")
+    text = _BLANK.sub("\n", text).strip("\n")
+    if text.startswith("---\n"):
+        text = text[4:]
+    if text.endswith("\n..."):
+        text = text[:-4]
+    rows = _LINE.findall(text)
+    if not rows or len(rows) != text.count("\n") + 1:
+        raise _Odd("line")  # bent viena eilutė ne „raktas: reikšmė“
+    root: dict = {}
+    stack = [(0, root, False)]  # (įtrauka, dict arba list, ar sąrašas)
+    top_ind, top, _ = stack[0]
+    pend = None  # raktas be reikšmės žodyne top: jam priklausys gilesnis blokas arba sąrašas
+    memo, keys = {}, {}  # dauguma reikšmių kartojasi
+    for ind_s, dash, key, val in rows:
+        ind = len(ind_s)
+        if dash:
+            if pend is not None and ind >= top_ind:
+                lst = top[pend] = []
+                stack.append((ind, lst, True))
+            else:
+                while len(stack) > 1 and (stack[-1][0] > ind or not stack[-1][2]):
+                    stack.pop()
+                if stack[-1][0] != ind or not stack[-1][2]:
+                    raise _Odd("indent")
+                lst = stack[-1][1]
+            top_ind, top = ind + 2, {}
+            lst.append(top)
+            stack.append((top_ind, top, False))
+        elif ind != top_ind:
+            if ind > top_ind:
+                if pend is None:
+                    raise _Odd("indent")
+                d = top[pend] = {}
+                top_ind, top = ind, d
+                stack.append((ind, d, False))
+            else:
+                while len(stack) > 1 and (stack[-1][0] > ind or stack[-1][2]):
+                    stack.pop()
+                top_ind, top, _ = stack[-1]
+                if top_ind != ind:
+                    raise _Odd("indent")
+        pend = None
+        if key not in keys:
+            if not isinstance(_scalar(key), str):
+                raise _Odd(key)
+            keys[key] = key in _QUOTED_KEYS
+        if val and keys[key] and not dash:  # žr. _quote
+            v = val[1:].rstrip()
+            top[key] = _scalar(v) if len(v) > 1 and v[0] == v[-1] == '"' else v
+        elif val in memo:
+            top[key] = memo[val]
+        else:
+            v = val.strip(" ")
+            if v:
+                top[key] = memo[val] = _scalar(v)
+            else:
+                top[key], pend = None, key
+    return root
+
+
 def parse_yaml(text: str) -> dict:
     text = text.rstrip("\x00")
+    try:
+        return _parse_fast(text)
+    except Exception:  # noqa: BLE001 - neįprastas (ar sugadintas) tekstas: tegul sprendžia PyYAML
+        pass
     text = _UNSAFE_KEYS.sub(_quote, text)
     data = yaml.load(text, Loader=_Loader)
     return data if isinstance(data, dict) else {}

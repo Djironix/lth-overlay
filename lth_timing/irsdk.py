@@ -68,7 +68,7 @@ _LOST_C = re.compile("(?<=[aeiouyąęėįųūāēīAEIOUY])Ä\ufffd")
 def repair_text(s: str) -> str:
     """Pataiso vardus, išsaugotus 0.7.0 ir senesnių versijų (UTF-8, perskaitytas kaip cp1252):
     "Å½iÅ«raitis" -> "Žiūraitis". Tikri vardai (pvz. "Åsa") nepakinta: grįžtama tik jei gaunasi teisingas UTF-8."""
-    if not isinstance(s, str) or not any(m in s for m in _MOJI):
+    if not isinstance(s, str) or s.isascii() or not any(m in s for m in _MOJI):
         return s
     if _LOST_C.search(s):  # iki 0.9.2 išsaugoti vardai; „č“ jau tikra raidė, tad likusias dalis taisom atskirai
         return "č".join(repair_text(x) for x in _LOST_C.split(s))

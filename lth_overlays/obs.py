@@ -33,15 +33,18 @@ import os
 import re
 import secrets
 import socket
+import struct
 import sys
 import threading
 import time
 import traceback
+import zlib
 from concurrent.futures import TimeoutError as FutureTimeout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, QPoint, Qt, QTimer
+import numpy as np
+from PySide6.QtCore import QObject, QPoint, Qt, QTimer
 from PySide6.QtGui import QImage, QRegion
 from PySide6.QtWidgets import QWidget
 
@@ -206,6 +209,19 @@ def _index_html(server) -> str:
             "while iRacing is not running.</p><h2>Whole layout (one source per monitor)</h2><ul>"
             f"{screens}</ul><h2>Stream scenes (1920x1080)</h2><table>{scenes}</table>"
             f"<h2>Single widgets</h2><table>{''.join(rows)}</table></body></html>")
+
+
+def png_bytes(img: QImage) -> bytes:
+    """PNG be eilučių filtrų ir su greičiausiu zlib: ~4x greičiau nei QImage.save, dydis panašus, pikseliai tie patys."""
+    img = img.convertToFormat(QImage.Format.Format_RGBA8888)
+    w, h = img.width(), img.height()
+    rows = np.zeros((h, w * 4 + 1), np.uint8)  # pirmas eilutės baitas - filtras (0 - nėra)
+    rows[:, 1:] = np.frombuffer(img.constBits(), np.uint8).reshape(h, img.bytesPerLine())[:, :w * 4]
+    out = [b"\x89PNG\r\n\x1a\n"]
+    for kind, data in ((b"IHDR", struct.pack(">2I5B", w, h, 8, 6, 0, 0, 0)), (b"IDAT", zlib.compress(rows, 1)),
+                       (b"IEND", b"")):
+        out += (struct.pack(">I", len(data)), kind, data, struct.pack(">I", zlib.crc32(data, zlib.crc32(kind))))
+    return b"".join(out)
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -990,12 +1006,7 @@ class ObsServer(QObject):
         self._store(fkey, self._encode(img), zoom)
 
     def _encode(self, img: QImage):
-        ba = QByteArray()
-        buf = QBuffer(ba)
-        buf.open(QIODevice.OpenModeFlag.WriteOnly)
-        img.save(buf, "PNG", 85)  # greitesnis suspaudimas (dydis lokaliai nesvarbus)
-        buf.close()
-        return bytes(ba.data())
+        return png_bytes(img)
 
     def _store(self, key, png, zoom=1.0):
         with self._lock:

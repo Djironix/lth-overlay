@@ -243,7 +243,7 @@
     }
     return changed;
   }
-  function wake() { wakeAt = performance.now(); }  // something changed: a still picture is drawn again
+  function wake() { wakeAt = performance.now(); run(); }  // something changed: a still picture is drawn again
   function build() {
     const {th, pal} = theme();
     loadFont(th.font);
@@ -317,6 +317,7 @@
     syncMedia();
     tickCount();
     syncCamera(!!cam);
+    run();  // every change of the scene, settings, chat, goal or edit mode ends here
   }
   let holes = [], holeRound = 0;
   function tickCount() {
@@ -1646,21 +1647,31 @@
   let last = 0, t0 = performance.now(), raf = 0, paused = false, blank = false;
   const FPS = {full: 30, light: 15, still: 15};
   const STILL_MS = 2500;  // "still": the background moves this long after a change, then the picture stays
+  const quality = () => (FPS[state.quality] ? state.quality : "full");
+  // Live without a camera frame (and own media): nothing to draw, so nothing is drawn
+  const nothing = () => !idea || (scene === "live" && (!holes.length || quality() === "still"));
+  function idle(now) {  // the canvas already shows the right picture and it doesn't move
+    if (idea && idea.ready && !idea.ready()) return false;  // 3D background still loading
+    if (quality() === "still" && !editing && now - wakeAt > STILL_MS) return true;
+    return blank && nothing();
+  }
+  function run() {  // starts the loop again if it stopped and there is something to draw
+    if (!raf && !paused && document.visibilityState !== "hidden" && !idle(performance.now())) raf = requestAnimationFrame(frame);
+  }
+  setInterval(run, 250);  // whatever changed and however: the picture never stays behind for longer than this
   function frame(now) {
+    raf = 0;
+    if (idle(now)) return;  // no more frames until run()
     raf = requestAnimationFrame(frame);
-    const q = FPS[state.quality] ? state.quality : "full", fps = FPS[q];
+    const fps = FPS[quality()];
     if (now - last < 1000 / fps - 2) return;
-    if (idea && idea.ready && !idea.ready()) wakeAt = now;  // 3D background still loading
-    if (q === "still" && !editing && now - wakeAt > STILL_MS) return;
-    // Live without a camera frame (and own media): nothing to draw, so nothing is drawn
-    const nothing = !idea || (scene === "live" && (!holes.length || q === "still"));
-    if (nothing && blank) return;
-    blank = nothing;
+    if (idea && idea.ready && !idea.ready()) wakeAt = now;
+    blank = nothing();
     const dt = Math.min(0.1, (now - (last || now)) / 1000);
     last = now;
     const t = (now - t0) / 1000;
     ctx.clearRect(0, 0, W, H);
-    if (nothing) return;
+    if (blank) return;
     if (scene !== "live") {
       if (!idea.layer) ctx.drawImage(base || (base = makeBase(basePal)), 0, 0);
       else if (idea.ready && !idea.ready()) { ctx.fillStyle = basePal.bg; ctx.fillRect(0, 0, W, H); }  // 3D still loading
@@ -1673,7 +1684,7 @@
     }
   }
   function loop() {  // exactly one loop, and none while the page is hidden or paused by the Studio
-    cancelAnimationFrame(raf);
+    cancelAnimationFrame(raf); raf = 0;
     if (!paused && document.visibilityState !== "hidden") { blank = false; raf = requestAnimationFrame(frame); }
   }
   document.addEventListener("visibilitychange", loop);
