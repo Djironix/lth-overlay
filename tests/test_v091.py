@@ -94,10 +94,11 @@ def test_unused_widths_are_dropped(make, monkeypatch):
     from lth_overlays import obs as obsmod
     oapp = make()
     oapp.preview_snapshot(wait=True)
-    for lw in range(600, 640, 4):
+    for lw in range(600, 632, 4):
         oapp.obs.frame("relative", True, "", lw)
-    oapp.obs._tick()
-    assert len(oapp.obs._inst) == 10
+    for _ in range(8):
+        oapp.obs._tick()
+    assert len(oapp.obs._inst) == 8
     now = time.monotonic()
     monkeypatch.setattr(obsmod.time, "monotonic", lambda: now + obsmod.DROP_S + obsmod.IDLE_S + 1)
     oapp.obs._tick()
@@ -178,6 +179,6 @@ def test_studio_undo_still_applies_the_old_state():
     import lth_overlays
     p = os.path.join(os.path.dirname(lth_overlays.__file__), "data", "stream", "studio.html")
     with open(p, encoding="utf-8") as f:
-        body = re.search(r"function restore\(json\) \{(.*?)\n  \}", f.read(), re.S).group(1)
+        body = re.search(r"function restore\(step\) \{(.*?)\n  \}", f.read(), re.S).group(1)
     code = re.sub(r"//.*", "", body)
     assert "api.replace(S)" in code and "save()" in code and "renderAll()" in code

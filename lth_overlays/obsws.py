@@ -1,7 +1,7 @@
 """OBS websocket v5 klientas (OBS 28+, numatytas prievadas 4455) per mūsų wsclient.
 
-Visas tinklo darbas - vienoje darbo gijoje; UI gija tik deda darbus į eilę (connect, set_program_scene,
-setup_stream, sync_sources) ir gauna būseną per Qt signalą. Niekas neblokuoja UI.
+Visas tinklo darbas - vienoje darbo gijoje; UI gija tik deda darbus į eilę (connect, setup_stream,
+sync_sources) ir gauna būseną per Qt signalą. Niekas neblokuoja UI.
 
 setup_stream sukuria (arba atnaujina) vieną sceną „LTH Stream“: apačioje du vaizdo šaltiniai - iRacing UI
 programos langas („LTH iRacing UI“, window capture; Starting soon / BRB žaidimo rėme) ir simuliatorius
@@ -137,7 +137,7 @@ def _rect(v):
 
 
 def source_plan(layout: dict, state: dict) -> dict:
-    """Vaizdo šaltinių ir kameros vieta dabartinei scenai (taip pat kaip engine.js gameRect / camRect).
+    """Vaizdo šaltinių ir kameros vieta dabartinei scenai (taip pat kaip logic.js gameRect / camRect).
     -> {UI | GAME | SCREEN | CAMERA: (stačiakampis | None, įjungtas)}
     UI - Not in game / BRB žaidimo rėme; GAME - Live per visą ekraną; SCREEN - rėme vietoj UI, jei pasirinkta,
     kitaip (senas, nemigruotas) - abu atvejai."""
@@ -818,9 +818,6 @@ class ObsWs(QObject):
 
     def active(self) -> bool:
         return self._thread is not None
-
-    def set_program_scene(self, name: str) -> Future:
-        return self._submit(lambda c: c.request("SetCurrentProgramScene", {"sceneName": name}))
 
     def setup_stream(self, base_url: str, layout: dict, state: dict) -> Future:
         win = self.windows

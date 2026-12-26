@@ -1,7 +1,7 @@
 """Vietiniai puslapiai (Studio, programos peržiūra) programos viduje per Qt WebEngine.
 
 Qt WebEngine yra tik pilname Windows pakete (PySide6-Addons + PySide6-WebEngine). Kūrimo aplinkoje ar senesniame
-diegime jo gali nebūti - tada available() == False ir Studio atidaroma naršyklėje.
+diegime jo gali nebūti - tada available() == False: Stream skirtukas siūlo jį atsisiųsti, peržiūros nėra.
 
 Saugumas ir atmintis:
 - profilis be disko (off-the-record): jokio podėlio, slapukų ar leidimų diske;
@@ -223,19 +223,8 @@ def _make_classes():
     return _classes
 
 
-FIT_PAGE = """<!doctype html><html><head><meta charset="utf-8"><style>
-html,body{margin:0;background:#000;overflow:hidden;width:100%%;height:100%%}
-iframe{position:absolute;left:0;top:0;width:1920px;height:1080px;border:0;transform-origin:0 0}
-</style></head><body><iframe id="f" src="%s" allow="autoplay"></iframe><script>
-function fit(){const k=Math.min(innerWidth/1920,innerHeight/1080),f=document.getElementById("f");
-f.style.transform="scale("+k+")";f.style.left=((innerWidth-1920*k)/2)+"px";f.style.top=((innerHeight-1080*k)/2)+"px";}
-addEventListener("resize",fit);fit();
-</script></body></html>"""
-
-
-def make_view(holder, url: str, muted: bool = False, fit: bool = False, camera: bool = False):
-    """QWebEngineView su vietiniu puslapiu. holder - ilgiau gyvenantis valdiklis (profilio tėvas). None - nepavyko.
-    fit - 1920x1080 puslapis sumažinamas iki vaizdo dydžio (peržiūra)."""
+def make_view(holder, url: str, muted: bool = False, camera: bool = False):
+    """QWebEngineView su vietiniu puslapiu. holder - ilgiau gyvenantis valdiklis (profilio tėvas). None - nepavyko."""
     if not available():
         return None
     try:
@@ -243,11 +232,7 @@ def make_view(holder, url: str, muted: bool = False, fit: bool = False, camera: 
     except ImportError:  # pvz. QApplication sukurtas be AA_ShareOpenGLContexts arba trūksta modulio
         return None
     view = cls(holder, muted=muted, camera=camera)
-    if fit:
-        base, _, name = url.rpartition("/")
-        view.setHtml(FIT_PAGE % name, QUrl(base + "/"))
-    else:
-        view.setUrl(QUrl(url))
+    view.setUrl(QUrl(url))
     return view
 
 

@@ -104,17 +104,32 @@ def _fill(dst: dict, src: dict):
             _fill(dst[k], v)
 
 
-PRIVATE = (("obs_ws",), ("streamlabs", "socket_token"), ("obs_exe",))  # į state.json neišeina
+PRIVATE = ("obs_ws", "obs_exe")  # į state.json neišeina
+SL_LINKS = {"alert": "alert-box", "chat": "chat-box"}  # streamlabs.<raktas>_url -> valdiklio rūšis
 
 
 def public_state(state: dict) -> dict:
-    out = copy.deepcopy(state)
-    for path in PRIVATE:
-        d = out
-        for k in path[:-1]:
-            d = d.get(k) if isinstance(d, dict) else None
-        if isinstance(d, dict):
-            d.pop(path[-1], None)
+    """Būsena puslapiams (bet kuri vietinė programa ją gali perskaityti). Streamlabs nuorodose ir žetone - slapti
+    raktai, todėl vietoj jų tik požymiai: <alert|chat>_set - gera nuoroda yra, _bad - įrašyta, bet netinkama."""
+    out = copy.deepcopy({k: v for k, v in state.items() if k not in PRIVATE and k != "streamlabs"})
+    sl = state.get("streamlabs") if isinstance(state.get("streamlabs"), dict) else {}
+    flags = out["streamlabs"] = {}
+    for name, kind in SL_LINKS.items():
+        url = str(sl.get(f"{name}_url") or "").strip()
+        bad = bool(widget_problem(url, kind))
+        flags[f"{name}_set"], flags[f"{name}_bad"] = bool(url) and not bad, bad
+    return out
+
+
+def merge_patch(target, patch: dict) -> dict:
+    """JSON merge patch (RFC 7396; logic.js patch): null - raktas pašalinamas, sąrašai ir reikšmės keičiami visi.
+    Grąžina naują, target nekeičia."""
+    out = dict(target) if isinstance(target, dict) else {}
+    for k, v in patch.items():
+        if v is None:
+            out.pop(k, None)
+        else:
+            out[k] = merge_patch(out.get(k), v) if isinstance(v, dict) else copy.deepcopy(v)
     return out
 
 
@@ -126,15 +141,13 @@ _SL_RE = {
 
 def clean_widget_url(url: str) -> str:
     """Įklijuota nuoroda: be tarpų / kabučių, http -> https, twitchalerts.com -> streamlabs.com. Žetono raidžių nekeičiam."""
-    import re
     u = (url or "").strip().strip("\"'").strip()
     u = re.sub(r"^http://", "https://", u, flags=re.I)
     return re.sub(r"^https://(www\.)?twitchalerts\.com/", "https://streamlabs.com/", u, flags=re.I)
 
 
 def widget_problem(url: str, kind: str) -> str:
-    """Streamlabs valdiklio nuoroda (kaip engine.js slWidget). "" - tinka arba tuščia; kitaip - ką pasakyti."""
-    import re
+    """Streamlabs valdiklio nuoroda (kaip logic.js linkOk). "" - tinka arba tuščia; kitaip - ką pasakyti."""
     url = clean_widget_url(url)
     if not url or re.match(_SL_RE[kind], url, re.I):
         return ""
@@ -297,15 +310,15 @@ def _check_rect(v, what):
     _need(isinstance(v, list) and len(v) == 4 and all(_num_ok(x) for x in v) and v[2] > 0 and v[3] > 0, what)
 
 
-STUDIO_KEYS = ("theme", "scene", "game_frame", "quality", "goal", "brand", "texts", "camera", "countdown", "bar", "layout", "style", "custom",
-               "media", "streamlabs")
+STUDIO_KEYS = ("theme", "scene", "game_frame", "quality", "goal", "brand", "texts", "camera", "countdown", "bar", "layout",
+               "style", "custom", "media", "streamlabs")
 _STR_FIELDS = {"brand": ("title", "subtitle", "logo", "accent", "accent2"),
                "camera": ("name", "corner", "size", "source", "device", "device_name"), "bar": ("pos",)}
 _BOOL_FIELDS = {"camera": ("show", "mirror"), "bar": ("show",)}
 
 
 def check_studio_state(data) -> dict:
-    """Studijos POST kūnas -> tik leidžiami raktai (tipai patikrinti). Blogas - ValueError."""
+    """Studijos skyriai (jau sulieti su esama būsena) -> tik leidžiami raktai, tipai patikrinti. Blogas - ValueError."""
     _need(isinstance(data, dict), "state")
     out = {}
     for k in STUDIO_KEYS:
@@ -343,9 +356,11 @@ def check_studio_state(data) -> dict:
         elif k == "bar":
             items = v.get("items", [])
             _need(isinstance(items, list) and all(isinstance(x, str) for x in items), "bar.items")
+            if "items" in v:
+                v = dict(v, items=[x for x in items if x in BAR_ITEMS])
         elif k == "streamlabs":
             v = {f: v[f] for f in ("alert_url", "chat_url") if f in v}
-            _need(all(isinstance(x, str) for x in v.values()), "streamlabs")
+            _need(all(isinstance(x, str) and len(x) <= 2000 for x in v.values()), "streamlabs")
         elif k == "layout":
             for sc, els in v.items():
                 _need(isinstance(els, dict), "layout")
@@ -553,7 +568,6 @@ class LiveInfo:
         self.last_sub = None
         self.viewers = None
         self.viewers_t = 0.0
-        self.test_seen = False
         self._ids = collections.deque(maxlen=300)
 
     def apply(self, ev: dict) -> bool:
@@ -563,7 +577,6 @@ class LiveInfo:
                     return False
                 self._ids.append(ev["id"])
             if ev.get("test"):
-                self.test_seen = True
                 return False
             k = ev.get("kind")
             if k == "donation":
@@ -750,11 +763,18 @@ class StreamPackage(QObject):
             fut.set_exception(e)
 
     # ---- studija (POST /stream/state.json) ----
+    def save_studio(self, data) -> dict:
+        """apply_studio + kas dabar įrašyta: Studio iškart mato, ką serveris pakeitė ar atmetė."""
+        v = self.apply_studio(data)
+        return {"version": v, "state": public_state(self.state)}
+
     def apply_studio(self, data) -> int:
-        """Studijos būsena: leidžiami raktai keičiami visi iš karto, viena versija. Blogas kūnas - ValueError.
-        Slapti laukai nekeičiami; brand.logo ir media failai - tik serverio (įkėlimai)."""
-        new = check_studio_state(data)
+        """Studijos pakeitimai (merge_patch: tik tai, kas pakeista) - visi iš karto, viena versija. Blogas kūnas -
+        ValueError. Slapti laukai nekeičiami; brand.logo ir media failai - tik serverio (įkėlimai)."""
+        _need(isinstance(data, dict), "state")
         st = self.state
+        new = check_studio_state({k: merge_patch(st.get(k), v) if isinstance(v, dict) and k != "streamlabs" else v
+                                  for k, v in data.items() if k in STUDIO_KEYS})
         base = defaults(self.ctx.config.data.get("driver_name", ""))
         changed = []
         for k, v in new.items():
@@ -1012,10 +1032,6 @@ class StreamPackage(QObject):
         self.status_changed.emit()
 
     # ---- HTTP gijoms ----
-    def state_json(self) -> tuple:
-        with self._cond:
-            return self._cache
-
     def wait_state(self, have: int, timeout: float | None = None) -> tuple:
         """Long-poll: grąžina (versija, json) iškart, jei versija kita; kitaip laukia. (versija, None) - nieko naujo."""
         if timeout is None:

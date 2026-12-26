@@ -2,7 +2,6 @@
 
 Studio - /stream/studio tik programos viduje (Qt WebEngine; vaizdas kuriamas tik kai rodomas ir sunaikinamas išėjus;
 naršyklėje neatsidaro - reikia rakto). Be WebEngine - vienkartinis atsisiuntimas.
-Be WebEngine - mygtukas, atidarantis studiją naršyklėje.
 Settings - scenos eteryje, temos, prekės ženklas, kamera, medija, info juosta, Streamlabs, OBS.
 Visi pakeitimai eina per StreamPackage.set - OBS naršyklės šaltiniai atsinaujina iškart (long-poll).
 """
@@ -478,11 +477,12 @@ class StreamSettings(Page):
                 col.addWidget(label('Shows in OBS as its own source "LTH Alerts", on top. Press Set up in OBS once.',
                                     "faint", wrap=True))
             sl.add(col)
-        self.e_chat = self._line("streamlabs.chat_url", "https://streamlabs.com/widgets/chat-box/...", width=None)
+        self.e_chat = self._line("streamlabs.chat_url", "https://streamlabs.com/widgets/chat-box/...", secret=True,
+                                 width=None)
         col = QVBoxLayout()
         col.setSpacing(6)
         col.addWidget(label("Chat box URL"))
-        col.addWidget(self.e_chat)
+        col.addWidget(self._with_eye(self.e_chat))
         self.chat_err = label("", None, wrap=True)
         self.chat_err.setStyleSheet("color: #ff8a7a;")
         self.chat_err.setVisible(False)
@@ -1008,8 +1008,14 @@ class StreamSettings(Page):
             self._sync_media()
         elif top == "camera":
             self._sync_camera()
-        elif path in ("brand", "texts", "bar", "streamlabs"):  # studija pakeitė visą skyrių
-            self._sync_all()
+        elif top == "game_frame":
+            self.s_frame.set_value(self.pkg.get("game_frame", "ui"))
+        elif top == "quality":
+            self.s_quality.set_value(self.pkg.get("quality", "full"))
+        elif top in ("brand", "bar", "streamlabs", "obs_ws") and path != "obs_ws.game_fit":  # kiti laukeliai
+            self._sync_fields()
+            if path == "brand":
+                self._sync_brand_visuals()
 
     def _sync_scene(self):
         cur = self.pkg.get("scene", "starting")
@@ -1077,11 +1083,12 @@ class StreamSettings(Page):
         self.c_acc2.set_value(self.pkg.get("brand.accent2", "") or "")
         self.b_cols.setVisible(bool(self.c_acc.value or self.c_acc2.value))
 
-    def _sync_all(self):
+    def _sync_fields(self):
+        """Laukeliai ir jungikliai pagal būseną (rašomas laukelis neliečiamas)."""
         self._syncing = True
         try:
             g = self.pkg.get
-            for e in (self.e_title, self.e_sub, self.e_cam, self.e_alert, self.e_token, self.e_chat, self.e_host,
+            for e in (self.e_title, self.e_sub, self.e_alert, self.e_token, self.e_chat, self.e_host,
                       self.e_pass):
                 if not e.hasFocus():
                     e.setText(str(g(e._path, "") or ""))
@@ -1091,11 +1098,8 @@ class StreamSettings(Page):
                     e.setText(str(soc[i]) if i < len(soc) else "")
             if not self.n_port.hasFocus():
                 self.n_port.setText(str(int(g("obs_ws.port", 4455) or 4455)))
-            self.t_cam.set_silent(bool(g("camera.show", True)))
-            self.s_corner.set_value(g("camera.corner", "br"))
-            self.s_size.set_value(g("camera.size", "m"))
-            self.t_mirror.set_silent(bool(g("camera.mirror", False)))
-            self.t_bar.set_silent(bool(g("bar.show", True)))
+            if self.t_bar.isChecked() != bool(g("bar.show", True)):  # ką tik paspaustas - neliečiam (animacija)
+                self.t_bar.set_silent(not self.t_bar.isChecked())
             self.s_pos.set_value(g("bar.pos", "bottom"))
             items = set(g("bar.items", []) or [])
             for k, c in self.chips.items():
@@ -1108,6 +1112,9 @@ class StreamSettings(Page):
             self.s_gpu.set_value("cpu" if (self.ctx.config.data.get("stream_ui") or {}).get("gpu") is False else "gpu")
         finally:
             self._syncing = False
+
+    def _sync_all(self):
+        self._sync_fields()
         self._sync_scene()
         self._sync_countdown()
         self._sync_theme()

@@ -5,14 +5,12 @@
    paused while the page is hidden. */
 (function () {
   "use strict";
-  const W = 1920, H = 1080;
+  const L = window.LTH_LOGIC, {W, H, SCENES, BAR_ITEMS, LAYOUT, clone, esc} = L;
   const qs = new URLSearchParams(location.search);
-  // relative: works at http://127.0.0.1:<port>/stream/<scene> (app) and as a plain folder (demo)
-  const BASE = window.LTH_BASE != null ? window.LTH_BASE : ".";
-  const DEMO = qs.get("demo") === "1" || !!window.LTH_DEMO;
-  const SCENES = ["intro", "starting", "live", "brb", "outro"];
-  let scene = window.LTH_SCENE || qs.get("scene") || (location.pathname.match(/\/stream\/(\w+)/) || [])[1] || "starting";
-  const FOLLOW = scene === "program" || scene === "auto";  // one browser source that follows the app's scene
+  const BASE = ".";  // the page is http://127.0.0.1:<port>/stream/<scene>
+  const DEMO = qs.get("demo") === "1";
+  let scene = (location.pathname.match(/\/stream\/(\w+)/) || [])[1] || "starting";
+  const FOLLOW = scene === "program";  // one browser source that follows the app's scene
   const IN_OBS = !!window.obsstudio;  // OBS browser source (the only place that should hold the camera on air)
   const PREVIEW = qs.get("preview") === "1";  // the app's small preview: never opens the camera
   if (!SCENES.includes(scene)) scene = "starting";
@@ -27,26 +25,9 @@
     "IBM Plex Sans Condensed": "IBMPlexSansCondensed-SemiBold.ttf", "Space Grotesk": "SpaceGrotesk-VF.ttf",
     "Outfit": "Outfit-VF.ttf",
   };
-  const LAYOUT = {
-    camera: {s: [384, 216], m: [480, 270], l: [640, 360], margin: 40},
-    game: {starting: [560, 300, 800, 450], brb: [560, 300, 800, 450]},
-  };
-  const DEFAULT_STATE = {
-    version: 0, theme: window.LTH_THEME_DEFAULT || "trackmap-gold", scene: "starting",
-    brand: {title: "Your Channel", subtitle: "", logo: "", accent: "", accent2: "", palette: {},
-            socials: ["twitch.tv/yourname", "youtube.com/@yourname", "discord.gg/yourserver"]},
-    texts: {intro: "", starting: "Starting soon", brb: "Be right back", outro: "Thanks for watching", live_tag: "LIVE"},
-    camera: {show: true, name: "", corner: "br", size: "m", source: "lth", device: "", mirror: false},
-    countdown: {end_ms: 0},
-    bar: {show: true, pos: "bottom", items: ["viewers", "last_donation", "top_donor", "last_follow"]},
-    streamlabs: {alert_url: "", chat_url: ""},
-    goal: {title: "Donation goal", target: 100, raised: 0, currency: "EUR"},
-    game_frame: "ui",   // what OBS shows in the frame off air: "ui" the iRacing window, "screen" the main monitor
-    quality: "full",    // background animation: "full" 30 fps, "light" 15 fps, "still" a still picture
-    layout: {}, style: {}, custom: {}, media: {},
-  };
-  let state = merge(JSON.parse(JSON.stringify(DEFAULT_STATE)), window.LTH_STATE || {});
-  if (DEMO && !window.LTH_STATE) state.countdown.end_ms = Date.now() + 5 * 60000;
+  const DEFAULT_STATE = Object.assign({}, L.DEFAULT_STATE, {theme: window.LTH_THEME_DEFAULT || L.DEFAULT_STATE.theme});
+  let state = clone(DEFAULT_STATE);
+  if (DEMO) state.countdown.end_ms = Date.now() + 5 * 60000;
   if (FOLLOW && SCENES.includes(state.scene)) scene = state.scene;
   let live = DEMO ? {viewers: 128, last_donation: {name: "Sample donor", amount: "5.00 EUR"},
                      top_donor: {name: "Top donor", amount: "20.00 EUR"}, last_follow: "new_follower",
@@ -76,7 +57,6 @@
     const n = parseInt(h.length === 3 ? h.split("").map((c) => c + c).join("") : h, 16);
     return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
   }
-  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])); }
   // deterministic random so every reload looks the same
   function rng(seed) { let s = seed >>> 0 || 1; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
 
@@ -117,25 +97,9 @@
 
   function camRect() {
     const c = state.camera || {};
-    const o = lay("cam");
     if (isHidden("cam", scene === "intro" || scene === "outro" || c.show === false)) return null;
-    if (o.rect) return o.rect.slice(0, 4).map(Number);
-    const [w, h] = LAYOUT.camera[c.size] || LAYOUT.camera.m;
-    const m = LAYOUT.camera.margin;
-    const corner = c.corner || "br";
-    const x = corner[1] === "l" ? m : W - m - w;
-    const y = corner[0] === "t" ? m : H - m - h;
-    return [x, y, w, h];
+    return L.camRect(c, lay("cam"));
   }
-  // a real widget link: streamlabs.com/.../alert-box/... or .../chat-box/... ending in the long widget token
-  // (not the dashboard or a help page - those show Streamlabs' "Page not found" on stream)
-  const SL_RE = {
-    "alert-box": /^https:\/\/(?:www\.|beta\.)?streamlabs\.com\/(?:alert-box\/v\d+|widgets\/frame\/alertbox)\/[A-Za-z0-9_-]{8,512}\/?(?:[?#].*)?$/i,
-    "chat-box": /^https:\/\/(?:www\.|beta\.)?streamlabs\.com\/(?:widgets\/)?chat-box(?:\/v\d+)?\/[A-Za-z0-9_-]{8,512}\/?(?:[?#].*)?$/i,
-  };
-  function slWidget(url, kind) { return SL_RE[kind].test(String(url || "").trim()); }
-
-  const APP = /\/stream\/\w+/.test(location.pathname);  // served by the app (not the demo folder)
   function chatRect() {
     if (isHidden("chat", true) && !editing) return null;
     const o = lay("chat");
@@ -148,14 +112,7 @@
   // The app draws an overlay as wide as its box; its height follows the content (rows, classes). What's drawn is
   // reported by the overlay's page: {w, h} px, uw = width in the app's units, um = the narrowest it can be.
   const wsizes = new Map();
-  function wBox(ct) {
-    const r = wRect(ct), z = wsizes.get(ct.id);
-    if (!z) return r;
-    const h = Math.round(r[2] * z.h / z.w);
-    let y = r[1] + r[3] / 2 > H / 2 ? r[1] + r[3] - h : r[1];  // grows away from the nearest edge of the screen
-    if (r[1] >= 0 && r[1] + r[3] <= H + 1) y = Math.max(0, Math.min(y, H - h));  // and never off the screen by itself
-    return [r[0], Math.round(y), r[2], h];
-  }
+  const wBox = (ct) => L.overlayBox(wRect(ct), wsizes.get(ct.id));
   function overlaySize(frame, z) {
     const el = frame.closest("[data-el]"), id = el && el.dataset.el, o = wsizes.get(id);
     if (!id || (o && o.w === z.w && o.h === z.h && o.uw === z.uw && o.um === z.um)) return;
@@ -167,9 +124,7 @@
   }
   function wItem(id) { return ((state.custom || {})[scene] || []).find((c) => c.id === id && c.w); }
   function gameRect() {
-    if (!LAYOUT.game[scene] || isHidden("game", false)) return null;
-    const o = lay("game");
-    return o.rect ? o.rect.slice(0, 4).map(Number) : LAYOUT.game[scene].slice();
+    return isHidden("game", false) ? null : L.gameRect(scene, lay("game"));
   }
 
   const ICON = {
@@ -197,12 +152,12 @@
     const b = state.bar || {};
     if (!b.show && !editing) return "";
     if (isHidden("bar", false) && !editing) return "";
-    const items = (b.items || []).map((k) => {
+    const items = (b.items || []).filter((k) => BAR_ITEMS.includes(k)).map((k) => {
       let v = live[k];
       if ((v == null || v === "") && editing) v = k === "viewers" ? "128" : {name: "Name", amount: k.includes("don") ? "5.00 EUR" : ""};
       if (v == null || v === "") return "";
       const val = typeof v === "object" ? `${esc(v.name)} <b>${esc(v.amount || "")}</b>` : esc(v);
-      return `<div class="bi">${ICON[k] || ""}<span class="bl">${LABEL[k] || k}</span><span class="bv">${val}</span></div>`;
+      return `<div class="bi">${ICON[k]}<span class="bl">${LABEL[k]}</span><span class="bv">${val}</span></div>`;
     }).join("");
     const showSoc = b.socials === true || (b.socials == null && !items);
     const soc = showSoc ? (state.brand.socials || []).filter(Boolean).slice(0, 3).map((s) => `<span>${esc(s)}</span>`).join("") : "";
@@ -220,7 +175,7 @@
     return `<div class="goal"><div class="gt"><span>${esc(g.title)}</span><b>${money(raised)} / ${money(target)} ${esc(g.currency || "")}</b></div>` +
       `<div class="gb"><i style="width:${pct.toFixed(2)}%"></i></div></div>`;
   }
-  function logoUrl() { return window.LTH_LOGO_URL || (!APP && qs.get("logo")) || `${BASE}/logo?v=${encodeURIComponent(state.brand.logo || "")}`; }
+  function logoUrl() { return `${BASE}/logo?v=${encodeURIComponent(state.brand.logo || "")}`; }
   function frameHtml(r, cls, inner) {
     if (!r) return "";
     const up = cls === "cam" && r[1] + r[3] > H / 2 ? " up" : "";
@@ -345,12 +300,10 @@
     // chat: the app's Stream chat widget (like the other LTH overlays). A Streamlabs Chat Box link is its own
     // OBS source ("LTH Chat") placed on this box, so here it is only a placeholder to move around in the Studio.
     const chr = chatRect();
-    const slChat = slWidget((state.streamlabs || {}).chat_url, "chat-box");
+    const slChat = !!(state.streamlabs || {}).chat_set;
     if (chr && (!slChat || editing)) {
       const inner = slChat ? '<div class="ph">STREAMLABS CHAT</div>'
-        : APP ? `<iframe class="chatf" src="${BASE}/../w/chat?fit=1${DEMO ? "&demo=1" : ""}" scrolling="no"></iframe>`
-        : '<div class="chatdemo">' + [["alex_r", "gg, that save"], ["mika", "what tyre pressures?"], ["jonas_k", "P3 incoming"], ["sam", "LET'S GO"]]
-          .map(([n, m]) => `<p><b>${esc(n)}</b> ${esc(m)}</p>`).join("") + "</div>";
+        : `<iframe class="chatf" src="${BASE}/../w/chat?fit=1${DEMO ? "&demo=1" : ""}" scrolling="no"></iframe>`;
       add("chat", `<div class="el chatbox${isHidden("chat", true) ? " hid" : ""}" data-el="chat" style="left:${chr[0]}px;top:${chr[1]}px;width:${chr[2]}px;height:${chr[3]}px;${styleVars("chat")}">${inner}</div>`);
     }
     // Streamlabs alerts are not drawn here: OBS shows them as their own source "LTH Alerts" on top
@@ -458,8 +411,8 @@
       .catch(() => []);
   }
   function reportCameras() {  // the app shows the list and any camera problem (from OBS) in the Stream tab
-    if (DEMO || PREVIEW || !APP) return;
-    cameras().then((list) => fetch(`${BASE}/devices`, {method: "POST", headers: {"Content-Type": "application/json", "X-LTH-Studio": "1"},
+    if (DEMO || PREVIEW) return;
+    cameras().then((list) => fetch(`${BASE}/devices`, {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({cameras: list, error: camErr, obs: IN_OBS})}).catch(() => {}));
   }
 
@@ -511,7 +464,7 @@
   let mediaEl = null, mediaSrc = "";
   function syncMedia() {
     const m = mediaOf(scene);
-    const src = m ? ((window.LTH_MEDIA || {})[scene] || `${BASE}/media/${scene}?v=${encodeURIComponent(m.file)}`) : "";
+    const src = m ? `${BASE}/media/${scene}?v=${encodeURIComponent(m.file)}` : "";
     const kind = m ? (m.kind === "video" ? "video" : "img") : "";
     if (!m) {
       if (mediaEl) { if (mediaEl.pause) mediaEl.pause(); mediaEl.remove(); mediaEl = null; mediaSrc = ""; }
@@ -539,7 +492,7 @@
   }
 
   const TAU = Math.PI * 2;
-  let TRACKS = window.LTH_TRACKS || null;
+  let TRACKS = null;
   function tracks(cb) {
     if (TRACKS) return cb(TRACKS);
     fetch(`${BASE}/assets/tracks/index.json`).then((r) => r.json()).then((idx) =>
@@ -1855,9 +1808,7 @@
     } else if (drag.mode === "l" || drag.mode === "r") {  // overlay: wider / narrower, the text keeps its size
       const r = start.rect, z = drag.size, left = drag.mode === "l";
       if (!z) return;
-      const k = r[2] / z.uw, max = left ? r[0] + r[2] : W - r[0];
-      const want = Math.max(k * z.um, Math.min(Math.max(max, r[2]), left ? r[0] + r[2] - px : px - r[0]));
-      const lw = Math.max(z.um, Math.round(want / k / 4) * 4), w = Math.round(lw * k), x = left ? r[0] + r[2] - w : r[0];
+      const {lw, rect: [x, , w]} = L.sideRect(r, z, left, px);
       drag.lw = lw; drag.side = true; drag.patch = {rect: [x, r[1], w, r[3]]};
       el.style.left = x + "px"; el.style.width = w + "px";
       el.querySelector("iframe").dataset.lw = lw;
@@ -1952,7 +1903,7 @@
         if (r.status === 200 && !(got && got === v)) {
           const s = await r.json();
           v = +(r.headers.get("X-Version") || s.version || 0);
-          state = merge(JSON.parse(JSON.stringify(DEFAULT_STATE)), s);
+          state = merge(clone(DEFAULT_STATE), s);
           if (qs.get("theme")) state.theme = qs.get("theme");
           if (FOLLOW && state.scene !== scene) goScene(state.scene, true);
           build();
@@ -1972,7 +1923,7 @@
 
   window.LTH_STREAM = {
     replace(s) {  // full state from an editor (keys may have been removed)
-      state = merge(JSON.parse(JSON.stringify(DEFAULT_STATE)), JSON.parse(JSON.stringify(s || {})));
+      state = merge(clone(DEFAULT_STATE), clone(s || {}));
       build(); drawSelection();
     },
     pause(on) { if (paused !== !!on) { paused = !!on; loop(); } },  // the Studio's hidden editor page
@@ -1993,15 +1944,13 @@
       });
     },
     elementName: (id) => elName(id),
-    defaults: () => JSON.parse(JSON.stringify(DEFAULT_STATE)),
     fonts: () => Object.keys(FONT_FILES).sort(),
     cameras,
-    slWidget,
     overlaySize,  // called by the overlay pages (/w/<name>?fit=w)
     overlayInfo: (id) => { const it = wItem(id), z = wsizes.get(id); return it ? {rect: wBox(it), uw: z ? z.uw : +it.lw || 0, um: z ? z.um : 0} : null; },
     get cameraError() { return camErr; },
   };
   build();
   loop();
-  if (!DEMO && !window.LTH_STATE) { poll(); pollLive(); }
+  if (!DEMO) { poll(); pollLive(); }
 })();

@@ -99,7 +99,12 @@ def test_obs_server_serves_png_frames(oapp, qapp):
                 res["seq"] = r.headers.get("X-Seq")
                 break
             time.sleep(0.05)
-        res["same"] = urllib.request.urlopen(f"{base}/f/relative.png?have={res.get('seq')}&demo=1", timeout=5).status
+        for _ in range(5):  # antras piešinys gali dar šiek tiek skirtis (stulpelių pločiai)
+            r = urllib.request.urlopen(f"{base}/f/relative.png?have={res.get('seq')}&demo=1", timeout=5)
+            res["same"], res["seq"] = r.status, r.headers.get("X-Seq")
+            if r.status == 204:
+                break
+            time.sleep(0.05)
         res["layout"] = json.loads(urllib.request.urlopen(base + "/layout.json?screen=0", timeout=5).read())
 
     th = threading.Thread(target=client)

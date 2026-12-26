@@ -1,7 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>LTH Stream studio</title>
-<meta name="claude:search" content="Stream graphics studio for sim racing streamers: pick one of many animated themes and edit the intro, starting soon, live, be right back and outro screens directly on a 1920x1080 preview. Drag, resize and recolour every element, add text, set the camera. Dark editor with a theme gallery and property panel, like a small design tool.">
 <style>
 :root{color-scheme:dark;--bg:#0b0c0f;--p:#14161b;--p2:#1b1e24;--line:#262a32;--ink:#eef0f3;--dim:#8b909b;--gold:#f2b632;--blue:#4da3ff}
 *{box-sizing:border-box;min-width:0}
@@ -14,8 +13,6 @@ button{cursor:pointer}
 </style></head><body>
 <style>
 header{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap;flex:none;background:var(--bg);z-index:5}
-/* shown inside the LTH Overlays app, which has its own page title */
-header img,header h1{display:none}
 .tabs{display:flex;gap:4px;flex-wrap:wrap}
 .tabs button,.tb{border:1px solid var(--line);background:var(--p2);border-radius:999px;padding:5px 13px;min-height:32px;white-space:nowrap}
 .tabs button:hover,.tb:not(:disabled):hover{border-color:#3a3f49}
@@ -27,7 +24,6 @@ header .note{margin-right:4px;white-space:nowrap}
 header .seg button{min-height:32px;padding:5px 12px}
 </style>
 <header>
-  <img id="hlogo" alt=""><h1>Stream studio</h1>
   <div class="tabs" id="scenes"></div>
   <span class="sp"></span>
   <div class="seg" id="gf" role="group" aria-label="Game frame" title="What viewers see in the frame on Not in game and BRB"><button data-v="ui">iRacing UI</button><button data-v="screen">Main screen</button></div>
@@ -133,9 +129,9 @@ body.live .livepanel{display:flex;flex-direction:column;flex:1;min-height:0}
 .ev{display:flex;gap:8px;padding:6px 0;border-bottom:1px solid #1e2128}
 .ev:last-child{border-bottom:0}
 .ev .k{flex:none;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;border-radius:4px;padding:2px 6px;height:fit-content}
-.ev .k.donation,.ev .k.superchat,.ev .k.bits{background:#3b2f0e;color:var(--gold)}
+.ev .k.donation,.ev .k.superchat{background:#3b2f0e;color:var(--gold)}
 .ev .k.follow{background:#16283d;color:#7db8ff}
-.ev .k.subscription,.ev .k.sub,.ev .k.member{background:#2a1a3d;color:#c79bff}
+.ev .k.subscription,.ev .k.resub{background:#2a1a3d;color:#c79bff}
 .ev .tx{min-width:0;flex:1}
 .ev .tx b{font-weight:600}
 .ev .tx small{display:block;color:var(--dim);overflow-wrap:anywhere}
@@ -168,10 +164,13 @@ h3.ttl{font-size:15px;color:var(--ink);letter-spacing:0;text-transform:none;marg
 .row>label.sw{width:auto;color:var(--ink);font-size:14px;white-space:normal}
 .row>.f{flex:1;display:flex;gap:6px;align-items:center}
 .row.wrap{flex-wrap:wrap}
-input[type=text],input[type=number],select{background:#0f1115;border:1px solid var(--line);border-radius:7px;padding:5px 9px;font-size:14px;width:100%;min-height:34px}
-input[type=text]:focus,input[type=number]:focus,select:focus{border-color:#3d6fa6}
+input[type=text],input[type=password],input[type=number],select{background:#0f1115;border:1px solid var(--line);border-radius:7px;padding:5px 9px;font-size:14px;width:100%;min-height:34px}
+input[type=text]:focus,input[type=password]:focus,input[type=number]:focus,select:focus{border-color:#3d6fa6}
 input::placeholder{color:#5d626c}
-.f>input[type=text],.f>select{flex:1;width:auto}
+.f>input[type=text],.f>input[type=password],.f>select{flex:1;width:auto}
+input.mask{color:var(--dim);padding:5px 7px;font-size:12px;pointer-events:none}
+.note.bad{color:#ff8a7a}
+.note.set{color:#2fbf71}
 .f>.x{flex:none}
 input[type=number]{flex:1;width:auto}
 .num{flex:1;display:flex;align-items:center;background:#0f1115;border:1px solid var(--line);border-radius:7px;padding-left:9px}
@@ -241,81 +240,94 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
   </div>
 </aside>
 </div>
+<script src="assets/logic.js"></script>
 <script>
 {
   const $ = (i) => document.getElementById(i);
-  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-  const clone = (o) => JSON.parse(JSON.stringify(o));
+  const LOGIC = window.LTH_LOGIC, {esc, clone} = LOGIC;
   const SCENES = [["intro", "Intro"], ["starting", "Not in game"], ["live", "Live"], ["brb", "BRB"], ["outro", "Outro"]];
-  const KEY = "lth-stream-studio-v1";
-  // served by the app at /stream/studio: load and save the real settings; otherwise a stand-alone demo
-  const APP = /\/stream\/studio$/.test(location.pathname);
+  const HDR = {"X-LTH-Studio": new URLSearchParams(location.search).get("k") || ""};  // the app takes changes only with this key
   const fr = $("sc"), screen = $("screen");
-  let api = null, S = null, editing = true, sel = null, pane = "el", cat = "All", view = "starting", mode = "live";
+  let api = null, sync = null, S = null, editing = true, sel = null, pane = "el", cat = "All", view = "starting", mode = "live";
   const pv = $("pv");
-  const undo = [], redo = [];
-  fr.src = APP ? "starting?demo=1" : "scene.html?demo=1&scene=starting&logo=lth-logo.png";
-  $("hlogo").src = APP ? "logo" : "lth-logo.png";
+  fr.src = "starting?demo=1";
 
-  // ---------------------------------------------------------------- state
-  let saveTimer = 0, saving = false, dirty = false, version = -1;
-  const mine = new Set();
+  // ---------------------------------------------------------------- state (rules: logic.js studioState)
+  // S is this page's copy. Only what was changed here is sent, so a save or an Undo can't put back what the app changed.
+  let saveTimer = 0, saving = null, saves = 0, version = -1;
   function status(t) { $("saved").textContent = t; }
-  function save() {
-    if (!APP) { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* storage not available */ } return; }
-    dirty = true; status("Saving…");
-    clearTimeout(saveTimer); saveTimer = setTimeout(push, 250);
+  function save(now) {
+    status("Saving…");
+    clearTimeout(saveTimer); saveTimer = setTimeout(push, now ? 0 : 250);
   }
+  async function post(path, body, type) {  // -> the app's answer, or an error with its text
+    const r = await fetch(path, {method: "POST", headers: Object.assign({"Content-Type": type || "application/json"}, HDR), body});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) throw Object.assign(new Error(j.error || String(r.status)), {refused: r.status >= 400 && r.status < 500});
+    return j;
+  }
+  // one save at a time; follow() waits for it, so the page never takes its own change for one made in the app
   async function push() {
-    if (saving) { saveTimer = setTimeout(push, 150); return; }
-    saving = true; dirty = false;
+    if (saving) { await saving; clearTimeout(saveTimer); saveTimer = setTimeout(push, 0); return; }
+    if (LOGIC.isEmpty(sync.pending())) { status("Saved"); return; }
+    let done;
+    saving = new Promise((ok) => { done = ok; });
     try {
-      const r = await fetch("state.json", {method: "POST", headers: {"Content-Type": "application/json", "X-LTH-Studio": "1"}, body: JSON.stringify(S)});
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok || !j.ok) throw new Error(j.error || r.status);
-      if (j.version != null) { mine.add(+j.version); version = Math.max(version, +j.version); }
-      status(dirty ? "Saving…" : "Saved");
+      const j = await post("state.json", JSON.stringify(sync.take()));
+      sync.sent(true);
+      saves++; version = Math.max(version, +j.version);
+      receive(j.state);
+      if (LOGIC.isEmpty(sync.pending())) status("Saved"); else save();
     } catch (e) {
-      status("Not saved: is LTH Overlays running?"); dirty = true;
-      clearTimeout(saveTimer); saveTimer = setTimeout(push, 2000);  // keep trying
+      sync.sent(false);
+      status(e.refused ? "Not saved: " + e.message : "Not saved: is LTH Overlays running?");
+      if (!e.refused) { clearTimeout(saveTimer); saveTimer = setTimeout(push, 2000); }  // keep trying
     }
-    saving = false;
+    saving = null; done();
   }
-  async function follow() {  // pick up changes made in the app (countdown, on-air screen, ...)
+  async function follow() {  // changes made in the app (countdown, on-air screen, camera...)
     for (;;) {
+      const n = saves;
       try {
         const r = await fetch(`state.json?v=${version}`, {cache: "no-store"});
         if (r.status === 200) {
           const v = +(r.headers.get("X-Version") || -1), st = await r.json();
-          version = v;
-          if (!mine.has(v) && !dirty && !saving && api) { S = st; api.replace(S); renderAll(); }
-          else if (!mine.has(v) && S && mode === "edit") { S.scene = st.scene; S.countdown = st.countdown; S.game_frame = st.game_frame; sceneTabs(); }  // on air: the app decides
-          mine.delete(v);
+          while (saving) await saving;
+          if (n !== saves && v < version) continue;  // from before our last save
+          version = v; receive(st);
+          continue;
         }
-      } catch (e) { await new Promise((ok) => setTimeout(ok, 2000)); }
+        if (r.status === 204) continue;
+      } catch (e) { /* app closed */ }
+      await new Promise((ok) => setTimeout(ok, 2000));
     }
   }
-  function load() { try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { return null; } }
-  function remember() { undo.push(JSON.stringify(S)); if (undo.length > 150) undo.shift(); redo.length = 0; buttons(); }
+  const TEXTY = /^(text|number|password)$/;
+  function receive(st) { if (sync.receive(st)) refresh(); }  // state from the app
+  function added(p) { sync.add(p); refresh(true); }  // the app has saved it already
+  function refresh(all) {
+    S = sync.S; api.replace(S); buttons();
+    const a = document.activeElement;
+    if (!all && (typing || (a && a.matches("aside input") && TEXTY.test(a.type)))) { sceneTabs(); layers(); ovbar(); tickCd(); }  // don't pull the field from under the cursor
+    else renderAll();
+  }
   function apply() { if (!api) return; api.replace(S); save(); buttons(); layers(); if (pane === "el") paneEl(); }
-  function change(fn) { remember(); fn(S); apply(); }
+  function change(fn) { sync.remember(); fn(S); apply(); }
   let typing = null;
   function changeTyping(fn) {  // text fields, sliders and colour pickers: one undo step per burst
-    if (!typing) remember();
+    if (!typing) { sync.remember(); buttons(); }
     clearTimeout(typing); typing = setTimeout(() => { typing = null; }, 700);
     fn(S); api.replace(S); save(); layers();
   }
-  function buttons() { $("undo").disabled = !undo.length; $("redo").disabled = !redo.length; }
-  function restore(json) {  // undo / redo change the design, never what's on air right now
+  function buttons() { $("undo").disabled = !sync || !sync.canUndo; $("redo").disabled = !sync || !sync.canRedo; }
+  function restore(step) {  // undo / redo: the design only, never what's on air right now
     clearTimeout(typing); typing = null;
-    const keep = {scene: S.scene, countdown: S.countdown, game_frame: S.game_frame}, g = S.goal || {};
-    S = Object.assign(JSON.parse(json), keep);
-    if (S.goal) { S.goal.raised = g.raised; S.goal.raised_edit = g.raised_edit; }  // money raised is not a design change
-    sel = api.selected; api.replace(S); save(); buttons(); renderAll();
+    if (!api || !step()) return;
+    S = sync.S; sel = api.selected; api.replace(S); save(); buttons(); renderAll();
   }
-  function liveSet(fn) { if (!S) return; fn(S); if (api) api.replace(S); save(); }  // on-air changes: no undo step
-  function doUndo() { if (!undo.length || !api) return; redo.push(JSON.stringify(S)); restore(undo.pop()); }
-  function doRedo() { if (!redo.length || !api) return; undo.push(JSON.stringify(S)); restore(redo.pop()); }
+  function liveSet(fn) { if (!S) return; const air = sync.live(fn); if (api) api.replace(S); save(air); }  // on-air changes: no undo step
+  function doUndo() { if (sync) restore(sync.undo); }
+  function doRedo() { if (sync) restore(sync.redo); }
   const scene = () => view;
   const L = (id) => (((S.layout || {})[scene()] || {})[id]) || {};
   function setL(id, patch) {
@@ -336,32 +348,34 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
   new ResizeObserver(fit).observe(screen);
   fr.addEventListener("load", async () => {
     api = fr.contentWindow.LTH_STREAM;
-    if (APP) {
+    for (;;) {
       try {
         const r = await fetch("state.json", {cache: "no-store"});
+        if (!r.ok) throw new Error(r.status);
         version = +(r.headers.get("X-Version") || -1);
-        S = await r.json();
-        status("Saved");
-      } catch (e) { S = clone(api.state); status("Not connected to LTH Overlays"); }
-      follow();
-    } else {
-      const saved = load();
-      S = saved && saved.brand && saved.texts ? saved : clone(api.state);
-      if (!saved || !themes().some((t) => t.id === S.theme)) S.theme = "night3d-gold";
-      S.countdown = {end_ms: Date.now() + 5 * 60000};
+        sync = LOGIC.studioState(await r.json());
+        break;
+      } catch (e) { status("Not connected to LTH Overlays"); }
+      await new Promise((ok) => setTimeout(ok, 2000));
     }
+    S = sync.S;
     if (!themes().some((t) => t.id === S.theme)) S.theme = (themes()[0] || {}).id;
+    status("Saved");
+    follow();
     view = ["intro", "starting", "live", "brb", "outro"].includes(S.scene) ? S.scene : "starting";
     api.hook = onScene;
     api.setScene(view, false);
     api.replace(S);
     api.setEdit(editing);
-    renderAll();
-    setMode(APP ? mode : "edit");
+    renderAll(); buttons();
+    setMode(mode);
   });
   function onScene(e) {
     if (e.type === "select") { sel = e.id; if (sel && pane !== "el") showPane("el"); else if (pane === "el") paneEl(); layers(); }
-    else if (e.type === "change") { remember(); S = clone(api.state); save(); layers(); if (pane === "el") paneEl(); }
+    else if (e.type === "change") {  // moved or resized on the screen
+      sync.remember(); S.layout = clone(api.state.layout); S.custom = clone(api.state.custom);
+      buttons(); save(); layers(); if (pane === "el") paneEl();
+    }
     else if (e.type === "size") { if (e.id === sel && pane === "el" && !typing) paneEl(); }
     else if (e.type === "undo") doUndo();
     else if (e.type === "redo") doRedo();
@@ -382,7 +396,6 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     const b = e.target.closest("button"); if (!b || !api) return;
     if (mode === "live") { if (S.scene !== b.dataset.k) liveSet((s) => { s.scene = b.dataset.k; }); sceneTabs(); ovbar(); return; }  // on air now
     view = b.dataset.k; sel = null;
-    if (!APP) { S.scene = view; save(); }  // in the app the on-air screen is switched from the Stream tab
     api.setScene(view, !editing); sceneTabs(); layers(); paneEl(); if (pane === "me") paneMe();
   });
   function setEditing(on) {
@@ -394,9 +407,9 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
   $("mode").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setMode(b.dataset.m); });
 
   // ---------------------------------------------------------------- Live: on air, chat, events, numbers
-  let feedTimer = 0, lastChat = "", lastEv = "", lastFeed = null;
+  let feedTimer = 0, lastChat = "", lastEv = "";
   function setMode(m) {
-    mode = m === "live" && APP ? "live" : "edit";
+    mode = m === "live" ? "live" : "edit";
     document.body.classList.toggle("live", mode === "live");
     $("mode").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.m === mode));
     try { fr.contentWindow.LTH_NO_CAM = mode === "live"; } catch (e) { /* not loaded yet */ }
@@ -459,7 +472,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     if (key === lastEv) { $("evs").querySelectorAll(".tm").forEach((x, i) => { if (list[i]) x.textContent = ago(list[i].time); }); return; }
     lastEv = key;
     $("evst").textContent = list.length ? String(list.length) : "";
-    const names = {donation: "Donation", superchat: "Superchat", bits: "Bits", follow: "Follow", subscription: "Sub", sub: "Sub", member: "Member"};
+    const names = {donation: "Donation", superchat: "Superchat", follow: "Follow", subscription: "Sub", resub: "Resub"};
     $("evs").innerHTML = !list.length ? `<div class="empty2">${hasToken ? "No events yet" : "Add the Streamlabs socket token in Settings to see donations, follows and subs."}</div>`
       : list.map((e) => `<div class="ev"><span class="k ${esc(e.type)}">${esc(names[e.type] || e.type)}</span><div class="tx"><b>${esc(e.name)}</b>${e.amount ? " " + esc(e.amount) + (e.currency && !String(e.amount).includes(e.currency) ? " " + esc(e.currency) : "") : ""}${e.months ? " · " + esc(e.months) + " months" : ""}${e.message ? `<small>${esc(e.message)}</small>` : ""}</div><span class="tm">${ago(e.time)}</span></div>`).join("");
   }
@@ -468,7 +481,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     if (mode !== "live") return;
     try {
       const r = await fetch("feed.json", {cache: "no-store"});
-      if (r.ok) { const j = await r.json(); lastFeed = j; tiles(j); chat(j.chat || {messages: []}); events(j.events || [], j.has_token); }
+      if (r.ok) { const j = await r.json(); tiles(j); chat(j.chat || {messages: []}); events(j.events || [], j.has_token); }
     } catch (e) { /* app closed: keep the last numbers */ }
     if (mode === "live") feedTimer = setTimeout(feed, document.hidden ? 5000 : 1500);
   }
@@ -482,7 +495,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
   function layers() {
     if (!api) return;
     $("layers").innerHTML = api.elements().map((x) => `<button data-id="${esc(x.id)}" class="${x.hidden ? "hid " : ""}${x.id === sel ? "on" : ""}">${esc(x.name)}</button>`).join("") +
-      '<button class="add" id="addText">+ Text</button>' + (APP ? '<button class="add" id="addOv" title="Relative, Standings and the other LTH overlays">+ Overlay</button>' : "");
+      '<button class="add" id="addText">+ Text</button><button class="add" id="addOv" title="Relative, Standings and the other LTH overlays">+ Overlay</button>';
   }
   $("layers").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b || !api) return;
@@ -573,20 +586,9 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
   }
   function ovInfo(id) { return (api && api.overlayInfo && api.overlayInfo(id)) || {}; }
   function ovWidth(s, sc, id) { const it = ovItem(s, sc, id) || {}; return it.lw ? Math.max(it.lw, ovInfo(id).um || 0) : it.nw || ovRect(s, sc, id)[2]; }  // 100 %
-  function ovScaled(s, sc, id, f, pct) {
-    const r = ovRect(s, sc, id);
-    let w = pct != null ? ovWidth(s, sc, id) * pct : r[2] * f, h = w * r[3] / r[2];
-    if (w < 80) { h *= 80 / w; w = 80; }
-    if (w > 1920) { h *= 1920 / w; w = 1920; }
-    if (h > 1080) { w *= 1080 / h; h = 1080; }
-    w = Math.round(w); h = Math.round(h);
-    let x = Math.round(r[0] + r[2] / 2 - w / 2), y = Math.round(r[1] + r[3] / 2 - h / 2);
-    x = Math.max(0, Math.min(1920 - w, x)); y = Math.max(0, Math.min(1080 - h, y));
-    return [x, y, w, h];
-  }
   function ovResize(s, sc, id, f, pct) {
     s.layout = s.layout || {}; const L2 = (s.layout[sc] = s.layout[sc] || {});
-    L2[id] = Object.assign({}, L2[id] || {}, {rect: ovScaled(s, sc, id, f, pct)});
+    L2[id] = Object.assign({}, L2[id] || {}, {rect: LOGIC.scaleRect(ovRect(s, sc, id), pct != null ? ovWidth(s, sc, id) * pct : ovRect(s, sc, id)[2] * f)});
   }
   function ovPct(s, sc, id) {
     return Math.round(100 * ovRect(s, sc, id)[2] / ovWidth(s, sc, id));
@@ -815,7 +817,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     const cats = ["All", ...new Set(all.map((t) => t.cat || "Other"))];
     $("cats").innerHTML = cats.map((c) => `<button data-c="${esc(c)}" class="${c === cat ? "on" : ""}">${esc(c)}</button>`).join("");
     $("grid").innerHTML = all.filter((t) => cat === "All" || t.cat === cat).map((t) => `<button data-id="${t.id}" class="${t.id === S.theme ? "on" : ""}">` +
-      `<img loading="lazy" src="${APP ? "assets/" : ""}thumbs/${t.id}.jpg" alt=""><span>${esc(t.name)}</span></button>`).join("");
+      `<img loading="lazy" src="assets/thumbs/${t.id}.jpg" alt=""><span>${esc(t.name)}</span></button>`).join("");
   }
   $("cats").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { cat = b.dataset.c; gallery(); } });
   $("grid").addEventListener("click", (e) => {
@@ -847,55 +849,38 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
   function paneTx() {
     const t = S.texts, b = S.brand, items = (S.bar || {}).items || [];
     const f = (id, lbl, v) => `<div class="row"><label>${lbl}</label><div class="f"><input type="text" id="${id}" value="${esc(v || "")}"></div></div>`;
-    const sl = S.streamlabs || {};
     $("p-tx").innerHTML = "<h3>Brand</h3>" +
       `<div class="row"><label>Logo</label><div class="f"><button class="x" id="c-logo">Upload…</button>${b.logo ? '<button class="x" id="c-logo0">Remove</button>' : ""}` +
       '<input type="file" class="file" id="c-logof" accept="image/png,image/jpeg,image/gif,image/webp"></div></div>' +
       f("c-title", "Title", b.title) + f("c-sub", "Subtitle", b.subtitle) +
-      "<h3>Alerts and chat</h3>" + f("c-alert", "Alert box URL", sl.alert_url) + '<p class="note bad" id="c-alert-e"></p>' +
-      f("c-chat", "Chat box URL", sl.chat_url) + '<p class="note bad" id="c-chat-e"></p>' +
+      "<h3>Alerts and chat</h3>" + LINKS.map(linkRow).join("") +
       `<p class="note">Alerts show in OBS as their own source "LTH Alerts", on top of everything (press Set up in OBS once). Chat uses the Stream chat widget from LTH Overlays; turn it on per screen in the Element tab. With a Streamlabs Chat Box link, OBS shows that instead as its own source "LTH Chat" in the same box.</p>` +
       "<h3>Socials</h3>" + [0, 1, 2].map((i) => f("c-so" + i, "Link " + (i + 1), (b.socials || [])[i])).join("") +
       "<h3>Screen texts</h3>" + f("c-start", "Not in game", t.starting) + f("c-brb", "BRB", t.brb) + f("c-outro", "Outro", t.outro) +
       f("c-intro", "Intro line", t.intro) + f("c-live", "Live tag", t.live_tag) +
       `<h3>Countdown</h3><div class="btns">${[2, 5, 10, 15].map((m) => `<button class="x" data-m="${m}">${m} min</button>`).join("")}<button class="x" data-m="0">Off</button></div>` +
       '<h3>Info bar shows</h3><div class="checks">' + IT.map(([k, n]) => `<div class="row"><label class="sw"><input type="checkbox" data-it="${k}" ${items.includes(k) ? "checked" : ""}> ${n}</label></div>`).join("") + "</div>" +
-      `<p class="note">In the app these come from Streamlabs and Twitch; here they are samples.</p>`;
+      `<p class="note">The numbers come from Streamlabs, Twitch and YouTube. Edit shows samples.</p>`;
     const bind = (id, fn) => { $(id).oninput = (e) => changeTyping((s) => fn(s, e.target.value)); };
     bind("c-title", (s, v) => { s.brand.title = v; }); bind("c-sub", (s, v) => { s.brand.subtitle = v; });
     [0, 1, 2].forEach((i) => bind("c-so" + i, (s, v) => { s.brand.socials = (s.brand.socials || ["", "", ""]).slice(); s.brand.socials[i] = v; }));
     bind("c-start", (s, v) => { s.texts.starting = v; }); bind("c-brb", (s, v) => { s.texts.brb = v; });
     bind("c-outro", (s, v) => { s.texts.outro = v; }); bind("c-intro", (s, v) => { s.texts.intro = v; });
     bind("c-live", (s, v) => { s.texts.live_tag = v; });
-    const slCheck = () => {
-      const chk = (id, kind, what) => {
-        const v = $(id).value.trim(), el = $(id + "-e");
-        el.textContent = v && !api.slWidget(v.replace(/^["']|["']$/g, "").replace(/^http:/i, "https:"), kind) ? `Not a ${what} link. In Streamlabs open ${what} and press Click to copy Widget URL.` : "";
-      };
-      chk("c-alert", "alert-box", "Alert Box"); chk("c-chat", "chat-box", "Chat Box");
-    };
-    bind("c-alert", (s, v) => { s.streamlabs = Object.assign({}, s.streamlabs, {alert_url: v.trim()}); slCheck(); });
-    bind("c-chat", (s, v) => { s.streamlabs = Object.assign({}, s.streamlabs, {chat_url: v.trim()}); slCheck(); });
-    slCheck();
+    LINKS.forEach(bindLink);
     $("c-logo").onclick = () => $("c-logof").click();
-    if ($("c-logo0")) $("c-logo0").onclick = () => { change((s) => { s.brand.logo = ""; }); if (!APP) fr.contentWindow.LTH_LOGO_URL = ""; paneTx(); };
+    if ($("c-logo0")) $("c-logo0").onclick = () => { liveSet((s) => { s.brand.logo = ""; }); paneTx(); };
     $("c-logof").onchange = async (e) => {
       const file = e.target.files[0]; if (!file) return;
       if (file.size > 4 * 1024 * 1024) { status("Logo too big (max 4 MB)"); return; }
-      if (APP) {
-        status("Uploading…");
-        try {
-          const r = await fetch("logo", {method: "POST", headers: {"Content-Type": file.type || "application/octet-stream", "X-LTH-Studio": "1"}, body: file});
-          const j = await r.json(); if (!j.ok) throw new Error(j.error || "upload failed");
-          change((s) => { s.brand.logo = j.logo; }); status("Saved");
-        } catch (x) { status("Logo not saved: " + x.message); }
-      } else {
-        fr.contentWindow.LTH_LOGO_URL = URL.createObjectURL(file);
-        change((s) => { s.brand.logo = file.name + "?" + Date.now(); });
-      }
+      status("Uploading…");
+      try {
+        const j = await post("logo", file, file.type || "application/octet-stream");
+        added({brand: {logo: j.logo}}); status("Saved");
+      } catch (x) { status("Logo not saved: " + x.message); }
       paneTx();
     };
-    $("p-tx").querySelectorAll("[data-m]").forEach((b) => { b.onclick = () => change((s) => { s.countdown = {end_ms: +b.dataset.m ? Date.now() + +b.dataset.m * 60000 : 0}; }); });
+    $("p-tx").querySelectorAll("[data-m]").forEach((b) => { b.onclick = () => liveSet((s) => { s.countdown = {end_ms: +b.dataset.m ? Date.now() + +b.dataset.m * 60000 : 0}; }); });
     $("p-tx").querySelectorAll("[data-it]").forEach((c) => {
       c.onchange = () => change((s) => {
         const set = new Set(s.bar.items || []);
@@ -903,6 +888,39 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
         s.bar.items = IT.map(([k]) => k).filter((k) => set.has(k));
       });
     });
+  }
+
+  // The Streamlabs links hold a secret key, so the app never sends them here: only whether there is one.
+  const LINKS = [{id: "alert", kind: "alert-box", what: "Alert Box", title: "Alert box URL"},
+                 {id: "chat", kind: "chat-box", what: "Chat Box", title: "Chat box URL"}];
+  const linkOpen = {};  // the field to paste a new link is open
+  const badLink = (l) => `Not a ${l.what} link. In Streamlabs open ${l.what} and press Click to copy Widget URL.`;
+  function linkRow(l) {
+    const sl = S.streamlabs || {}, bad = sl[l.id + "_bad"], set = sl[l.id + "_set"] || bad, id = "c-" + l.id;
+    const row = set && !linkOpen[l.id]
+      ? `<input type="text" id="${id}" class="mask" value="••••••••••••" readonly tabindex="-1" aria-label="${l.title}"><span class="note ${bad ? "bad" : "set"}">${bad ? "Wrong link" : "Set"}</span>` +
+        `<button class="x" id="${id}-r">Replace</button><button class="x red" id="${id}-x">Remove</button>`
+      : `<input type="password" id="${id}" autocomplete="off" placeholder="Paste the link" aria-label="${l.title}"><button class="x" id="${id}-s">Save</button>` +
+        (set ? `<button class="x" id="${id}-c">Cancel</button>` : "");
+    return `<div class="row"><label>${l.title}</label><div class="f">${row}</div></div><p class="note bad" id="${id}-e">${set && bad && !linkOpen[l.id] ? badLink(l) : ""}</p>`;
+  }
+  function bindLink(l) {
+    const id = "c-" + l.id, on = (x, fn) => { if ($(id + x)) $(id + x).onclick = fn; };
+    const err = (t) => { const e = $(id + "-e"); if (e) e.textContent = t; };
+    const open = (yes) => { linkOpen[l.id] = yes; paneTx(); if (yes) $(id).focus(); };
+    const send = async (url) => {
+      try {
+        const j = await post("state.json", JSON.stringify({streamlabs: {[l.id + "_url"]: url}}));
+        linkOpen[l.id] = false; added({streamlabs: j.state.streamlabs}); status("Saved");
+      } catch (x) { err("Not saved: " + x.message); }
+    };
+    const submit = () => {
+      const url = LOGIC.cleanLink($(id).value);
+      if (!url) return;
+      if (LOGIC.linkOk(url, l.kind)) send(url); else err(badLink(l));
+    };
+    on("-r", () => open(true)); on("-c", () => open(false)); on("-x", () => send("")); on("-s", submit);
+    if ($(id + "-s")) { $(id).oninput = () => err(""); $(id).onkeydown = (e) => { if (e.key === "Enter") submit(); }; }
   }
 
   // ---------------------------------------------------------------- media pane: own intro / outro image or video
@@ -934,26 +952,19 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     $("p-me").querySelectorAll("[data-vol]").forEach((r) => { r.oninput = () => { r.nextElementSibling.textContent = r.value + "%"; changeTyping((s) => { s.media[r.dataset.vol].volume = +r.value / 100; }); }; });
   }
   async function uploadMedia(sc, file) {
-    const video = /^video\//.test(file.type) || /\.(mp4|webm|mov)$/i.test(file.name);
     if (file.size > 300 * 1024 * 1024) { status("File too big (max 300 MB)"); return; }
-    if (APP) {
-      status("Uploading " + Math.round(file.size / 1048576) + " MB…");
-      try {
-        const r = await fetch(`media?scene=${sc}`, {method: "POST", headers: {"Content-Type": file.type || "application/octet-stream", "X-LTH-Studio": "1"}, body: file});
-        const j = await r.json(); if (!j.ok) throw new Error(j.error || "upload failed");
-        change((s) => { s.media = Object.assign({}, s.media, {[sc]: j.media}); }); status("Saved");
-      } catch (x) { status("Not saved: " + x.message); }
-    } else {
-      const w = fr.contentWindow; w.LTH_MEDIA = w.LTH_MEDIA || {}; w.LTH_MEDIA[sc] = URL.createObjectURL(file);
-      change((s) => { s.media = Object.assign({}, s.media, {[sc]: Object.assign({fit: "cover", loop: true, sound: true, volume: 1, graphics: true}, (s.media || {})[sc] || {}, {file: file.name + "?" + Date.now(), kind: video ? "video" : "image"})}); });
-    }
+    status("Uploading " + Math.round(file.size / 1048576) + " MB…");
+    try {
+      const j = await post(`media?scene=${sc}`, file, file.type || "application/octet-stream");
+      added({media: {[sc]: j.media}}); status("Saved");
+    } catch (x) { status("Not saved: " + x.message); }
     paneMe();
   }
   async function clearMedia(sc) {
-    if (APP) {
-      try { await fetch(`media?scene=${sc}&clear=1`, {method: "POST", headers: {"X-LTH-Studio": "1"}, body: ""}); } catch (x) { /* the state save below still removes it */ }
-    }
-    change((s) => { s.media = Object.assign({}, s.media); delete s.media[sc]; });
+    try {
+      await post(`media?scene=${sc}&clear=1`, "");
+      added({media: {[sc]: null}}); status("Saved");
+    } catch (x) { status("Not removed: " + x.message); }
     paneMe();
   }
 
@@ -994,7 +1005,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     if (!el || !api) return;
     const here = S.camera.source === "lth" && api.cameraError ? "Here: " + api.cameraError + "." : "";
     el.textContent = here;
-    if (!APP || S.camera.source !== "lth") return;
+    if (S.camera.source !== "lth") return;
     fetch("live.json", {cache: "no-store"}).then((r) => r.json()).then((j) => {
       const e2 = $("ca-err");
       if (e2 && j && j.obs_camera_error) e2.textContent = (here ? here + " " : "") + "In OBS: " + j.obs_camera_error + ".";

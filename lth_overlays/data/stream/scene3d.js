@@ -846,7 +846,7 @@
   // ------------------------------------------------------------------ esports arena: stage, sim rigs, LED wall, beams, crowd
   function arena(opts) {
     const B = base(opts, [0.95, 0.6, 0.66], 1.0);
-    const {THREE, scene, keep, col, canvasTex, glowTex} = B;
+    const {THREE, scene, keep, col, glowTex} = B;
     const pal = opts.pal, r = opts.rng;
     scene.background = col(pal.bg).lerp(col("#000000"), 0.55);
     scene.fog = new THREE.FogExp2(scene.background, 0.012);
