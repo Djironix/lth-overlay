@@ -8,39 +8,30 @@ Visi pakeitimai eina per StreamPackage.set - OBS naršyklės šaltiniai atsinauj
 from __future__ import annotations
 
 import os
-import time
 
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QGuiApplication, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QAbstractButton, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QPushButton, QSizePolicy, QVBoxLayout, QWidget)
+from PySide6.QtGui import (QColor, QDesktopServices, QFont, QGuiApplication, QIntValidator, QLinearGradient, QPainter,
+                           QPainterPath, QPen, QPixmap)
+from PySide6.QtWidgets import (QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
+                               QStackedWidget, QVBoxLayout, QWidget)
 
-from .. import obslaunch
+from .. import obslaunch, webview
 from ..obs import STREAM_SCENES, STREAM_TITLES
 from ..registry import WIDGETS
-from .. import webview
-from ..streampkg import _LOGO_RE, BAR_ITEMS, LOGO_MAX, MEDIA_DEFAULTS, MEDIA_MAX, UploadError, default_logo, load_themes
-from ..streampkg import thumb_path, widget_problem
+from ..streampkg import (_LOGO_RE, BAR_ITEMS, LOGO_MAX, MEDIA_DEFAULTS, MEDIA_MAX, UploadError, chat_source, default_logo,
+                         load_themes, thumb_path, widget_problem)
 from .components import (Card, ColorButton, Combo, FlowGrid, NumberField, Pill, Segmented, SettingRow, SliderField,
-                         Toggle, button, clear_layout, divider, hbox, label)
+                         Toggle, button, clear_layout, divider, hbox, label, vbox)
 from .pages import Page
-from .stream_control import chat_source, obs_status
+from .stream_common import (FRAME_NAMES, SceneButtonBase, countdown_buttons, countdown_text, ensure_server,
+                            obs_status, paint_on_air, start_countdown, tag_font, tag_width)
 from .style import T, icon, icon_pixmap, qcolor, ui_font
 
-SCENE_ICONS = {"intro": "play", "starting": "timer", "live": "broadcast", "brb": "clock", "outro": "flag"}
 ITEM_NAMES = {"viewers": "Viewers", "last_donation": "Last donation", "top_donor": "Top donor",
               "last_follow": "Last follow", "last_sub": "Last sub"}
 DEBOUNCE_MS = 400
 _SKIP = object()
-
-
-def vbox_(*widgets, spacing=4) -> QVBoxLayout:
-    lay = QVBoxLayout()
-    lay.setContentsMargins(0, 0, 0, 0)
-    lay.setSpacing(spacing)
-    for w in widgets:
-        lay.addWidget(w)
-    return lay
+FOLD_QSS = "QPushButton:checked { background: transparent; border-color: transparent; }"  # išskleidžiantis mygtukas
 
 
 def _wrap(layout) -> QWidget:
@@ -50,58 +41,22 @@ def _wrap(layout) -> QWidget:
 
 
 # ---------------------------------------------------------------- scenos mygtukas
-class SceneButton(QAbstractButton):
-    def __init__(self, key: str, text: str):
-        super().__init__()
-        self.key = key
-        self.setText(text)
-        self.setCheckable(True)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(92)
-        self.setMinimumWidth(120)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-
-    def sizeHint(self):
-        return QSize(160, 92)
-
-    def enterEvent(self, e):
-        self.update()
-
-    def leaveEvent(self, e):
-        self.update()
+class SceneButton(SceneButtonBase):
+    """Aukštas mygtukas: viršuje ikona ir „ON AIR“, apačioje pavadinimas."""
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        r = self.paint_frame(p)
         on = self.isChecked()
-        if on:
-            bg = QColor(qcolor("accent"))
-            bg.setAlpha(30)
-            p.setPen(QPen(qcolor("accent"), 2))
-            p.setBrush(bg)
-        else:
-            p.setPen(QPen(qcolor("faint") if self.underMouse() else qcolor("border2"), 1))
-            p.setBrush(qcolor("surface2"))
-        p.drawRoundedRect(r, 14, 14)
-        col = T["accent"] if on else (T["text"] if self.underMouse() else T["muted"])
-        p.drawPixmap(int(r.x() + 16), int(r.y() + 16), icon_pixmap(SCENE_ICONS.get(self.key, "play"), col, 22))
+        self.paint_icon(p, r.x() + 16, r.y() + 16)
         p.setPen(qcolor("text") if on else qcolor("muted"))
-        p.setFont(ui_font(14, QFont.Weight.DemiBold if on else QFont.Weight.Medium))
+        p.setFont(self.text_font())
         p.drawText(QRectF(r.x() + 16, r.bottom() - 36, r.width() - 24, 22), Qt.AlignmentFlag.AlignVCenter,
                    self.text())
-        if on:  # „ON AIR“ žymė
-            f = ui_font(10, QFont.Weight.Bold)
-            p.setFont(f)
-            tw = p.fontMetrics().horizontalAdvance("ON AIR") + 24
-            tag = QRectF(r.right() - tw - 12, r.y() + 14, tw, 22)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(242, 85, 90, 40))
-            p.drawRoundedRect(tag, 11, 11)
-            p.setBrush(qcolor("bad"))
-            p.drawEllipse(QRectF(tag.x() + 8, tag.center().y() - 3, 6, 6))
-            p.setPen(qcolor("bad"))
-            p.drawText(tag.adjusted(18, 0, -4, 0), Qt.AlignmentFlag.AlignVCenter, "ON AIR")
+        if on:
+            p.setFont(tag_font())
+            tw = tag_width(p.fontMetrics())
+            paint_on_air(p, QRectF(r.right() - tw - 12, r.y() + 14, tw, 22))
 
 
 # ---------------------------------------------------------------- temos plytelė
@@ -264,12 +219,44 @@ class StreamSettings(Page):
         self.pkg = self.ctx.stream
         self._timers = {}
         self._tiles = {}
+        self._themes = {}
         self._themes_loaded = False
         self._media_busy = set()
         self._media_sig = None
         self._cams_sig = None
+        self._syncing = False  # laukeliai pildomi iš būsenos - jų signalai nieko nerašo
+        self._setup_busy = False
+        self._restarting = None
 
-        # ---- eteryje ----
+        self.content.addWidget(self._build_on_air())
+        self.content.addLayout(self._columns([self._build_brand()],
+                                             [self._build_camera(), self._build_bar(), self._build_performance()]))
+        self.content.addWidget(self._build_media())
+        # iškart po eterio: reikia dažniausiai
+        self.content.insertLayout(self.content.indexOf(self.on_air) + 1,
+                                  self._columns([self._build_streamlabs()], [self._build_obs()], stretch=False))
+        self.content.addWidget(self._build_sources())
+        self.content.addWidget(self._build_themes())  # 100+ temų - pačioje apačioje, kad nereikėtų pro jas slinkti
+        self.content.addStretch(1)
+
+        self.pkg.changed.connect(self._pkg_changed)
+        self.pkg.status_changed.connect(self._sync_status)
+        self.pkg.obs.setup_done.connect(self._setup_done)
+        self.pkg.media_saved.connect(self._media_saved)
+        self._fill_urls()
+        self._sync_all()
+
+    # ---- kortelės ----
+    @staticmethod
+    def _columns(left: list, right: list, stretch: bool = True) -> QHBoxLayout:
+        """Dvi kortelių kolonos. stretch - po dešinės kolonos kortelėmis lieka tuščia vieta."""
+        lay = QHBoxLayout()
+        lay.setSpacing(16)
+        lay.addLayout(vbox(*left, spacing=16), 1)
+        lay.addLayout(vbox(*right, *([None] if stretch else []), spacing=16), 1)
+        return lay
+
+    def _build_on_air(self) -> Card:
         b_prev = button("Preview", None, "eye")
         b_prev.clicked.connect(self._preview)
         self.on_air = Card("On air", right=b_prev)
@@ -287,45 +274,36 @@ class StreamSettings(Page):
         cd.setSpacing(8)
         cd.addWidget(label("Countdown", "h3"))
         cd.addSpacing(8)
-        for m in (2, 5, 10, 15):
-            b = button(f"{m} min")
-            b.clicked.connect(lambda _=False, mm=m: self._countdown(mm))
+        btns, clear = countdown_buttons(self.pkg)
+        for b in (*btns.values(), clear):
             cd.addWidget(b)
-        b_clear = button("Clear", "ghost", "x")
-        b_clear.clicked.connect(lambda: self.pkg.set("countdown.end_ms", 0))
-        cd.addWidget(b_clear)
         cd.addStretch(1)
         self.cd_state = label("", "muted")
         cd.addWidget(self.cd_state)
         self.on_air.add(cd)
-        self.content.addWidget(self.on_air)
         self._cd_timer = QTimer(self)
         self._cd_timer.setInterval(1000)
         self._cd_timer.timeout.connect(self._sync_countdown)
+        self.s_frame = self._choice("game_frame", FRAME_NAMES, "ui")
+        self.on_air.add(SettingRow("Frame on Not in game and BRB", self.s_frame,
+                                   "Main screen shows viewers your whole monitor, never on Live"))
+        return self.on_air
 
-        # ---- temos ----
+    def _build_themes(self) -> Card:
         self.theme_name = label("", "muted")
         self.theme_card = Card("Theme", right=self.theme_name)
         self.theme_grid = FlowGrid(168, 12)
         self.theme_card.add(self.theme_grid)
         self.theme_empty = label("No themes found", "faint")
         self.theme_card.add(self.theme_empty)
+        return self.theme_card
 
-        # ---- prekės ženklas | kamera + juosta ----
-        cols = QHBoxLayout()
-        cols.setSpacing(16)
-        left, right = QVBoxLayout(), QVBoxLayout()
-        left.setSpacing(16)
-        right.setSpacing(16)
-        cols.addLayout(left, 1)
-        cols.addLayout(right, 1)
-        self.content.addLayout(cols)
-
-        brand = Card("Brand")
+    def _build_brand(self) -> Card:
+        card = Card("Brand")
         self.e_title = self._line("brand.title", "Your Channel")
-        brand.add(SettingRow("Title", self.e_title))
+        card.add(SettingRow("Title", self.e_title))
         self.e_sub = self._line("brand.subtitle", "iRacing")
-        brand.add(SettingRow("Subtitle", self.e_sub))
+        card.add(SettingRow("Subtitle", self.e_sub))
         self.logo_img = QLabel()
         self.logo_img.setFixedSize(36, 28)
         self.logo_img.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -334,184 +312,146 @@ class StreamSettings(Page):
         b_logo.clicked.connect(self._pick_logo)
         self.b_logo_reset = button("Reset", "ghost", "reset", "Back to the sample logo")
         self.b_logo_reset.clicked.connect(self.pkg.clear_logo)
-        brand.add(SettingRow("Logo", _wrap(hbox(self.logo_img, self.logo_name, b_logo, self.b_logo_reset))))
-        self.c_acc = AccentButton(self.pkg.get("brand.accent", ""))
-        self.c_acc.setToolTip("Accent")
-        self.c_acc.changed.connect(lambda v: self.pkg.set("brand.accent", v))
-        self.c_acc2 = AccentButton(self.pkg.get("brand.accent2", ""))
-        self.c_acc2.setToolTip("Accent 2")
-        self.c_acc2.changed.connect(lambda v: self.pkg.set("brand.accent2", v))
+        card.add(SettingRow("Logo", _wrap(hbox(self.logo_img, self.logo_name, b_logo, self.b_logo_reset))))
+        self.c_acc = self._accent("brand.accent", "Accent")
+        self.c_acc2 = self._accent("brand.accent2", "Accent 2")
         self.b_cols = button("", "ghost", "reset", "Theme colours")
         self.b_cols.setFixedWidth(40)
         self.b_cols.clicked.connect(self._theme_colours)
-        brand.add(SettingRow("Colours", _wrap(hbox(self.b_cols, self.c_acc, self.c_acc2))))
+        card.add(SettingRow("Colours", _wrap(hbox(self.b_cols, self.c_acc, self.c_acc2))))
         self.e_socials = []
-        soc = QVBoxLayout()
-        soc.setContentsMargins(0, 0, 0, 0)
-        soc.setSpacing(8)
-        for i, ph in enumerate(("twitch.tv/yourname", "youtube.com/@yourname", "discord.gg/yourserver")):
+        for ph in ("twitch.tv/yourname", "youtube.com/@yourname", "discord.gg/yourserver"):
             e = QLineEdit()
             e.setPlaceholderText(ph)
             e.setFixedWidth(260)
             e.textEdited.connect(lambda _t: self._debounce("brand.socials", self._socials))
             e.editingFinished.connect(lambda: self._flush("brand.socials"))
             self.e_socials.append(e)
-            soc.addWidget(e)
-        srow = SettingRow("Socials", _wrap(soc))
+        srow = SettingRow("Socials", _wrap(vbox(*self.e_socials)))
         tcol = srow.layout().itemAt(0).layout()  # pavadinimas viršuje, ties pirmu laukeliu
         tcol.setContentsMargins(0, 7, 0, 0)
         tcol.addStretch(1)
-        brand.add(srow)
-        brand.body.addStretch(1)
-        left.addWidget(brand)
+        card.add(srow)
+        card.body.addStretch(1)
+        return card
 
-        cam = Card("Camera")
-        self.t_cam = Toggle(True)
-        self.t_cam.toggled.connect(lambda v: self.pkg.set("camera.show", bool(v)))
-        cam.add(SettingRow("Show", self.t_cam))
-        self.s_frame = Segmented({"ui": "iRacing UI", "screen": "Main screen"}, "ui")
-        self.s_frame.changed.connect(lambda v: self.pkg.set("game_frame", v))
-        self.on_air.add(SettingRow("Frame on Not in game and BRB", self.s_frame,
-                                   "Main screen shows viewers your whole monitor, never on Live"))
-        self.s_src = Segmented({"lth": "App shows the camera", "obs": "OBS camera source"}, "lth")
-        self.s_src.changed.connect(lambda v: self.pkg.set("camera.source", v))
-        cam.add(SettingRow("Source", self.s_src))
+    def _build_camera(self) -> Card:
+        card = Card("Camera")
+        self.t_cam = self._switch("camera.show", True)
+        card.add(SettingRow("Show", self.t_cam))
+        self.s_src = self._choice("camera.source", {"lth": "App shows the camera", "obs": "OBS camera source"}, "lth")
+        card.add(SettingRow("Source", self.s_src))
         self.c_dev = Combo({"": "Default camera"}, "", 240)
         self.c_dev.changed.connect(self._camera_device)
         self.cam_note = label("Open the graphics source in OBS once to list cameras", "faint", wrap=True)
-        devcol = QVBoxLayout()
-        devcol.setContentsMargins(0, 0, 0, 0)
-        devcol.setSpacing(4)
-        devcol.addWidget(self.c_dev, 0, Qt.AlignmentFlag.AlignRight)
-        devcol.addWidget(self.cam_note, 0, Qt.AlignmentFlag.AlignRight)
-        self.row_dev = SettingRow("Camera", _wrap(devcol))
-        cam.add(self.row_dev)
-        self.t_mirror = Toggle(False)
-        self.t_mirror.toggled.connect(lambda v: self.pkg.set("camera.mirror", bool(v)))
+        col = vbox(spacing=4)
+        col.addWidget(self.c_dev, 0, Qt.AlignmentFlag.AlignRight)
+        col.addWidget(self.cam_note, 0, Qt.AlignmentFlag.AlignRight)
+        self.row_dev = SettingRow("Camera", _wrap(col))
+        card.add(self.row_dev)
+        self.t_mirror = self._switch("camera.mirror", False)
         self.row_mirror = SettingRow("Mirror", self.t_mirror)
-        cam.add(self.row_mirror)
+        card.add(self.row_mirror)
         self.e_cam = self._line("camera.name", "Name")
-        cam.add(SettingRow("Name", self.e_cam))
-        self.s_corner = Segmented({"tl": "TL", "tr": "TR", "bl": "BL", "br": "BR"}, "br")
-        self.s_corner.changed.connect(lambda v: self.pkg.set("camera.corner", v))
-        cam.add(SettingRow("Corner", self.s_corner))
-        self.s_size = Segmented({"s": "S", "m": "M", "l": "L"}, "m")
-        self.s_size.changed.connect(lambda v: self.pkg.set("camera.size", v))
-        cam.add(SettingRow("Size", self.s_size))
-        cam.body.addStretch(1)
-        right.addWidget(cam)
+        card.add(SettingRow("Name", self.e_cam))
+        self.s_corner = self._choice("camera.corner", {"tl": "TL", "tr": "TR", "bl": "BL", "br": "BR"}, "br")
+        card.add(SettingRow("Corner", self.s_corner))
+        self.s_size = self._choice("camera.size", {"s": "S", "m": "M", "l": "L"}, "m")
+        card.add(SettingRow("Size", self.s_size))
+        card.body.addStretch(1)
+        return card
 
-        bar = Card("Info bar")
-        self.t_bar = Toggle(True)
-        self.t_bar.toggled.connect(lambda v: self.pkg.set("bar.show", bool(v)))
-        bar.add(SettingRow("Show", self.t_bar))
-        self.s_pos = Segmented({"top": "Top", "bottom": "Bottom"}, "bottom")
-        self.s_pos.changed.connect(lambda v: self.pkg.set("bar.pos", v))
-        bar.add(SettingRow("Position", self.s_pos))
-        chips = QGridLayout()
-        chips.setHorizontalSpacing(8)
-        chips.setVerticalSpacing(8)
+    def _build_bar(self) -> Card:
+        card = Card("Info bar")
+        self.t_bar = self._switch("bar.show", True)
+        card.add(SettingRow("Show", self.t_bar))
+        self.s_pos = self._choice("bar.pos", {"top": "Top", "bottom": "Bottom"}, "bottom")
+        card.add(SettingRow("Position", self.s_pos))
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(8)
         self.chips = {}
         for i, k in enumerate(BAR_ITEMS):
             c = _Chip(ITEM_NAMES[k])
             c.toggled.connect(lambda _v: self._items())
-            chips.addWidget(c, i // 3, i % 3)
+            grid.addWidget(c, i // 3, i % 3)
             self.chips[k] = c
-        bar.add(chips)
+        card.add(grid)
         self.e_tw = QLineEdit()
         self.e_tw.setPlaceholderText("yourname")
         self.e_yt = QLineEdit()
         self.e_yt.setPlaceholderText("@yourname or the stream link")
-        for title, e in (("Twitch", self.e_tw), ("YouTube", self.e_yt)):
+        for title, e, hint in (("Twitch", self.e_tw, "Viewers and chat"), ("YouTube", self.e_yt, "")):
             e.setFixedWidth(260)
             e.editingFinished.connect(self._channels)
-            bar.add(SettingRow(title, e, "Viewers and chat" if e is self.e_tw else ""))
+            card.add(SettingRow(title, e, hint))
         self.b_forget = button("Start over", "ghost", "reset")
         self.b_forget.clicked.connect(self._forget)
-        bar.add(SettingRow("Donations and follows", self.b_forget, "Kept for the next stream"))
-        right.addWidget(bar)
+        card.add(SettingRow("Donations and follows", self.b_forget, "Kept for the next stream"))
+        return card
 
-        load = Card("Performance")
-        self.s_quality = Segmented({"full": "Full", "light": "Light", "still": "Still"}, "full")
-        self.s_quality.changed.connect(lambda v: self.pkg.set("quality", v))
-        load.add(SettingRow("Animated background", self.s_quality, "In OBS and the Studio. Light halves the frame rate, "
+    def _build_performance(self) -> Card:
+        card = Card("Performance")
+        self.s_quality = self._choice("quality", {"full": "Full", "light": "Light", "still": "Still"}, "full")
+        card.add(SettingRow("Animated background", self.s_quality, "In OBS and the Studio. Light halves the frame rate, "
                                                                    "Still stops it"))
         self.s_gpu = Segmented({"gpu": "GPU", "cpu": "CPU"}, "gpu")
         self.s_gpu.changed.connect(self._studio_gpu)
-        load.add(SettingRow("Studio runs on", self.s_gpu, "After a restart. OBS has its own setting: "
+        card.add(SettingRow("Studio runs on", self.s_gpu, "After a restart. OBS has its own setting: "
                                                           "Settings > Advanced > Browser Source Hardware Acceleration"))
-        right.addWidget(load)
-        right.addStretch(1)
+        return card
 
-        # ---- medija (savas intro / outro paveikslėlis ar vaizdo įrašas) ----
-        self.b_media_all = button("All screens", "ghost", "chevron_down")
-        self.b_media_all.setCheckable(True)
-        self.b_media_all.setStyleSheet("QPushButton:checked { background: transparent; border-color: transparent; }")
-        self.b_media_all.toggled.connect(lambda _v: self._sync_media(force=True))
+    def _build_media(self) -> Card:
+        """Savas intro / outro paveikslėlis ar vaizdo įrašas."""
+        self.b_media_all = self._fold_button("All screens", lambda _on: self._sync_media(force=True))
         self.media_card = Card("Media", right=self.b_media_all)
         self.media_rows = QVBoxLayout()
         self.media_rows.setSpacing(10)
         self.media_card.add(self.media_rows)
-        self.content.addWidget(self.media_card)
+        return self.media_card
 
-        # ---- Streamlabs | OBS ----
-        cols2 = QHBoxLayout()
-        cols2.setSpacing(16)
-        self.content.insertLayout(self.content.indexOf(self.on_air) + 1, cols2)  # iškart po eterio: reikia dažniausiai
+    def _build_streamlabs(self) -> Card:
         self.sl_pill = Pill("Off", "faint")
-        sl = Card("Streamlabs", right=self.sl_pill)
+        card = Card("Streamlabs", right=self.sl_pill)
         self.e_alert = self._line("streamlabs.alert_url", "https://streamlabs.com/alert-box/v3/...", secret=True,
                                   width=None)
         self.e_token = self._line("streamlabs.socket_token", "Settings > API Settings > API Tokens", secret=True,
                                   width=None)
-        self.alert_err = label("", None, wrap=True)
-        self.alert_err.setStyleSheet("color: #ff8a7a;")
-        self.alert_err.setVisible(False)
-        for title, e in (("Alert Box URL", self.e_alert), ("Socket API token", self.e_token)):
-            col = QVBoxLayout()
-            col.setSpacing(6)
-            col.addWidget(label(title))
-            col.addWidget(self._with_eye(e))
-            if e is self.e_alert:
-                col.addWidget(self.alert_err)
-                col.addWidget(label('Shows in OBS as its own source "LTH Alerts", on top. Press Set up in OBS once.',
-                                    "faint", wrap=True))
-            sl.add(col)
         self.e_chat = self._line("streamlabs.chat_url", "https://streamlabs.com/widgets/chat-box/...", secret=True,
                                  width=None)
-        col = QVBoxLayout()
-        col.setSpacing(6)
-        col.addWidget(label("Chat box URL"))
-        col.addWidget(self._with_eye(self.e_chat))
-        self.chat_err = label("", None, wrap=True)
-        self.chat_err.setStyleSheet("color: #ff8a7a;")
-        self.chat_err.setVisible(False)
-        col.addWidget(self.chat_err)
-        col.addWidget(label("Empty: uses the Stream chat widget", "faint"))
-        for e, lab, kind in ((self.e_alert, self.alert_err, "alert-box"), (self.e_chat, self.chat_err, "chat-box")):
-            e.textChanged.connect(lambda t, lab=lab, kind=kind: self._widget_hint(lab, t, kind))
-        sl.add(col)
+        self.alert_err = self._link_error(self.e_alert, "alert-box")
+        self.chat_err = self._link_error(self.e_chat, "chat-box")
+        alert_hint = label('Shows in OBS as its own source "LTH Alerts", on top. Press Set up in OBS once.',
+                           "faint", wrap=True)
+        for title, e, *notes in (("Alert Box URL", self.e_alert, self.alert_err, alert_hint),
+                                 ("Socket API token", self.e_token),
+                                 ("Chat box URL", self.e_chat, self.chat_err,
+                                  label("Empty: uses the Stream chat widget", "faint"))):
+            col = QVBoxLayout()
+            col.setSpacing(6)
+            for w in (label(title), self._with_eye(e), *notes):
+                col.addWidget(w)
+            card.add(col)
         b_sl = button("Open Streamlabs API settings", "ghost", "chevron_right")
         b_sl.clicked.connect(lambda: QDesktopServices.openUrl(
             QUrl("https://streamlabs.com/dashboard#/settings/api-settings")))
-        sl.add(hbox(None, b_sl))
-        sl.body.addStretch(1)
-        cols2.addWidget(sl, 1)
+        card.add(hbox(None, b_sl))
+        card.body.addStretch(1)
+        return card
 
+    def _build_obs(self) -> Card:
         self.obs_pill = Pill("Off", "faint")
-        ob = Card("OBS", right=self.obs_pill)
+        card = Card("OBS", right=self.obs_pill)
         self.e_host = self._line("obs_ws.host", "127.0.0.1", width=200)
-        ob.add(SettingRow("Host", self.e_host))
+        card.add(SettingRow("Host", self.e_host))
         self.n_port = QLineEdit()
         self.n_port.setFixedWidth(200)
         self.n_port.setPlaceholderText("4455")
-        from PySide6.QtGui import QIntValidator
         self.n_port.setValidator(QIntValidator(1, 65535, self.n_port))
         self.n_port.editingFinished.connect(lambda: self.pkg.set("obs_ws.port", self._obs_port()))
-        ob.add(SettingRow("Port", self.n_port))
-        self.e_pass = self._line("obs_ws.password", "", secret=True, width=None)
-        self.e_pass.setFixedWidth(160)
-        ob.add(SettingRow("Password", self._with_eye(self.e_pass)))
+        card.add(SettingRow("Port", self.n_port))
+        self.e_pass = self._line("obs_ws.password", "", secret=True, width=160)
+        card.add(SettingRow("Password", self._with_eye(self.e_pass)))
         self.b_connect = button("Connect", "primary", "power")
         self.b_connect.clicked.connect(self._connect)
         self.b_disconnect = button("Disconnect", None, "x")
@@ -521,16 +461,17 @@ class StreamSettings(Page):
         self.b_start = button("Start OBS", None, "play", "Opens OBS so it can use your camera")  # puslapio antraštėje
         self.b_start.clicked.connect(self._start_obs)
         self.b_start.setEnabled(obslaunch.supported())
-        ob.add(hbox(self.b_connect, self.b_disconnect, None, self.b_setup))
+        card.add(hbox(self.b_connect, self.b_disconnect, None, self.b_setup))
         self.start_note = label("", "faint", wrap=True)
         self.start_note.setVisible(False)
-        ob.add(self.start_note)
+        card.add(self.start_note)
         self.setup_msg = label("", "faint", wrap=True)
-        ob.add(self.setup_msg)
-        ob.body.addStretch(1)
-        cols2.addWidget(ob, 1)
+        card.add(self.setup_msg)
+        card.body.addStretch(1)
+        return card
 
-        # ---- naršyklės šaltiniai (vietinis serveris) ----
+    def _build_sources(self) -> Card:
+        """Naršyklės šaltiniai (vietinis serveris)."""
         obs = self.ctx.obs
         self.srv_pill = Pill("Off", "faint")
         self.t_srv = Toggle(bool(obs.cfg.get("enabled")))
@@ -546,29 +487,39 @@ class StreamSettings(Page):
         self.grid.setHorizontalSpacing(10)
         self.grid.setVerticalSpacing(6)
         self.urls.add(self.grid)
-        self.b_more = button("", "ghost", "chevron_down")
-        self.b_more.setCheckable(True)
-        self.b_more.setStyleSheet("QPushButton:checked { background: transparent; border-color: transparent; }")
-        self.b_more.toggled.connect(self._toggle_widget_urls)
-        self.b_screens = button("Show per-screen URLs", "ghost", "chevron_down")
-        self.b_screens.setCheckable(True)
-        self.b_screens.setStyleSheet("QPushButton:checked { background: transparent; border-color: transparent; }")
-        self.b_screens.toggled.connect(self._toggle_screen_urls)
+        self.b_more = self._fold_button("", self._toggle_widget_urls)
+        self.b_screens = self._fold_button("Show per-screen URLs", self._toggle_screen_urls)
         b_open = button("Open list in browser", "ghost", "eye")
         b_open.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(obs.base_url())))
         self.urls.add(hbox(self.b_screens, self.b_more, None, b_open))
-        self.content.addWidget(self.urls)
-        self.content.addWidget(self.theme_card)  # 100+ temų - pačioje apačioje, kad nereikėtų pro jas slinkti
-        self.content.addStretch(1)
+        return self.urls
 
-        self.pkg.changed.connect(self._pkg_changed)
-        self.pkg.status_changed.connect(self._sync_status)
-        self.pkg.obs.setup_done.connect(self._setup_done)
-        self.pkg.media_saved.connect(self._media_saved)
-        self._fill_urls()
-        self._sync_all()
+    # ---- valdikliai, rašantys tiesiai į būseną ----
+    def _choice(self, path, options: dict, value) -> Segmented:
+        w = Segmented(options, value)
+        w.changed.connect(lambda v: self.pkg.set(path, v))
+        return w
 
-    # ---- pagalbininkai ----
+    def _switch(self, path, on: bool) -> Toggle:
+        w = Toggle(on)
+        w.toggled.connect(lambda v: self.pkg.set(path, bool(v)))
+        return w
+
+    def _accent(self, path, tip: str) -> AccentButton:
+        w = AccentButton(self.pkg.get(path, ""))
+        w.setToolTip(tip)
+        w.changed.connect(lambda v: self.pkg.set(path, v))
+        return w
+
+    @staticmethod
+    def _fold_button(text: str, fn) -> QPushButton:
+        """„Show ... / Hide ...“: fn(ar išskleista)."""
+        b = button(text, "ghost", "chevron_down")
+        b.setCheckable(True)
+        b.setStyleSheet(FOLD_QSS)
+        b.toggled.connect(fn)
+        return b
+
     def _line(self, path, placeholder="", secret=False, width=260):
         e = QLineEdit()
         e.setPlaceholderText(placeholder)
@@ -582,10 +533,18 @@ class StreamSettings(Page):
         return e
 
     @staticmethod
-    def _widget_hint(lab, text, kind):
-        msg = widget_problem(text, kind)
-        lab.setText(msg)
-        lab.setVisible(bool(msg))
+    def _link_error(edit, kind) -> QLabel:
+        """Raudonas tekstas, kol laukelyje ne ta Streamlabs nuoroda."""
+        lab = label("", None, wrap=True)
+        lab.setStyleSheet("color: #ff8a7a;")
+        lab.setVisible(False)
+
+        def check(text):
+            msg = widget_problem(text, kind)
+            lab.setText(msg)
+            lab.setVisible(bool(msg))
+        edit.textChanged.connect(check)
+        return lab
 
     def _with_eye(self, edit):
         b = QPushButton()
@@ -633,19 +592,17 @@ class StreamSettings(Page):
         return [e.text().strip() for e in self.e_socials]
 
     def _items(self):
-        if getattr(self, "_syncing", False):
+        if self._syncing:
             return
         self.pkg.set("bar.items", [k for k in BAR_ITEMS if self.chips[k].isChecked()])
 
     def _ensure_server(self) -> bool:
-        obs = self.ctx.obs
-        if not obs.running():
-            obs.cfg["enabled"] = True
-            obs.apply()
-            self.ctx.save_config_soon()
+        was = self.ctx.obs.running()
+        ok = ensure_server(self.ctx)
+        if not was:
             self.t_srv.set_silent(True)
             self._sync_status()
-        return obs.running()
+        return ok
 
     # ---- veiksmai ----
     def _set_scene(self, sc):
@@ -653,7 +610,7 @@ class StreamSettings(Page):
         self._sync_scene()
 
     def _countdown(self, minutes):
-        self.pkg.set("countdown.end_ms", int(time.time() * 1000 + minutes * 60_000))
+        start_countdown(self.pkg, minutes)
 
     def _theme_colours(self):
         self.pkg.set("brand.accent", "")
@@ -675,17 +632,16 @@ class StreamSettings(Page):
             self.center.toast(f"Can't read the file ({e.strerror or e})")
 
     def _camera_device(self, dev):
-        if not getattr(self, "_syncing", False):
+        if not self._syncing:
             name = next((c.get("name", "") for c in self.pkg.cameras or [] if c.get("id") == dev), "") if dev else ""
             self.pkg.set("camera.device", dev)
             self.pkg.set("camera.device_name", name)
 
     def _channels(self):
-        if not getattr(self, "_syncing", False):
+        if not self._syncing:
             self.pkg.set_channels(self.e_tw.text(), self.e_yt.text())
 
     def _forget(self):
-        from PySide6.QtWidgets import QMessageBox
         q = QMessageBox.question(self, "Start over", "Clear the last donation, top donor, last follow, last sub and "
                                                      "the amount raised for the goal?")
         if q == QMessageBox.StandardButton.Yes:
@@ -715,7 +671,6 @@ class StreamSettings(Page):
         if exe != saved:
             self.pkg.set("obs_exe", exe)
         if obslaunch.obs_running():
-            from PySide6.QtWidgets import QMessageBox
             q = QMessageBox.question(self, "Start OBS", "OBS is running. Restart it so it can use the camera?\n"
                                      "If you're streaming or recording, OBS asks first.")
             if q != QMessageBox.StandardButton.Yes:
@@ -732,7 +687,7 @@ class StreamSettings(Page):
         self.center.toast("Starting OBS")
 
     def _restart_obs(self, exe):
-        if getattr(self, "_restarting", None) is not None:
+        if self._restarting is not None:
             return
         import threading
         box = {"done": False, "err": ""}
@@ -934,59 +889,59 @@ class StreamSettings(Page):
         self.ctx.obs.cfg["fps"] = int(v)
         self._save_apply()
 
-    def _fill_urls(self):
-        clear_layout(self.grid)
-        obs = self.ctx.obs
-        base = obs.base_url()
+    def _url_list(self) -> list:
+        """[(pavadinimas, adresas, main | screen | widget)]"""
+        base = self.ctx.obs.base_url()
         rows = [("Stream", f"{base}/stream/program", "main")]
         rows += [(f"{STREAM_TITLES[sc]} only", f"{base}/stream/{sc}", "screen") for sc in STREAM_SCENES]
         rows += [(f"Whole layout · {n} · {r.width()}x{r.height()}", f"{base}/layout?screen={i}", "main")
                  for i, (n, r) in enumerate(self.ctx.screens())]
-        rows += [(s.title, f"{base}/w/{s.name}", "widget") for s in WIDGETS]
+        return rows + [(s.title, f"{base}/w/{s.name}", "widget") for s in WIDGETS]
+
+    def _fill_urls(self):
+        clear_layout(self.grid)
         self._widget_rows = []
         self._screen_rows = []
-        show_w = self.b_more.isChecked()
-        show_s = self.b_screens.isChecked()
-        self.b_more.setText(f"{'Hide' if show_w else 'Show'} single widgets ({len(WIDGETS)})")
-        self.b_more.setIcon(icon("chevron_down" if not show_w else "chevron_right", T["muted"], 16))
+        folds = {"widget": (self._widget_rows, self.b_more.isChecked()),
+                 "screen": (self._screen_rows, self.b_screens.isChecked())}
         r = 0
-        for title, url, kind in rows:
+        for title, url, kind in self._url_list():
             e = QLineEdit(url)
             e.setReadOnly(True)
             b = button("Copy", "ghost", "copy")
             b.clicked.connect(lambda _=False, u=url, btn=b: self._copy(u, btn))
-            t = label(title, "h3" if kind == "main" else None)
-            self.grid.addWidget(t, r, 0)
-            self.grid.addWidget(e, r, 1)
-            self.grid.addWidget(b, r, 2)
+            row = (label(title, "h3" if kind == "main" else None), e, b)
+            for c, w in enumerate(row):
+                self.grid.addWidget(w, r, c)
             r += 1
             if url.endswith("/stream/program"):
                 self.program_url = e
                 self.grid.addWidget(label("Add this as one browser source, 1920x1080", "faint"), r, 1, 1, 2)
                 r += 1
-            if kind == "widget":
-                self._widget_rows.append((t, e, b))
-                for w in (t, e, b):
-                    w.setVisible(show_w)
-            elif kind == "screen":
-                self._screen_rows.append((t, e, b))
-                for w in (t, e, b):
-                    w.setVisible(show_s)
+            if kind in folds:
+                rows, shown = folds[kind]
+                rows.append(row)
+                for w in row:
+                    w.setVisible(shown)
         self.grid.setColumnStretch(1, 1)
+        self._sync_more()
 
-    def _toggle_widget_urls(self, on):
-        self.b_more.setText(f"{'Hide' if on else 'Show'} single widgets ({len(WIDGETS)})")
-        self.b_more.setIcon(icon("chevron_down" if not on else "chevron_right", T["muted"], 16))
-        for row in self._widget_rows:
+    @staticmethod
+    def _fold(btn, on, what, rows):
+        btn.setText(f"{'Hide' if on else 'Show'} {what}")
+        btn.setIcon(icon("chevron_right" if on else "chevron_down", T["muted"], 16))
+        for row in rows:
             for w in row:
                 w.setVisible(on)
+
+    def _sync_more(self):
+        self._fold(self.b_more, self.b_more.isChecked(), f"single widgets ({len(WIDGETS)})", self._widget_rows)
+
+    def _toggle_widget_urls(self, _on):
+        self._sync_more()
 
     def _toggle_screen_urls(self, on):
-        self.b_screens.setText(f"{'Hide' if on else 'Show'} per-screen URLs")
-        self.b_screens.setIcon(icon("chevron_down" if not on else "chevron_right", T["muted"], 16))
-        for row in self._screen_rows:
-            for w in row:
-                w.setVisible(on)
+        self._fold(self.b_screens, on, "per-screen URLs", self._screen_rows)
 
     def _copy(self, url, btn):
         QGuiApplication.clipboard().setText(url)
@@ -1023,19 +978,12 @@ class StreamSettings(Page):
             b.setChecked(k == cur)
 
     def _sync_countdown(self):
-        end = int(self.pkg.get("countdown.end_ms", 0) or 0)
-        left = end / 1000.0 - time.time()
-        if end <= 0:
-            self.cd_state.setText("Off")
+        text, runs = countdown_text(self.pkg)
+        self.cd_state.setText(text)
+        if not runs:
             self._cd_timer.stop()
-        elif left <= 0:
-            self.cd_state.setText("Done")
-            self._cd_timer.stop()
-        else:
-            m, s = divmod(int(left + 0.999), 60)
-            self.cd_state.setText(f"{m}:{s:02d} left · ends {time.strftime('%H:%M', time.localtime(end / 1000))}")
-            if self.isVisible() and not self._cd_timer.isActive():
-                self._cd_timer.start()
+        elif self.isVisible() and not self._cd_timer.isActive():
+            self._cd_timer.start()
 
     def _fill_themes(self):
         themes = load_themes()
@@ -1058,7 +1006,7 @@ class StreamSettings(Page):
         cur = self.pkg.get("theme")
         for k, t in self._tiles.items():
             t.set_selected(k == cur)
-        info = getattr(self, "_themes", {}).get(cur)
+        info = self._themes.get(cur)
         self.theme_name.setText(info["name"] if info else (cur or ""))
 
     def _sync_brand_visuals(self):
@@ -1177,7 +1125,7 @@ class StreamSettings(Page):
         active = ws.active()
         self.b_connect.setVisible(not active)
         self.b_disconnect.setVisible(active)
-        self.b_setup.setEnabled(ws.connected and not getattr(self, "_setup_busy", False))
+        self.b_setup.setEnabled(ws.connected and not self._setup_busy)
         self._fill_cameras()
         err = self.pkg.obs_camera_error if self.pkg.get("camera.source", "lth") == "lth" else ""
         if obslaunch.supported():
@@ -1223,7 +1171,17 @@ class StreamPage(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
+        outer.addLayout(self._build_head())
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self._build_studio())
+        self.stack.addWidget(self.settings)
+        outer.addWidget(self.stack, 1)
+        # Settings be savo antraštės (ji čia viršuje)
+        self.settings.widget().layout().setContentsMargins(32, 6, 32, 40)
+        self._apply_mode(self.mode.value, show=False)
 
+    def _build_head(self) -> QHBoxLayout:
+        """Pavadinimas, Studio | Settings, OBS būsena ir mygtukai."""
         head_row = self.head_row = QHBoxLayout()  # kaip Page: Settings režime stulpelis iki MAX_W, centre
         head_row.setContentsMargins(32, 24, 32, 12)
         head = self.head = QWidget()
@@ -1242,20 +1200,19 @@ class StreamPage(QWidget):
         row.addWidget(self.mode, 0, Qt.AlignmentFlag.AlignVCenter)
         row.addStretch(1)
         self.obs_pill = Pill("OBS off", "faint")
-        row.addWidget(self.obs_pill, 0, Qt.AlignmentFlag.AlignVCenter)
-        row.addWidget(self.settings.b_start, 0, Qt.AlignmentFlag.AlignVCenter)
         self.ctx.stream.status_changed.connect(self._sync_obs)
         self._sync_obs()
         self.b_control = button("Stream Control", "primary", "broadcast", "Chat, events and screens in their own window")
         self.b_control.clicked.connect(self._open_control)
-        row.addWidget(self.b_control, 0, Qt.AlignmentFlag.AlignVCenter)
+        for w in (self.obs_pill, self.settings.b_start, self.b_control):
+            row.addWidget(w, 0, Qt.AlignmentFlag.AlignVCenter)
         hv.addLayout(row)
         self.note = label(NOTE_STUDIO if webview.available() else NOTE_ENGINE, "faint")
         hv.addWidget(self.note)
-        outer.addLayout(head_row)
+        return head_row
 
-        from PySide6.QtWidgets import QStackedWidget
-        self.stack = QStackedWidget()
+    def _build_studio(self) -> QWidget:
+        """Studijos vieta; kol vaizdo nėra - kortelė su paaiškinimu arba variklio atsisiuntimu."""
         self.studio = QWidget()
         sl = QVBoxLayout(self.studio)
         sl.setContentsMargins(32, 4, 32, 16)
@@ -1272,19 +1229,14 @@ class StreamPage(QWidget):
         el = QHBoxLayout(self.engine_row)
         el.setContentsMargins(0, 8, 0, 0)
         el.setSpacing(16)
-        el.addWidget(_wrap(vbox_(label("Studio", "h2"), self.engine_msg)), 1)
+        el.addWidget(_wrap(vbox(label("Studio", "h2"), self.engine_msg, spacing=4)), 1)
         el.addWidget(self.b_engine, 0, Qt.AlignmentFlag.AlignVCenter)
         self.fallback.add(self.engine_row)
         self._engine_refresh()
         self.fallback.setVisible(not webview.available())
         sl.addWidget(self.fallback)
         sl.addStretch(1)
-        self.stack.addWidget(self.studio)
-        self.stack.addWidget(self.settings)
-        outer.addWidget(self.stack, 1)
-        # Settings be savo antraštės (ji čia viršuje)
-        self.settings.widget().layout().setContentsMargins(32, 6, 32, 40)
-        self._apply_mode(self.mode.value, show=False)
+        return self.studio
 
     # ---- režimas ----
     def _ui_cfg(self) -> dict:
@@ -1341,16 +1293,12 @@ class StreamPage(QWidget):
 
     def _make_view(self):
         if not self.settings._ensure_server():
-            self.fallback_msg.setText(self.ctx.obs.error or "Local server is off")
-            self.fallback_msg.setVisible(True)
-            self.fallback.setVisible(True)
+            self._explain(self.ctx.obs.error or "Local server is off")
             return
         view = webview.make_view(self.studio, self.ctx.obs.studio_url(), camera=True)
         if view is None:  # WebEngine neįsikėlė
-            self.fallback_msg.setText("Studio could not start. Restart LTH Overlays; if it keeps happening, "
-                                      "download the full package again.")
-            self.fallback_msg.setVisible(True)
-            self.fallback.setVisible(True)
+            self._explain("Studio could not start. Restart LTH Overlays; if it keeps happening, "
+                          "download the full package again.")
             return
         self.view = view
         self.fallback.setVisible(False)
@@ -1358,6 +1306,12 @@ class StreamPage(QWidget):
         lay = self.studio.layout()
         lay.insertWidget(0, view, 1)
         lay.setStretch(lay.count() - 1, 0)
+
+    def _explain(self, text):
+        """Vietoj Studio - kortelė su tekstu."""
+        self.fallback_msg.setText(text)
+        self.fallback_msg.setVisible(True)
+        self.fallback.setVisible(True)
 
     def _drop_view(self, now=False):
         if self._making and not now:
