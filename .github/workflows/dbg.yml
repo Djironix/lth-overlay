@@ -1,0 +1,20 @@
+name: dbg
+on:
+  push:
+    branches: [dbg-studio]
+permissions:
+  contents: read
+jobs:
+  d:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with: {python-version: "3.13"}
+      - run: pip install -q PySide6-Essentials==6.12.0 PySide6-Addons==6.12.0 PySide6-WebEngine==6.12.0 numpy pyyaml || pip install -q PySide6==6.12.0 numpy pyyaml
+      - run: python tools/dbg.py .
+        env: {PYTHONUTF8: "1"}
+      - run: python tools/dbg.py . notimeout
+        env: {PYTHONUTF8: "1"}
