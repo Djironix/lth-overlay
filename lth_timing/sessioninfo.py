@@ -140,10 +140,35 @@ class SessionModel:
     subsession_id: int = 0
     car_path: str = ""  # mano mašina (asmeniniam rekordui)
     grid: dict = field(default_factory=dict)  # CarIdx -> starto pozicija (1..), iš QualifyResultsInfo
+    # mano mašinos sūkiai (DriverInfo; 0 = nežinoma)
+    shift_rpm: float = 0.0  # DriverCarSLShiftRPM
+    blink_rpm: float = 0.0  # DriverCarSLBlinkRPM
+    redline_rpm: float = 0.0  # DriverCarRedLine
+    tire_types: dict = field(default_factory=dict)  # mano mašinos padangos: TireIndex -> „Hard“, „Wet“... (DriverTires)
 
     @property
     def multiclass(self) -> bool:
         return len(self.classes) > 1
+
+    def tire_wet(self, idx: int, compound: int, declared_wet=None) -> bool | None:
+        """Ar mašina idx su padangomis compound (CarIdxTireCompound) važiuoja lietaus padangomis. None = nežinoma.
+
+        DriverTires aprašo tik mano mašiną: kai kurios turi kelis sausus mišinius (IndyCar: Primary, Alternate, Wet),
+        todėl kitoms mašinoms 1 laikoma lietaus tik kai trasa paskelbta šlapia (kitaip lietaus padangų dėti negalima)."""
+        if compound < 0:
+            return None
+        d = self.drivers.get(idx)
+        if self.tire_types and (idx == self.driver_car_idx or (d is not None and d.car_path and d.car_path == self.car_path)):
+            kind = self.tire_types.get(compound, "").lower()
+            return None if not kind else "wet" in kind or "rain" in kind
+        if compound == 0:
+            return False
+        return True if compound == 1 and declared_wet else None
+
+    @property
+    def has_wets(self) -> bool:
+        """Ar mano mašina turi lietaus padangas (nežinoma = taip)."""
+        return not self.tire_types or any("wet" in v.lower() or "rain" in v.lower() for v in self.tire_types.values())
 
     @property
     def track_key(self) -> str:
@@ -197,6 +222,12 @@ def build_model(data: dict, update: int = -1) -> SessionModel:
     m.driver_car_idx = int(_num(di.get("DriverCarIdx"), -1))
     tank = _num(di.get("DriverCarFuelMaxLtr"), 0.0)
     m.fuel_max_l = tank * (_num(di.get("DriverCarMaxFuelPct"), 1.0) or 1.0)
+    m.shift_rpm = max(0.0, _num(di.get("DriverCarSLShiftRPM"), 0.0))
+    m.blink_rpm = max(0.0, _num(di.get("DriverCarSLBlinkRPM"), 0.0))
+    m.redline_rpm = max(0.0, _num(di.get("DriverCarRedLine"), 0.0))
+    for x in di.get("DriverTires") or []:
+        if isinstance(x, dict) and x.get("TireCompoundType"):
+            m.tire_types[int(_num(x.get("TireIndex"), -1))] = str(x["TireCompoundType"]).strip()
     for d in di.get("Drivers") or []:
         try:
             idx = int(d.get("CarIdx"))

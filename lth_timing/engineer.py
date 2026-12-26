@@ -7,10 +7,10 @@ Taisyklės:
 """
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, field
 
 from .fmt import lap_time
+from .frame import STATE_INVALID, STATE_RACING
 
 MIN_GAP_S = 20.0
 SHOW_S = 6.0
@@ -77,10 +77,12 @@ class Engineer:
                 continue
             car = rr.car
             num = f"#{car.number}"
-            # Lėta mašina priekyje (iki ~10 s)
-            if rr.gap > 0 and rr.gap < 10 and car.status == "off":
-                self._push("slow_car", f"Slow car ahead: {num}, {rr.gap:.1f}s", 2, t,
-                           key=f"slow{car.idx}", cooldown=15)
+            # Lėta ar stovinti mašina priekyje: kiek man iki jos (iki ~10 s)
+            if rr.gap > 0 and (car.status == "off" or car.stopped):
+                eta = self._eta(rr, snap)
+                if eta < 10:
+                    self._push("slow_car", f"Slow car ahead: {num}, {eta:.1f}s", 2, t,
+                               key=f"slow{car.idx}", cooldown=15)
             if rr.lap_rel != 0:
                 # Greitesnė klasė iš už nugaros
                 if (snap.multiclass and rr.gap < 0 and rr.gap > -3.0 and car.class_id != me_row.class_id
@@ -106,6 +108,12 @@ class Engineer:
             elif -1.5 < rr.gap < 0 and rr.delta is not None and rr.delta < -0.1:
                 self._push("behind", f"Behind {num} closing {-rr.delta:.1f}/lap, {-rr.gap:.1f}s", 1, t,
                            key=f"behind{lap}", cooldown=0)
+
+    @staticmethod
+    def _eta(rr, snap) -> float:
+        """Kiek sekundžių iki mašinos priekyje: gap'as, bet ne daugiau nei atstumas mano greičiu."""
+        v = snap.player.speed if snap.player is not None else 0.0
+        return min(rr.gap, rr.distance * snap.track_length_m / v) if v > 15.0 and rr.distance > 0 else rr.gap
 
     @staticmethod
     def _faster_class(snap, other, mine):
@@ -139,7 +147,8 @@ class Engineer:
             self._push("weather", rc.detail, 2, t, key="rain_" + rc.key, cooldown=300)
 
     def _time_rules(self, snap, t):
-        if snap.session_type != "race":
+        # prieš startą ir po finišo SessionTimeRemain skaičiuoja kitą laiką (iki starto / iki uždarymo)
+        if snap.session_type != "race" or snap.session_state not in (STATE_INVALID, STATE_RACING):
             return
         if 0 < snap.time_remain <= 300 and "5min" not in self._time_flag and snap.time_remain < 1e5:
             self._time_flag.add("5min")

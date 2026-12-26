@@ -241,7 +241,7 @@ class StandingsWidget(TableWidget):
             elif k == "delta":
                 cells.append(self.delta_cell(self._rel.get(r.idx)))
             elif k == "tire":
-                cells.append(Cell(k, "W" if r.tire == 1 else "", fg="blue", align=CENTER, font="tiny"))
+                cells.append(Cell(k, "W" if r.tire_wet else "", fg="blue", align=CENTER, font="tiny"))
             elif k == "pitstops":
                 cells.append(Cell(k, str(r.pit_stops) if r.pit_stops else "", fg="dim", align=CENTER, font="small"))
             elif k == "lapsdone":

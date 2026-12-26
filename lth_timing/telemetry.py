@@ -242,12 +242,26 @@ def _check_size(z: zipfile.ZipFile, limit: int):
         raise ValueError("file too large")
 
 
+def _check_arrays(z: zipfile.ZipFile):
+    """Masyvų matmenys - iš npy antraščių, dar prieš np.load: kelių baitų failas gali deklaruoti terabaitinį masyvą."""
+    for info in z.infolist():
+        with z.open(info) as f:
+            version = np.lib.format.read_magic(f)
+            read = {(1, 0): np.lib.format.read_array_header_1_0, (2, 0): np.lib.format.read_array_header_2_0}.get(version)
+            if read is None:
+                raise ValueError("unknown array format")
+            shape, _, dtype = read(f)
+        if dtype.kind not in "fiub" or len(shape) > 2 or any(n < 0 for n in shape) \
+                or math.prod(shape) * dtype.itemsize > info.file_size:
+            raise ValueError("bad array")
+
+
 def load_lap(path: str) -> Lap:
     """Sugadintas ar ne mūsų failas - ValueError / KeyError / OSError."""
     try:
         return _load_lap(path)
     except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError, TypeError,
-            AttributeError) as e:
+            AttributeError, MemoryError, OverflowError) as e:
         raise ValueError(f"not an LTH lap file ({e})") from e
 
 
@@ -259,6 +273,7 @@ def _load_lap(path: str) -> Lap:
         raw = z.read("data.npz")
     with zipfile.ZipFile(io.BytesIO(raw)) as inner:
         _check_size(inner, 100_000_000)
+        _check_arrays(inner)
     with np.load(io.BytesIO(raw), allow_pickle=False) as npz:
         grid = np.asarray(npz["grid"], dtype=np.float32)
         data = {k: np.asarray(npz[k], dtype=np.float32) for k in CHANNELS if k in npz.files}
