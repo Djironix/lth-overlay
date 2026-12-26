@@ -23,6 +23,8 @@ from concurrent.futures import Future
 
 from PySide6.QtCore import QObject, Qt, Signal
 
+from lth_timing import VERSION
+
 from . import wsclient
 from .obsws import ObsWs
 
@@ -648,6 +650,8 @@ class StreamPackage(QObject):
         self.obs = ObsWs(self)
         self.obs.status.connect(self._obs_status)
         self.obs.game_fitted.connect(self._game_fitted)
+        self.obs.old_page = (self.ctx.config.data.get("stream_ui") or {}).get("page") != VERSION
+        self.obs.pages_refreshed.connect(self._page_refreshed)
         self.layout = load_layout()
         st = self.ctx.config.data.setdefault("stream_pkg", {})
         _fill(st, defaults(self.ctx.config.data.get("driver_name", "")))
@@ -1021,6 +1025,10 @@ class StreamPackage(QObject):
     def sync_obs(self):
         if self.obs.active():
             self.obs.sync_sources(self.layout, self._obs_state())
+
+    def _page_refreshed(self):
+        self.ctx.config.data.setdefault("stream_ui", {})["page"] = VERSION
+        self.ctx.save_config_soon()
 
     def _game_fitted(self, fit):
         """Žaidimo vaizdas OBS'e pritaikytas šiam dydžiui - kitą kartą (ir kitą dieną) nebeliečiam."""

@@ -482,7 +482,8 @@ WIDGETS: list[WidgetSpec] = [
     W("dash", "Dash", "Car", "Gear, speed, RPM, shift light.", "lth_overlays.widgets.car", "DashWidget",
       "gauge", {"x": -1, "y": -170, "width": 260, "height": None}, rate=1, has_header=False, fields=[
           Field("unit", "Speed unit", "choice", "kmh", options={"kmh": "km/h", "mph": "mph"}),
-          Field("shift_pct", "Shift light at", "percent", 0.94, 0.7, 1.0, 0.01),
+          Field("shift_pct", "Shift light at", "percent", 0.94, 0.7, 1.0, 0.01,
+                help="94% = the car's own shift light. Lower is earlier"),
           Field("smooth", "Smooth (up to 60 fps)", "bool", True,
                 help="More CPU"),
           Field("smooth_hz", "Smooth rate", "choice", 30, options={30: "30 fps", 60: "60 fps", 120: "120 fps"}),

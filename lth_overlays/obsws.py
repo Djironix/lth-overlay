@@ -772,6 +772,7 @@ class ObsWs(QObject):
 
     status = Signal(str, str)
     setup_done = Signal(bool, str)
+    pages_refreshed = Signal()  # OBS puslapis perkrautas po programos atnaujinimo
     game_fitted = Signal(object)  # (žaidimo w, h, drobės w, h) - įsiminti kitam kartui
 
     RETRY_MAX = 20.0
@@ -790,6 +791,7 @@ class ObsWs(QObject):
         self._sync_last = 0.0
         self._check_data = None  # paskutinė pritaikyta (layout, state) - periodiniam patikrinimui
         self.game_fit = None  # kuriam žaidimo dydžiui ir drobei vaizdas jau pritaikytas (iš nustatymų)
+        self.old_page = False  # programa atnaujinta: OBS dar gali laikyti seną „LTH Graphics“ puslapį
         self.sync_count = 0
         self.check_count = 0
         self.check_s = CHECK_S
@@ -886,6 +888,15 @@ class ObsWs(QObject):
                 return now + min(self.check_s, FIRST_FIT_S)
         return now + self.check_s
 
+    def _refresh_page(self, conn):
+        """Vieną kartą po atnaujinimo: tas pats mygtukas kaip OBS „Refresh cache of current page“."""
+        self.old_page = False
+        try:
+            conn.request("PressInputPropertiesButton", {"inputName": GRAPHICS, "propertyName": "refreshnocache"})
+        except ObsError:  # tokio šaltinio dar nėra
+            pass
+        self.pages_refreshed.emit()
+
     def _keep_fit(self, conn):
         if conn.game_fit != self.game_fit:
             self.game_fit = conn.game_fit
@@ -941,6 +952,8 @@ class ObsWs(QObject):
             st("Connected", "good")
             check_due = time.monotonic() + self.check_s
             try:
+                if self.old_page:
+                    self._refresh_page(conn)
                 while not stop.is_set():
                     self._maybe_sync(conn)
                     check_due = self._maybe_check(conn, check_due)

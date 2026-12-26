@@ -14,6 +14,8 @@ import time
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 
+from lth_timing.fmt import lap_time
+
 from ..flags import draw_flag_styled
 from ..theme import fmt_clock, fmt_lap
 from ..window import OverlayWidget
@@ -275,8 +277,7 @@ class TableWidget(OverlayWidget):
             else:
                 col, k = ("good" if d < 0 else "bad"), min(1.0, 0.35 + abs(d) / 1.5 * 0.65)
             if style == "times":
-                m, sec = divmod(t, 60.0)
-                txt = f"{int(m)}:{sec:04.1f}" if m else f"{sec:.1f}"
+                txt = lap_time(t, 1, minutes=False)
             elif style == "delta":
                 txt = "PIT" if pit else ("–" if d is None else f"{d:+.1f}")
             else:

@@ -7,7 +7,6 @@ lieka veikti tray'uje.
 from __future__ import annotations
 
 import os
-import time
 
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QFont
@@ -16,7 +15,7 @@ from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMainW
 
 from lth_timing import VERSION
 
-from ..config import app_dir
+from ..log import log_once
 from ..registry import WIDGETS
 from .components import IconTile, Pill, label
 from .layout_page import LayoutPage
@@ -656,11 +655,7 @@ class ControlCenter(QMainWindow):
                 w.push(snap, force=True)
 
     def log_error(self, text):
-        try:
-            with open(os.path.join(app_dir(), "ui.log"), "a", encoding="utf-8") as fh:
-                fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} control center\n{text}\n")
-        except OSError:
-            pass
+        log_once(text, f"control center\n{text}")
 
     # ------------------------------------------------------------------ langas
     def closeEvent(self, e):

@@ -1410,7 +1410,7 @@ class StreamPage(QWidget):
         if st == "downloading":
             self.engine_msg.setText(f"Downloading… {int(u.engine_progress * 100)}%")
         elif st == "ready":
-            self.engine_msg.setText("Restarting…")
+            self.engine_msg.setText(u.ready_text())
         elif st == "error":
             self.engine_msg.setText(f"Didn't work: {u.engine_error}")
         else:
