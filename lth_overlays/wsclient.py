@@ -13,6 +13,7 @@ import socket
 import ssl
 import struct
 import threading
+import time
 from urllib.parse import urlparse
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -239,10 +240,19 @@ class WebSocket:
                 continue
             raise WsError(f"bad opcode {op}")
 
-    def close(self, code: int = 1000):
+    def close(self, code: int = 1000, linger: float = 0.0):
+        """linger - tiek s laukiama, kol serveris viską perskaitys ir pats užsidarys. Uždarius su neperskaitytais
+        duomenimis ryšys nutraukiamas (RST), o Windows tada išmeta ir tai, ką ką tik išsiuntėm."""
         if not self.closed:
             try:
                 self._send(OP_CLOSE, struct.pack("!H", code))
+                if linger > 0:
+                    self.sock.shutdown(socket.SHUT_WR)
+                    end = time.monotonic() + linger
+                    while (left := end - time.monotonic()) > 0:
+                        self.sock.settimeout(left)
+                        if not self.sock.recv(65536):
+                            break
             except OSError:
                 pass
         self.closed = True

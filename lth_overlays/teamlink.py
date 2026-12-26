@@ -655,6 +655,7 @@ class _BrokerLink:
             for _, pkt in list(self._out):  # atsisveikinimas
                 self._write(ws, pkt)
             self._write(ws, mqtt_simple(DISCONNECT))
+            ws.close(linger=0.7)  # atsisveikinimas turi pasiekti serverį
         finally:
             self.online = False
             ws.close()

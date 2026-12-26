@@ -1233,3 +1233,40 @@ def test_team_page(oapp, qapp, monkeypatch):
     pg.b_leave.click()
     assert not hub.link.on and pg.stack.currentIndex() == 0
     cc.hide()
+
+
+def test_goodbye_is_not_cut_off_by_unread_data():
+    """Uždarius ryšį su neperskaitytais duomenimis siunčiamas RST, ir Windows išmeta paskutinę žinutę."""
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    got, end = bytearray(), []
+
+    def serve():
+        c, _ = srv.accept()
+        head = b""
+        while b"\r\n\r\n" not in head:
+            head += c.recv(4096)
+        key = head.decode("latin-1").split("Sec-WebSocket-Key: ")[1].split("\r\n")[0]
+        c.sendall(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                   f"Sec-WebSocket-Accept: {wsclient.accept_key(key)}\r\n\r\n").encode())
+        c.sendall(wsclient.encode_frame(wsclient.OP_BINARY, b"x" * 20000, mask=False))  # klientas to neskaito
+        time.sleep(0.3)
+        try:
+            while data := c.recv(65536):
+                got.extend(data)
+            end.append("closed")
+        except OSError as e:
+            end.append(repr(e))
+        c.close()
+    th = threading.Thread(target=serve, daemon=True)
+    th.start()
+    ws = wsclient.connect(f"ws://127.0.0.1:{srv.getsockname()[1]}/mqtt", timeout=5)
+    time.sleep(0.1)
+    ws.send_binary(b"bye")
+    t0 = time.monotonic()
+    ws.close(linger=2.0)
+    assert time.monotonic() - t0 < 1.5  # serveris užsidarė - daugiau nelaukiam
+    th.join(5)
+    srv.close()
+    assert end == ["closed"] and wsclient.parse_frame(got)[2] == b"bye"
