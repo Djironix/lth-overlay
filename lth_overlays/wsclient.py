@@ -67,7 +67,7 @@ def _xor(data: bytes, key: bytes) -> bytes:
     return (int.from_bytes(data, "big") ^ int.from_bytes(k, "big")).to_bytes(len(data), "big")
 
 
-def parse_frame(buf: bytearray):
+def parse_frame(buf: bytearray, limit: int = MAX_MESSAGE):
     """-> (fin, opcode, payload, used) arba None, jei kadras dar nepilnas."""
     if len(buf) < 2:
         return None
@@ -84,7 +84,7 @@ def parse_frame(buf: bytearray):
             return None
         n = struct.unpack("!Q", bytes(buf[2:10]))[0]
         i = 10
-    if n > MAX_MESSAGE:
+    if n > limit:
         raise WsError("frame too large")
     key = None
     if b1 & 0x80:
@@ -102,6 +102,8 @@ def parse_frame(buf: bytearray):
 
 class WebSocket:
     """Vienas ryšys. send_* galima kviesti iš kelių gijų, recv - tik iš vienos."""
+
+    max_message = MAX_MESSAGE  # galima sumažinti konkrečiam ryšiui (teamlink)
 
     def __init__(self, url: str, timeout: float = 10.0, headers: dict | None = None):
         u = urlparse(url)
@@ -172,6 +174,9 @@ class WebSocket:
     def send_text(self, text: str):
         self._send(OP_TEXT, text.encode("utf-8"))
 
+    def send_binary(self, data: bytes):
+        self._send(OP_BINARY, data)
+
     def ping(self, data: bytes = b""):
         self._send(OP_PING, data)
 
@@ -184,7 +189,7 @@ class WebSocket:
         if timeout is not None:
             self.sock.settimeout(timeout)
         while True:
-            fr = parse_frame(self._buf)
+            fr = parse_frame(self._buf, self.max_message)
             if fr is None:
                 if self.closed:
                     raise WsClosed()
@@ -225,7 +230,7 @@ class WebSocket:
                 continue
             if op == OP_CONT:
                 self._frags.append(payload)
-                if sum(len(f) for f in self._frags) > MAX_MESSAGE:
+                if sum(len(f) for f in self._frags) > self.max_message:
                     raise WsError("message too large")
                 if fin:
                     data = b"".join(self._frags)

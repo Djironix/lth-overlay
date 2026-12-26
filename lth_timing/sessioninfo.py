@@ -119,6 +119,7 @@ class SessionDesc:
     laps: str
     results: list = field(default_factory=list)  # [{CarIdx, Position, ClassPosition, ...}]
     rubber: str = ""  # SessionTrackRubberState: trasos guma sesijos pradžioje („moderate usage“...)
+    time_s: float = 0.0  # sesijos trukmė (0 - neribota / nežinoma)
 
 
 @dataclass
@@ -132,6 +133,7 @@ class SessionModel:
     league_id: int = 0
     series_id: int = 0
     driver_car_idx: int = -1
+    driver_user_id: int = 0  # pats vartotojas (komandoje mašinos vairuotojas gali būti kitas)
     drivers: dict = field(default_factory=dict)  # idx -> Driver
     classes: dict = field(default_factory=dict)  # class_id -> {name, color, est_lap}
     sessions: dict = field(default_factory=dict)  # num -> SessionDesc
@@ -220,6 +222,7 @@ def build_model(data: dict, update: int = -1) -> SessionModel:
 
     di = data.get("DriverInfo") or {}
     m.driver_car_idx = int(_num(di.get("DriverCarIdx"), -1))
+    m.driver_user_id = int(_num(di.get("DriverUserID"), 0))
     tank = _num(di.get("DriverCarFuelMaxLtr"), 0.0)
     m.fuel_max_l = tank * (_num(di.get("DriverCarMaxFuelPct"), 1.0) or 1.0)
     m.shift_rpm = max(0.0, _num(di.get("DriverCarSLShiftRPM"), 0.0))
@@ -283,6 +286,7 @@ def build_model(data: dict, update: int = -1) -> SessionModel:
             laps=str(s.get("SessionLaps") or ""),
             results=list(s.get("ResultsPositions") or []),
             rubber=str(s.get("SessionTrackRubberState") or "").strip(),
+            time_s=_num(s.get("SessionTime"), 0.0),
         )
     # Starto tvarka: QualifyResultsInfo (iRacing Position čia nuo 0); jei nėra - paskutinės kvalifikacijos rezultatai
     for res in ((data.get("QualifyResultsInfo") or {}).get("Results") or []):
