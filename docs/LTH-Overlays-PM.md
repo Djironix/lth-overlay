@@ -42,6 +42,10 @@ Atnaujinta: 2026-12-26 · Dabartinė versija: **v0.9.3** · Toliau: Windows pati
 - CI: `.github/workflows/ci.yml` - testai Linux ir Windows, supakuotos programos bandymas (`tools/smoke_windows.py`).
   Leidimas publikuoja būtent patikrintą paketą; tos pačios versijos antrą kartą išleisti negalima.
 - Priklausomybės su SHA-256 (`packaging/requirements-*.txt`, `tools/update_lock.py`).
+- Skaitomumas ant šviesaus vaizdo: temų fonas >= 90 % (`MIN_ALPHA`; Glass ir Minimal 62 % + teksto apvadas `Palette.halo`),
+  `_UNDER` tikrina ir šviesų dangų, tamsus tekstas ant ženkliukų - be šešėlio. Config v11: seni 30-99 % fonai tampa 100 %.
+- OBS serveris HTTP/1.1 (vienas ryšys puslapiui): su HTTP/1.0 kiekvienas kadras užimdavo naują Windows prievadą, po kelių
+  minučių puslapiai nebeužsikraudavo.
 - Nepatikrinta: tikras iRacing, tikra vaizdo plokštė.
 
 ## v0.9.2 — logotipai, Inputs slinkimas, LT raidės (2026-12-26)

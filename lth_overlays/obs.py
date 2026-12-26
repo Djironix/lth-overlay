@@ -209,6 +209,11 @@ def _index_html(server) -> str:
 
 
 class _Handler(BaseHTTPRequestHandler):
+    # Vienas ryšys visoms puslapio užklausoms. HTTP/1.0 kiekvienam kadrui atidarydavo naują: keli overlay'ai po 30
+    # kadrų per s. per porą minučių išnaudodavo visus Windows TCP prievadus (uždarytas laikomas dar ~2 min.), tada
+    # nebeprisijungia ne tik mūsų Studio, bet ir kitos programos.
+    protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True
     server_version = "LTH"
     timeout = TIMEOUT_S
     obs = None  # ObsServer
@@ -218,14 +223,36 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _send(self, code, body: bytes = b"", ctype="text/html; charset=utf-8", extra=None, cache="no-store"):
         self.send_response(code)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(body)))
+        if code != 204:
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache)
         for k, v in (extra or {}).items():
             self.send_header(k, v)
-        self.end_headers()
-        if body:
-            self.wfile.write(body)
+        if self.close_connection:
+            self.send_header("Connection", "close")
+        if code == 204 or len(body) > SEND_CHUNK:
+            self.end_headers()
+            if body:
+                self.wfile.write(body)
+        else:  # antraštės ir turinys - vienu siuntimu
+            self._tail = body
+            try:
+                self.end_headers()
+            finally:
+                self._tail = b""
+
+    _tail = b""
+
+    def flush_headers(self):
+        if getattr(self, "_headers_buffer", None):
+            self.wfile.write(b"".join(self._headers_buffer) + self._tail)
+            self._headers_buffer = []
+
+    def handle_one_request(self):
+        super().handle_one_request()
+        if not self.close_connection:
+            self.server.answered(self.connection)
 
     def end_headers(self):
         """Visiems atsakymams: kiti tinklalapiai mūsų failų neįsideda ir puslapių į rėmus nededa."""
@@ -257,6 +284,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802
         obs = self.obs
+        if self.headers.get("Content-Length", "0") != "0" or self.headers.get("Transfer-Encoding"):
+            self.close_connection = True  # neskaitomas kūnas nevirs kita užklausa
         host = (self.headers.get("Host") or "").strip().lower().rsplit(":", 1)[0]
         if host not in ("127.0.0.1", "localhost"):
             return self._send(403, b"Wrong Host", "text/plain")
@@ -308,8 +337,9 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(200, json.dumps(obs.layout(scr)).encode(), "application/json")
             return self._send(404, b"not found", "text/plain")
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
-            pass
+            self.close_connection = True
         except Exception as e:  # noqa: BLE001
+            self.close_connection = True
             try:
                 self._send(500, str(e).encode(), "text/plain")
             except OSError:
@@ -437,6 +467,9 @@ class _Handler(BaseHTTPRequestHandler):
                     break
                 self.wfile.write(chunk)
                 left -= len(chunk)
+            self.connection.settimeout(self.timeout)
+            if left > 0:  # failas sutrumpėjo: naršyklė likusios dalies nebelauktų
+                self.close_connection = True
         return None
 
     def _range_bad(self, size):
@@ -620,6 +653,22 @@ class _Server(ThreadingHTTPServer):
             if request in self._conns:
                 self._conns[request] = False
 
+    def answered(self, request):
+        """Atsakyta, ryšys lieka kitai užklausai: vėl tylintis, bet naujausias."""
+        with self._conns_lock:
+            if self._conns.pop(request, None) is not None:
+                self._conns[request] = True
+
+    def close_all(self):
+        """Išjungus serverį puslapiai per senus ryšius nebeaptarnaujami."""
+        with self._conns_lock:
+            conns, self._conns = list(self._conns), {}
+        for c in conns:
+            try:
+                c.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
     def shutdown_request(self, request):
         with self._conns_lock:
             self._conns.pop(request, None)
@@ -720,7 +769,7 @@ class ObsServer(QObject):
         if self._httpd is not None:
             httpd, self._httpd = self._httpd, None
             self._stopped_at = time.monotonic()
-            threading.Thread(target=lambda: (httpd.shutdown(), httpd.server_close()), daemon=True).start()
+            threading.Thread(target=lambda: (httpd.shutdown(), httpd.server_close(), httpd.close_all()), daemon=True).start()
         for w in self._inst.values():
             w.deleteLater()
         self._inst.clear()

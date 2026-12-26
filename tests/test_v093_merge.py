@@ -83,3 +83,99 @@ def test_waiting_in_the_car_does_not_fill_the_memory():
     for i in range(300):  # pajudėjus vėl rašoma viskas
         go(0.151 + i * 0.0005)
     assert len(rec._buf) >= moving + 300
+
+
+def test_obs_pages_reuse_one_connection(qapp, tmp_path, monkeypatch):
+    """Iki 0.9.3 kiekvienam kadrui - naujas TCP ryšys: Windows'e per porą minučių baigdavosi laisvi prievadai."""
+    import http.client
+    import socket
+    import threading
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    from PySide6.QtCore import QRect
+
+    from lth_overlays.app import OverlayApp
+    from lth_overlays.config import Config
+    from lth_overlays.sources import DemoSource
+    a = OverlayApp(qapp, DemoSource, Config(str(tmp_path / "config.json")), virtual_screen=QRect(0, 0, 1920, 1080))
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        a.obs.cfg.update(enabled=True, port=s.getsockname()[1])
+    a.obs.apply()
+    assert a.obs.running(), a.obs.error
+    server = a.obs._httpd
+    out = {}
+
+    def client():
+        con = http.client.HTTPConnection("127.0.0.1", a.obs.port(), timeout=10)
+        con.connect()
+        sock, t0 = con.sock, time.monotonic()
+        codes = []
+        for i in range(150):
+            path = ("/f/relative.png?demo=1&have=-1", "/stream/assets/themes.js", "/f/nope.png", "/layout.json")[i % 4]
+            con.request("GET", path)
+            r = con.getresponse()
+            body = r.read()
+            codes.append(r.status)
+            if r.status == 204:
+                assert r.getheader("Content-Length") is None and body == b""
+            else:
+                assert len(body) == int(r.getheader("Content-Length"))
+        out.update(same=con.sock is sock, codes=codes, s=time.monotonic() - t0, con=con)
+    th = threading.Thread(target=client)
+    th.start()
+    end = time.monotonic() + 20
+    while th.is_alive() and time.monotonic() < end:
+        qapp.processEvents()
+        time.sleep(0.001)
+    assert out["same"] and {200, 404} <= set(out["codes"]) <= {200, 204, 404}
+    assert out["s"] < 5  # be ~40 ms uždelsto patvirtinimo kiekvienai užklausai
+    assert len(server._conns) == 1
+    a.obs.stop()  # išjungus serverį senas ryšys nebeaptarnaujamas
+    with pytest.raises((OSError, http.client.HTTPException)):
+        for _ in range(100):
+            out["con"].request("GET", "/layout.json")
+            out["con"].getresponse().read()
+            time.sleep(0.05)
+
+
+# ---------------------------------------------------------------- skaitomumas ant šviesaus vaizdo
+def test_default_backgrounds_keep_text_readable_over_a_bright_sky():
+    from lth_overlays.theme import THEMES, Palette, contrast_ratio, effective_bgs
+    for key, t in THEMES.items():
+        if key in ("glass", "minimal"):
+            assert Palette(key).halo  # permatomos temos: tekstas su apvadu
+            continue
+        pal = Palette(key)
+        assert t["bg_alpha"] >= 0.9 and not pal.halo, key
+        for name in ("text", "dim", "good", "bad"):
+            c = getattr(pal, name)
+            worst = min(contrast_ratio((c.red(), c.green(), c.blue()), b) for b in effective_bgs(t["bg"], t["bg_alpha"]))
+            assert worst >= (4.4 if name != "text" else 6.9), (key, name, round(worst, 2))
+
+
+def test_old_see_through_backgrounds_become_solid_once(tmp_path):
+    import json
+    from lth_overlays.config import CONFIG_VERSION, Config
+    from lth_overlays.log import take_notices
+    take_notices()
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"version": 10, "profile": "Default", "profiles": {"Default": {"widgets": {
+        "standings": {"opacity": 0.5}, "relative": {"opacity": 0.0}, "fuel": {"opacity": 1.0}}}}}), encoding="utf-8")
+    cfg = Config(str(path))
+    assert cfg.widget("standings")["opacity"] == 1.0
+    assert cfg.widget("relative")["opacity"] == 0.0  # be fono - sąmoningas pasirinkimas
+    assert any("Background opacity" in n for n in take_notices())
+    cfg.widget("standings")["opacity"] = 0.6  # naujas pasirinkimas lieka
+    cfg.save()
+    if hasattr(cfg, "flush"):
+        cfg.flush()
+    assert json.loads(path.read_text(encoding="utf-8"))["version"] == CONFIG_VERSION
+    assert Config(str(path)).widget("standings")["opacity"] == 0.6
+    assert not take_notices()
+
+
+def test_badge_text_colour_is_the_readable_one():
+    from lth_overlays.widgets.table import contrast
+    assert contrast(0xFEEC04) == "ink" and contrast(0xFC8A27) == "ink"
+    assert contrast(0x0153DB) == "white" and contrast(0xFC0706) == "white" and contrast(0x000000) == "white"

@@ -332,7 +332,7 @@ def test_palette_custom_colors():
     p = Palette("racelab", 1.0, {"accent": "#00ff00", "bg": "#112233", "bogus": "#ffffff", "good": "nope"})
     assert p.accent.name() == "#00ff00"
     assert p.bg.name() == "#112233"
-    assert math.isclose(p.bg.alpha(), 255 * 0.55, abs_tol=1)
+    assert math.isclose(p.bg.alpha(), 255 * 0.9, abs_tol=1)
 
 
 # ---------------------------------------------------------------- v0.5: keli monitoriai

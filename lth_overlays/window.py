@@ -231,11 +231,15 @@ class OverlayWidget(QWidget):
             dpr = self._dpr
             x, y = round(x * dpr) / dpr, round(y * dpr) / dpr
         p.setFont(font)
-        if self.pal.shadow:  # nedidelis šešėlis - tekstas skaitomas ant bet kokio fono
-            col = p.pen().color()
+        col = p.pen().color()
+        # nedidelis šešėlis - tekstas skaitomas ant bet kokio fono; tamsiam tekstui ant ženkliuko jo nereikia (sulietų)
+        if self.pal.shadow and abs(col.lightness() - self.pal.shadow_color.lightness()) > 70:
             p.setPen(self.pal.shadow_color)
             o = 1.0 / self._dpr if self.fonts.sharp else 1.0  # vienas ekrano pikselis - ryškus, ne „dvigubas“
             p.drawStaticText(QPointF(x + o, y + o), st)
+            if self.pal.halo:
+                for dx, dy in ((-o, -o), (o, -o), (-o, o)):
+                    p.drawStaticText(QPointF(x + dx, y + dy), st)
             p.setPen(col)
         p.drawStaticText(QPointF(x, y), st)
 

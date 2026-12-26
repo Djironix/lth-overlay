@@ -17,7 +17,7 @@ from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from lth_timing.fmt import lap_time
 
 from ..flags import draw_flag_styled
-from ..theme import fmt_clock, fmt_lap
+from ..theme import contrast_ratio, fmt_clock, fmt_lap
 from ..window import OverlayWidget
 
 LEFT, RIGHT, CENTER = "l", "r", "c"
@@ -59,8 +59,10 @@ def ordered_columns(cfg: dict, spec: dict, key="columns", order_key="order") -> 
 
 
 def contrast(rgb: int) -> str:
-    r, g, b = (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255
-    return "ink" if (0.299 * r + 0.587 * g + 0.114 * b) > 150 else "white"
+    """Teksto spalva ant ryškaus ženkliuko. Balta lieka, kol tamsi nėra bent 3 kartus ryškesnė (A klasės žalia -
+    tamsus tekstas, rožinė ar raudona - baltas)."""
+    c = ((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255)
+    return "ink" if contrast_ratio(c, (0, 0, 0)) > 3.0 * contrast_ratio(c, (255, 255, 255)) else "white"
 
 
 class TableWidget(OverlayWidget):

@@ -230,11 +230,19 @@ def load_fonts():
     _loaded = True
 
 
+# Fonas toks tamsus kaip iRacing langelių: ant šviesaus dangaus ar kerbų per permatomą foną tekstas nesiskaito.
+# „Glass“ ir „Minimal“ permatomos sąmoningai - ten tekstas dar gauna apvadą (Palette.halo).
+MIN_ALPHA = {"glass": 0.62, "minimal": 0.62}
+HALO_BELOW = 0.8
+for _k, _t in THEMES.items():
+    _t["bg_alpha"] = max(_t["bg_alpha"], MIN_ALPHA.get(_k, 0.9))
+
+
 # ---------------------------------------------------------------- skaitomumas
 # Overlay'us žmonės mato ant labai skirtingo žaidimo vaizdo: tamsios naktinės trasos ir šviesaus dangaus.
 # Todėl kiekvienos teksto spalvos kontrastas tikrinamas su temos fonu, uždėtu ant tamsaus IR ant šviesaus
 # vaizdo (pagal tikrą fono permatomumą), ir prireikus spalva pašviesinama (ar patamsinama) išlaikant atspalvį.
-_UNDER = ((25, 25, 28), (150, 150, 150))
+_UNDER = ((25, 25, 28), (205, 212, 222))
 CONTRAST_TARGET = {"normal": 4.5, "high": 7.0}
 
 
@@ -319,7 +327,9 @@ class Palette:
         # (arba kai fonas toks permatomas, kad net tekstas nepasiekia 7:1 ant šviesaus vaizdo)
         txt = (self.text.red(), self.text.green(), self.text.blue())
         self.shadow = bool(t.get("shadow", False)) or alpha < 0.35 or min(contrast_ratio(txt, b) for b in bgs) < 7.0
-        self.shadow_color = QColor(0, 0, 0, 170) if _lum(txt) > 0.4 else QColor(255, 255, 255, 150)
+        self.halo = alpha < HALO_BELOW  # permatomas fonas: tekstas su apvadu iš visų pusių, ne tik šešėliu
+        self.shadow = self.shadow or self.halo
+        self.shadow_color = QColor(0, 0, 0, 200 if self.halo else 170) if _lum(txt) > 0.4 else QColor(255, 255, 255, 150)
         self.row_k = float(t.get("row_k", 1.62))
         self.radius = float(t.get("radius", 6))
         self.lumina = bool(t.get("lumina", False))  # klasės spalvos linija po eilute
@@ -394,7 +404,7 @@ class Fonts:
         if wide:  # platūs: šiek tiek mažesni, pusjuodžiai kaip modernuose overlay'uose
             self.base = self._font(12.0 * scale * k, QFont.Weight.DemiBold)
             self.bold = self._font(12.0 * scale * k, QFont.Weight.Bold)
-            self.small = self._font(10.2 * scale * k, QFont.Weight.Medium)
+            self.small = self._font(10.2 * scale * k, QFont.Weight.DemiBold)
             self.tiny = self._font(8.8 * scale * k, QFont.Weight.Bold)
             self.big = self._font(19.0 * scale * k, QFont.Weight.DemiBold)
         else:

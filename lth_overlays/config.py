@@ -20,7 +20,7 @@ APP_DIR_NAME = "LTH Overlays"
 from .registry import (DEFAULT_WIDGETS, ENGINEER_TYPES, RELATIVE_COLUMNS,  # noqa: E402,F401
                        STANDINGS_COLUMNS, WEATHER_FIELDS)
 
-CONFIG_VERSION = 10
+CONFIG_VERSION = 11
 
 DEFAULT_CONFIG = {
     "version": CONFIG_VERSION,
@@ -126,6 +126,16 @@ def _upgrade(text: bytes) -> dict:
                 parts.setdefault("wheel", bool(wi.get("show_wheel", True)))
                 parts.setdefault("abs", bool(wi.get("show_abs", False)))
                 wi["parts"] = parts
+    if ver < 11:  # v0.9.3: tamsesnis fonas visiems (kaip iRacing); norint permatomumo - vėl Background opacity
+        changed = False
+        for prof in (raw.get("profiles") or {}).values():
+            for wc in ((prof or {}).get("widgets") or {}).values():
+                op = wc.get("opacity") if isinstance(wc, dict) else None
+                if isinstance(op, (int, float)) and 0.3 < op < 1:  # beveik be fono - sąmoningas pasirinkimas
+                    wc["opacity"], changed = 1.0, True
+        if changed:
+            notice("opacity", "Overlay backgrounds are darker now, so text is easier to read. "
+                              "To change it: Widgets > Look > Background opacity.")
     # v5: nauji valdikliai ir laukai ateina iš numatytų reikšmių (_merge)
     raw["version"] = CONFIG_VERSION
     data = _merge(DEFAULT_CONFIG, raw)
