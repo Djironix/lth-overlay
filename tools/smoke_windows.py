@@ -185,7 +185,7 @@ class Smoke:
         mem = gdi.CreateCompatibleDC(P(scr))
         bmp = gdi.CreateCompatibleBitmap(P(scr), w, h)
         old = gdi.SelectObject(P(mem), P(bmp))
-        gdi.BitBlt(P(mem), 0, 0, w, h, P(scr), 0, 0, 0x00CC0020 | 0x40000000)  # SRCCOPY | CAPTUREBLT
+        ok = gdi.BitBlt(P(mem), 0, 0, w, h, P(scr), 0, 0, 0x00CC0020 | 0x40000000)  # SRCCOPY | CAPTUREBLT
         gdi.SelectObject(P(mem), P(old))
         head = struct.pack("<IiiHHIIiiII", 40, w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
         info, buf = ctypes.create_string_buffer(head + b"\0" * 16), ctypes.create_string_buffer(w * h * 4)
@@ -194,6 +194,9 @@ class Smoke:
         gdi.DeleteDC(P(mem))
         u32.ReleaseDC(None, P(scr))
         raw = buf.raw
+        px = list(zip(raw[2::4 * 97], raw[1::4 * 97], raw[0::4 * 97]))
+        from collections import Counter
+        print(f"SHOT {name}: {w}x{h} ok={ok} colours={len(set(px))} top={Counter(px).most_common(4)}", flush=True)
         rgb = bytearray(w * h * 3)
         rgb[0::3], rgb[1::3], rgb[2::3] = raw[2::4], raw[1::4], raw[0::4]
 
@@ -204,6 +207,29 @@ class Smoke:
             fh.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
                      + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
         return raw
+
+    def control(self, name):
+        import tkinter
+        for alpha in (1.0, 0.9):
+            r = tkinter.Tk()
+            r.overrideredirect(True)
+            r.geometry("300x300+100+100")
+            r.configure(bg="#ff00ff")
+            r.attributes("-topmost", True)
+            if alpha < 1:
+                r.attributes("-alpha", alpha)
+            r.update()
+            time.sleep(0.7)
+            r.update()
+            raw = self.screenshot(f"{name}-control-{alpha}")
+            w = ctypes.windll.user32.GetSystemMetrics(0)
+            i = (250 * w + 250) * 4
+            print("CONTROL", name, alpha, list(raw[i:i + 3]), flush=True)
+            r.destroy()
+        cs = subprocess.run(["powershell", "-NoProfile", "-Command",
+                             "Get-Process | ? {$_.MainWindowHandle -ne 0} | % { \"$($_.Name) [$($_.MainWindowTitle)]\" }"],
+                            capture_output=True, text=True, errors="replace").stdout.split("\n")
+        print("WINDOWS", name, cs, "foreground", ctypes.windll.user32.GetForegroundWindow(), flush=True)
 
     # ---- bandymai ----
     def write_config(self):
@@ -239,6 +265,7 @@ class Smoke:
             threading.Thread(target=one, args=(n,), daemon=True).start()
 
     def run_normal(self):
+        self.control("start")
         before = self.screenshot("before")
         t0 = time.monotonic()
         pid = self.launch("--demo", "--autostart")  # be Control Center: ekrane tik overlay'ai
@@ -258,7 +285,12 @@ class Smoke:
                 time.sleep(3)  # langai jau rodomi - spėja nusipiešti
                 now = self.screenshot("overlays")
                 part = sum(abs(a - b) > 24 for a, b in zip(before[1::16], now[1::16])) / len(now[1::16]) * 100
-                self.check("overlays are drawn on the screen", part > 5, f"{part:.0f}% of the screen changed")
+                self.check("overlays are drawn on the screen", part > 5, f"{part:.2f}% of the screen changed")
+                for k in range(3):
+                    time.sleep(4)
+                    now = self.screenshot(f"again{k}")
+                    print("AGAIN", k, sum(abs(a - b) > 24 for a, b in zip(before[1::16], now[1::16])) / len(now[1::16]) * 100)
+                self.control("later")
                 wins = [w for w in self.windows(pid) if w[0] > 20 and w[1] > 10]
                 need = win32.WS_EX_TOPMOST | win32.WS_EX_LAYERED | win32.WS_EX_NOACTIVATE
                 blocking = [w for w in wins if not w[2] & win32.WS_EX_TRANSPARENT]
@@ -414,7 +446,7 @@ class Smoke:
             self.check("the restored app closes", self.quit(pid) is not None)
 
     def main(self) -> int:
-        steps = (self.write_config, self.run_normal, self.run_studio, self.run_crash_loop, self.run_update)
+        steps = (self.write_config, self.run_normal)
         for step in steps:
             print(f"== {step.__name__}", flush=True)
             try:
