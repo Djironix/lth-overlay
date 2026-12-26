@@ -201,6 +201,7 @@ class TimingEngine:
         self._standings_dt = 1.0 / standings_hz
         self._rows_cache = None  # (t, rows)
         self._derived = None  # (rows, sof, battle, pit)
+        self.saved_fuel = None  # (trasa, mašina, kuras ratui, rato laikas) iš ankstesnių sesijų (fuelmem.py)
         self.spacing = point_spacing_m
         self.history_laps = history_laps
         self.session: SessionModel | None = None
@@ -703,6 +704,8 @@ class TimingEngine:
             rows = cache[1]
         snap.cars = rows
         snap.relative = self._relative(f, t, me, rows, snap)
+        k = self.saved_fuel
+        self.player.saved = k[2:] if k and m and k[:2] == (m.track_key, m.car_path) else None
         snap.player = self.player.state(f, t, snap.laps_remain, time_left, race)
         if snap.player.tyre_compound >= 0 and m is not None:
             snap.player.tyre_wet = m.tire_wet(int(f.PlayerCarIdx), snap.player.tyre_compound, f.WeatherDeclaredWet)
@@ -770,7 +773,13 @@ class TimingEngine:
             if line >= 0 and np.isfinite(self.obs_prog[pl]):  # kitą kartą kirtęs liniją - jau finišavau
                 left = min(1.0, max(0.0, line - float(self.obs_prog[pl])))
         else:
-            left = self._timed_laps_left(rows, p, time_left)
+            if snap.session_state < STATE_RACING and not time_left < UNLIMITED_S:
+                # starto rikiuotė: laikrodis dar nerodo lenktynių, bet jų trukmė jau žinoma iš sesijos aprašo
+                desc = self.session.sessions.get(f.SessionNum) if self.session else None
+                total = desc.time_s if desc is not None and desc.time_s > 0 else math.inf
+                left = laps_left_timed(total, 0.0, p.pace_lap or p.saved_lap)
+            else:
+                left = self._timed_laps_left(rows, p, time_left)
             if 0 <= snap.laps_remain < 30000:
                 by_laps = max(0.0, snap.laps_remain - p.lap_pct)
                 left = by_laps if left is None else min(left, by_laps)
@@ -783,7 +792,7 @@ class TimingEngine:
     def _timed_laps_left(self, rows, p, time_left: float) -> float | None:
         if not time_left < UNLIMITED_S:
             return None
-        my_lap = p.pace_lap
+        my_lap = p.pace_lap or p.saved_lap
         me = next((r for r in rows if r.is_me), None)
         leader = rows[0] if rows else None
         lp = ll = None

@@ -285,10 +285,20 @@ def fit_contrast(rgb, bgs, target: float, max_l: float = 1.0):
     return tuple(best)
 
 
+# Spalvos daltonikams (Control Center -> Appearance -> Colour vision): reikšminės spalvos vietoj temos spalvų.
+# Parinktos simuliuojant regėjimą (Machado 2009): „gerai“ ir „blogai“ skiriasi 100+ (temos žalia ir raudona - 14).
+VISION = {
+    "red_green": {"good": (70, 165, 255), "bad": (255, 120, 0), "red": (255, 120, 0), "purple": (252, 84, 132),
+                  "blue": (160, 220, 255), "yellow": (252, 240, 132)},
+    "blue_yellow": {"good": (0, 205, 190), "bad": (255, 72, 64), "red": (255, 72, 64), "purple": (156, 108, 252),
+                    "blue": (120, 190, 255), "yellow": (252, 180, 60)},
+}
+
+
 class Palette:
     def __init__(self, theme: str = "lth", opacity: float = 1.0, overrides: dict | None = None,
-                 contrast: str = "normal"):
-        t = dict(THEMES.get(theme, THEMES["lth"]))
+                 contrast: str = "normal", vision: str = "normal"):
+        t = {**THEMES.get(theme, THEMES["lth"]), **VISION.get(vision, {})}
         for k, v in (overrides or {}).items():  # vartotojo spalvos (Control Center → Appearance)
             if k in t and isinstance(v, str) and v.startswith("#") and len(v) in (7, 9):
                 c = QColor(v)

@@ -489,7 +489,8 @@ class ControlCenter(QMainWindow):
         side = 11 if getattr(self, "_compact", 0) >= 3 else 16
         changed = False
         for b in self._nav.values():
-            w = bold.horizontalAdvance(b.text()) + 2 * side + 4 if b.isChecked() else 0
+            # + 10 %: pusjuodis kintamo storio šriftas piešiamas platesnis, nei sako QFontMetrics
+            w = round(bold.horizontalAdvance(b.text()) * 1.1) + 2 * side + 4 if b.isChecked() else 0
             if b.minimumWidth() != w:
                 b.setMinimumWidth(w)
                 changed = True

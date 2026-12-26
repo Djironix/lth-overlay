@@ -32,7 +32,7 @@ class FuelWidget(PanelWidget):
         margin = float(self.cfg.get("margin", 0.5) or 0.0)
         lines = []
         if p.fuel_per_lap:
-            last = f"   (last {p.fuel_last_lap * k:.2f})" if p.fuel_last_lap else ""
+            last = f"   (last {p.fuel_last_lap * k:.2f})" if p.fuel_last_lap else "   (saved)" if p.fuel_saved else ""
             lines.append(("Per lap", f"{p.fuel_per_lap * k:.2f}{u}{last}", "text"))
             lines.append(("Laps of fuel", f"{p.fuel_laps_left:.1f}", "text"))
             if p.fuel_to_finish is not None:
@@ -135,11 +135,11 @@ class FuelStrategyWidget(PanelWidget):
             lines.append(("Per lap", "drive a clean lap", "dim"))
         elif plan is None:
             status = ("RACE ONLY", "dim")
-            lines.append(("Per lap", f"{p.fuel_per_lap * k:.2f}{u}", "text"))
+            lines.append(("Per lap", f"{p.fuel_per_lap * k:.2f}{u}{'   (saved)' if p.fuel_saved else ''}", "text"))
             lines.append(("Laps of fuel", f"{p.fuel_l / p.fuel_per_lap:.1f}", "text"))
         else:
             lines.append(("Laps to go", f"{plan['laps_left']:.1f}", "text"))
-            lines.append(("Laps of fuel", f"{plan['laps_fuel']:.1f}   ({p.fuel_per_lap * k:.2f}{u}/lap)", "text"))
+            lines.append(("Laps of fuel", f"{plan['laps_fuel']:.1f}   ({p.fuel_per_lap * k:.2f}{u}/lap{', saved' if p.fuel_saved else ''})", "text"))
             if plan["stops"] == 0:
                 status = ("NO STOP NEEDED", "good")
                 lines.append(("Spare", f"{plan['spare']:.1f} laps", "good"))

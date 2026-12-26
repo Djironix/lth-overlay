@@ -266,6 +266,9 @@ class OverlayApp(QObject):
         from .pb import PersonalBests
         self.pbs = PersonalBests(os.path.join(os.path.dirname(config.path), "pb.json")
                                  if getattr(config, "path", None) else None)
+        from .fuelmem import FuelMemory
+        self.fuelmem = FuelMemory(os.path.join(os.path.dirname(config.path), "fuel.json")
+                                  if getattr(config, "path", None) else None)
         self.obs = ObsServer(self)
         from .phone import PhoneServer
         self.phone = PhoneServer(self)
@@ -632,6 +635,8 @@ class OverlayApp(QObject):
             win32.unregister_hotkey(hid)
         if self.pbs.dirty:
             self.pbs.save()
+        if self.fuelmem.dirty:
+            self.fuelmem.save()
         for _ in range(5):  # paskutinė proga: failas gali būti trumpam užrakintas
             if self.save_config():
                 break
@@ -676,6 +681,7 @@ class OverlayApp(QObject):
             snap = self.preview_snapshot()
         if snap.connected:
             if self._tick % 10 == 5:
+                self.engine.timing.saved_fuel = self.fuelmem.observe(snap)
                 if self.pbs.observe(snap) and self.pbs.new_pb_t:
                     from lth_timing.telemetry import fmt
                     self.notify(f"New personal best {fmt(snap.player.best_lap)}  ·  {snap.track_name}")

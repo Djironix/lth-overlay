@@ -96,6 +96,8 @@ class PlayerState:
     fuel_laps_left: float | None = None
     race_laps_left: float | None = None  # su dalimi; 0 = jau finišavau
     fuel_to_finish: float | None = None
+    fuel_saved: bool = False  # fuel_per_lap - iš ankstesnių sesijų (šioje dar nė vieno švaraus rato)
+    saved_lap: float | None = None  # ankstesnių sesijų tempas; tik kol pace_lap nežinomas
     # ratai
     lap_no: int = 0
     lap_pct: float = 0.0  # kur rate esu (0..1)
@@ -215,6 +217,7 @@ class PlayerTracker:
     def __init__(self):
         self.inputs_enabled = False
         self.fuel_max_l = 0.0  # iš sesijos aprašo - nauja sesija (praktika -> lenktynės) jo nekeičia
+        self.saved = None  # (kuras ratui, rato laikas) iš ankstesnių sesijų - nustato variklis
         self.car_flags = None  # CarIdxSessionFlags su išvalytomis baudų vėliavomis (PenaltyFilter)
         self._penalty = PenaltyFilter(MAX_CARS)
         self.reset()
@@ -413,8 +416,10 @@ class PlayerTracker:
         if hist:
             s.fuel_per_lap = clean_fuel_avg(hist) or sum(hist) / len(hist)
             s.fuel_last_lap = hist[-1]
-            if s.fuel_per_lap > 0 and math.isfinite(s.fuel_l):
-                s.fuel_laps_left = s.fuel_l / s.fuel_per_lap
+        elif self.saved is not None:
+            s.fuel_per_lap, s.fuel_saved = self.saved[0], True
+        if s.fuel_per_lap and s.fuel_per_lap > 0 and math.isfinite(s.fuel_l):
+            s.fuel_laps_left = s.fuel_l / s.fuel_per_lap
         laps = list(self._laps)
         s.laps = tuple(laps[-15:])
         s.last_lap = _f(f.LapLastLapTime, 0.0)
@@ -436,7 +441,9 @@ class PlayerTracker:
         # tempas likusiems ratams: paskutinių švarių ratų mediana (be boksų / geltonų ratų)
         recent = sorted(x.time for x in laps[-5:] if not x.pit and x.time > 0)
         s.pace_lap = recent[len(recent) // 2] if recent else (s.last_lap if s.last_lap > 0 else None)
-        avg_lap = s.pace_lap
+        if s.pace_lap is None and self.saved is not None:
+            s.saved_lap = self.saved[1]
+        avg_lap = s.pace_lap or s.saved_lap
         if race:
             by_laps = max(0.0, laps_remain - s.lap_pct) if 0 <= laps_remain < 30000 else None
             by_time = laps_left_timed(time_remain, s.lap_pct, avg_lap) if 0 <= time_remain < UNLIMITED_S else None

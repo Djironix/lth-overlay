@@ -14,7 +14,7 @@ from lth_timing import VERSION
 
 from ..config import app_dir
 from ..registry import BY_NAME, CATEGORIES, WIDGETS
-from ..theme import FONT_CHOICES, THEMES, Fonts
+from ..theme import FONT_CHOICES, THEMES, VISION, Fonts
 from .components import (Badge, Card, ColorButton, Combo, FlowGrid, IconTile, KpiTile, LineChart, Segmented, SettingRow, Toggle, button, clear_layout, divider, hbox, label, vbox)
 from .forms import WidgetForm
 from .phone_card import PhoneCard
@@ -826,8 +826,8 @@ class FontRow(QWidget):
 
 
 COLOR_TOKENS = (("accent", "Accent", "Headers, highlights"), ("text", "Text", "Main text"),
-                ("dim", "Secondary text", "Labels, hints"), ("good", "Gaining / faster", "Green numbers"),
-                ("bad", "Losing / slower", "Red numbers"), ("purple", "Fastest lap", "Purple times"),
+                ("dim", "Secondary text", "Labels, hints"), ("good", "Gaining / faster", "Better numbers"),
+                ("bad", "Losing / slower", "Worse numbers"), ("purple", "Fastest lap", "Best times"),
                 ("yellow", "Warning", "Yellow flags, caution"), ("blue", "Info", "Blue flags, lapped cars"),
                 ("bg", "Background", "Widget background"))
 
@@ -882,6 +882,10 @@ class AppearancePage(Page):
         s_con = Segmented({"high": "High", "normal": "Normal"}, d.get("text_contrast", "high"))
         s_con.changed.connect(lambda v: self._set_global("text_contrast", v))
         rd.add(SettingRow("Text contrast", s_con))
+        s_vis = Segmented({"normal": "Normal", "red_green": "Red-green", "blue_yellow": "Blue-yellow"},
+                          d.get("colour_vision", "normal"))
+        s_vis.changed.connect(lambda v: (self._set_global("colour_vision", v), self._fill_colors()))
+        rd.add(SettingRow("Colour vision", s_vis, "Other colours for faster, slower and best"))
         self.content.addWidget(rd)
         reset = button("Reset colours", "ghost", "reset")
         reset.clicked.connect(self._reset_colors)
@@ -1013,7 +1017,8 @@ class AppearancePage(Page):
         self._fill_fonts()
 
     def _theme_default(self, token):
-        t = THEMES.get(self.ctx.config.data.get("theme", "racelab"), THEMES["lth"])
+        d = self.ctx.config.data
+        t = {**THEMES.get(d.get("theme", "racelab"), THEMES["lth"]), **VISION.get(d.get("colour_vision"), {})}
         v = t.get(token, (255, 255, 255))
         return QColor(v[0], v[1], v[2]).name()
 
