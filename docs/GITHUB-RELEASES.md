@@ -33,7 +33,8 @@ persikrauna. Nustatymai (`%APPDATA%\LTH Overlays`) lieka.
    - repo puslapyje **Actions > Release > Run workflow** (žymė v0.7.1 sukuriama pati).
 4. GitHub Actions pats: paleidžia testus, subuildina
    `LTH-Overlays-0.7.1-win64.zip` (pilnas), `LTH-Overlays-0.7.1-update.zip` + `.sha256` ir sukuria Release.
-   Eigą matai repo skiltyje **Actions** (~5-8 min.).
+   Eigą matai repo skiltyje **Actions** (~10 min.). Publikuojama tik jei praeina testai Linux ir Windows ir
+   supakuota programa pasileidžia tikrame Windows.
 
 ## 3. Ką mato žmonės
 

@@ -1,12 +1,31 @@
-LTH Overlays 0.9.3
-==================
+LTH Overlays 0.10.0
+===================
 
-In-house iRacing overlays for the LTH community. 35 widgets, all set up from one Control
+In-house iRacing overlays for the LTH community. 38 widgets, all set up from one Control
 Center window: Standings, Relative, Battle analysis, Lap history, Delta bar, Lap timer,
 Sectors, Session, Race engineer, Flags, Radar, Overtake alert, Rejoin indicator,
-Pit helper, Pit commands, Pit window, Incidents, Stint, Formation, Radio, Fuel, Dash,
-Inputs, G-force, Tyres, Car setting changes, Engine warnings, Track map, Flat track map,
-Weather, Rain Master, Garage cover, Stream chat, Connection and Performance.
+Pit helper, Pit commands, Pit window, Incidents, Stint, Team fuel, Stint plan, Formation,
+Radio, Fuel, Fuel strategy, Dash, Inputs, G-force, Tyres, Car setting changes, Engine
+warnings, Track map, Flat track map, Weather, Rain Master, Garage cover, Stream chat,
+Connection and Performance.
+
+New in 0.10.0
+-------------
+Team races
+- Team fuel: see your teammate's fuel, laps left and pit stops while you wait. One person makes a team
+  code in Control Center > Team, the others paste it.
+- Stint plan: who drives when, and how the plan compares with the race. Shared with the whole team.
+
+Second screen
+- Overlays on a phone or tablet: Control Center > General > Phone view. Scan the code. Both must be on the same Wi-Fi.
+
+Fuel
+- The app remembers fuel use for every car and track, dry and wet. Fuel to finish is there on the grid,
+  before your first lap.
+
+Colours
+- Colour vision: red-green and blue-yellow. Faster, slower and best get colours you can tell apart.
+  Control Center > Appearance > Readability.
 
 New in 0.9.3
 ------------
@@ -472,9 +491,9 @@ Windows "protected your PC" message
 -----------------------------------
 This build is not code-signed yet, so Windows SmartScreen may show
 "Windows protected your PC" the first time. Click "More info" > "Run anyway".
-It only happens once per version. The program needs no administrator rights and does
-not download anything. The only thing it writes outside its own folder is your
-settings (%APPDATA%\LTH Overlays) and, if "Start with Windows" is on, one standard
+It only happens once per version. The program needs no administrator rights. It
+downloads only LTH updates and the Studio part, both when you click. The only thing it
+writes outside its own folder is your settings (%APPDATA%\LTH Overlays) and, if "Start with Windows" is on, one standard
 entry in the Windows startup list (HKEY_CURRENT_USER\...\Run, the same place Discord or
 Steam use). Older versions used a small script in the Startup folder; 0.4 removes it.
 
