@@ -1,13 +1,6 @@
 """0.8.6: Šymka's feedback - OFF / rejoin false alarms, Global flag, flags clipped to their column."""
-import pytest
 
 from lth_timing.countries import GLOBAL, iso_for
-
-
-@pytest.fixture(scope="module")
-def qapp():
-    from PySide6.QtWidgets import QApplication
-    return QApplication.instance() or QApplication([])
 
 
 def test_global_flag_for_flair_without_country():

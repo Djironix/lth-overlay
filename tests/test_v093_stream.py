@@ -25,30 +25,9 @@ ALERT = "https://streamlabs.com/alert-box/v3/0A1B2C3D4E5F60718293"
 CHAT = "https://streamlabs.com/widgets/chat-box/v1/9F8E7D6C5B4A32100000"
 
 
-@pytest.fixture(scope="module")
-def qapp():
-    from PySide6.QtWidgets import QApplication
-    return QApplication.instance() or QApplication([])
-
-
 @pytest.fixture()
-def oapp(qapp, tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    monkeypatch.setenv("APPDATA", str(tmp_path))
-    from PySide6.QtCore import QRect
-    from lth_overlays.app import OverlayApp
-    from lth_overlays.config import Config
-    from lth_overlays.sources import DemoSource
-    cfg = Config(str(tmp_path / "config.json"))
-    cfg.data["onboarding_done"] = True
-    app = OverlayApp(qapp, DemoSource, cfg, virtual_screen=QRect(0, 0, 1920, 1080))
-    yield app
-    app.obs.stop()
-    app.stream.stop()
-    for w in app.widgets.values():
-        w.close()
-    if app.control is not None:
-        app.control.deleteLater()
+def oapp(make_app):
+    return make_app(onboarded=True)
 
 
 @pytest.fixture()
