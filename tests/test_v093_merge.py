@@ -109,7 +109,7 @@ def test_obs_pages_reuse_one_connection(qapp, tmp_path, monkeypatch):
     def client():
         con = http.client.HTTPConnection("127.0.0.1", a.obs.port(), timeout=10)
         con.connect()
-        sock, t0 = con.sock, time.monotonic()
+        sock = con.sock
         codes = []
         for i in range(150):
             path = ("/f/relative.png?demo=1&have=-1", "/stream/assets/themes.js", "/f/nope.png", "/layout.json")[i % 4]
@@ -121,16 +121,17 @@ def test_obs_pages_reuse_one_connection(qapp, tmp_path, monkeypatch):
                 assert r.getheader("Content-Length") is None and body == b""
             else:
                 assert len(body) == int(r.getheader("Content-Length"))
-        out.update(same=con.sock is sock, codes=codes, s=time.monotonic() - t0, con=con)
+        out.update(same=con.sock is sock, codes=codes, con=con)
     th = threading.Thread(target=client)
     th.start()
-    end = time.monotonic() + 20
+    end = time.monotonic() + 60
     while th.is_alive() and time.monotonic() < end:
         qapp.processEvents()
         time.sleep(0.001)
     assert out["same"] and {200, 404} <= set(out["codes"]) <= {200, 204, 404}
-    assert out["s"] < 5  # be ~40 ms uždelsto patvirtinimo kiekvienai užklausai
     assert len(server._conns) == 1
+    # be uždelsto patvirtinimo (Linux ~40 ms, Windows ~200 ms kiekvienai užklausai) - tikrinam nustatymą, ne laikrodį
+    assert all(c.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY) for c in server._conns)
     a.obs.stop()  # išjungus serverį senas ryšys nebeaptarnaujamas
     with pytest.raises((OSError, http.client.HTTPException)):
         for _ in range(100):
