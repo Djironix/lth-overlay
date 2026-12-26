@@ -160,3 +160,24 @@ def test_standings_without_session_info_and_lap_times():
     s = eng.snapshot()
     _check(s)
     assert len(s.cars) == 8 and s.cars[0].name.startswith("#")
+
+
+# ====================================================================== mano vardas komandinėse lenktynėse
+def test_driver_name_is_me_not_the_teammate_in_the_car():
+    sim, eng = SimRace(n_cars=6, record=False, dt=1 / 20), TimingEngine()
+    m = sim.model
+    own = m.drivers[m.driver_car_idx]
+    mine, m.driver_user_id = own.name, own.user_id
+    eng.set_session(m)
+    eng.update(sim.step())
+    assert eng.snapshot().driver_name == mine
+    own.name, own.user_id = "Kitas Vairuotojas", own.user_id + 1  # draugas perėmė mašiną
+    assert eng.snapshot().driver_name == ""  # rodomas anksčiau išsaugotas mano vardas
+    m.driver_user_id = 0  # sena sesijos informacija be DriverUserID
+    assert eng.snapshot().driver_name == own.name
+
+
+def test_team_page_lap_time_rounds_before_splitting():
+    from lth_timing.fmt import hour_minute, lap_time
+    assert lap_time(107.5, 1, minutes=False) == "1:47.5" and lap_time(119.96, 1, minutes=False) == "2:00.0"
+    assert hour_minute(14 * 3600 + 5 * 60 + 59) == "14:05" and hour_minute(86400 + 60) == "00:01"

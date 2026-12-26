@@ -151,7 +151,7 @@ class Snapshot:
     time_remain: float = 0.0
     laps_remain: int = -1
     me: int = -1  # kurios mašinos duomenys rodomi (žiūrint / replay - kameros mašina)
-    driver_name: str = ""  # pats vartotojas (DriverInfo.DriverCarIdx), ne kameros mašina
+    driver_name: str = ""  # pats vartotojas (ne kameros mašina ir ne komandos draugas; "" - nežinomas)
     on_track: bool = False
     replay: bool = False
     in_garage: bool = False  # ne savo mašinoje trasoje (garažo langas arba išlipus)
@@ -687,7 +687,8 @@ class TimingEngine:
         me = self.ref_car(f)
         snap.me = me
         own = m.drivers.get(m.driver_car_idx) if m else None
-        snap.driver_name = own.name if own is not None else ""
+        # komandos mašinoje - vardas to, kas dabar vairuoja: ne aš, tai nežinomas
+        snap.driver_name = own.name if own is not None and m.driver_user_id in (0, own.user_id) else ""
 
         race = snap.session_type == "race"
         if race and snap.session_state >= STATE_CHECKERED:
