@@ -50,6 +50,7 @@ WRONG_MAX, WRONG_S = 10, 60.0  # neteisingų kodų iš vieno adreso
 MAX_PATH = 4096
 MAX_WIDGETS = 32
 MAX_PX = 2_600_000  # vieno kadro taškų riba
+MAX_PX_FAST = 450_000  # sklandiems valdikliams (žemėlapis, Inputs): perpiešiami 15 kartų per s.
 ZOOM_MAX = 4.0
 SKIP = ("garage_cover",)
 TILE_W, TILE_H = 32, 16
@@ -286,7 +287,8 @@ class Frames(ObsServer):
         w = self._inst.get(key)
         if w is not None and z > 1.0:
             px = max(1, w.target_width()) * max(1, w.height())
-            while z > 1.0 and px * z * z > MAX_PX:
+            top = MAX_PX_FAST if w.FAST_CAPABLE else MAX_PX
+            while z > 1.0 and px * z * z > top:
                 z -= 0.25
         return z
 
