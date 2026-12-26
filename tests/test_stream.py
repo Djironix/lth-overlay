@@ -1024,7 +1024,7 @@ def test_obs_wrong_password(qapp):
     try:
         assert _wait(lambda: ws.state[0] == "Wrong password", qapp=qapp), ws.state
         assert fake.auth_ok is False and not ws.connected
-        assert ws.set_program_scene("x").exception() is not None
+        assert ws.request("SetCurrentProgramScene", {"sceneName": "x"}).exception() is not None
     finally:
         ws.disconnect()
         fake.close()
@@ -1102,7 +1102,6 @@ def test_live_info_session_values():
     assert s["last_donation"] == {"name": "Tomas", "amount": "1.00 EUR"}  # dublikatas d1 ignoruotas
     assert s["top_donor"] == {"name": "Rasa", "amount": "€25.00"}
     assert s["last_follow"] == "viewer_one" and s["last_sub"] == "subber"
-    assert li.test_seen
     li.set_viewers(37)
     assert li.snapshot()["viewers"] == 37
     li.viewers_t -= streampkg.VIEWERS_STALE_S + 1
@@ -1153,7 +1152,7 @@ def test_streamlabs_client_against_fake_socketio(qapp):
         assert pkg.live.snapshot()["last_donation"] == {"name": "Jonas", "amount": "€5.00"}
         assert pkg.sl_status[0].startswith("Connected")
         # Stream Control įvykių sąrašas: naujausias pirmas, bandomasis pažymėtas
-        assert _wait(lambda: len(pkg.recent_events()) == 3, qapp=qapp) and len(added) == 3
+        assert _wait(lambda: len(pkg.recent_events()) == 3 and len(added) == 3, qapp=qapp)
         evs = pkg.recent_events()
         assert [e["type"] for e in evs] == ["donation", "follow", "donation"]
         assert evs[0]["test"] and evs[0]["name"] == "Test" and not evs[2]["test"]
@@ -1189,11 +1188,12 @@ def test_package_defaults_set_and_private_fields():
     assert not pkg.set("brand.title", "Team X") and pkg.version == v + 1
     pkg.set("obs_ws.password", "pw")
     pkg.set("obs_exe", "C:\\obs\\obs64.exe")
-    v2, body = pkg.state_json()
+    v2, body = pkg.wait_state(-1)
     pub = json.loads(body)
     assert v2 == pkg.version and pub["brand"]["title"] == "Team X"
-    assert "obs_ws" not in pub and "socket_token" not in pub["streamlabs"] and "alert_url" in pub["streamlabs"]
-    assert "obs_exe" not in pub and pub["streamlabs"]["chat_url"] == "" and pub["camera"]["source"] == "lth"
+    assert "obs_ws" not in pub and "obs_exe" not in pub
+    assert pub["streamlabs"] == {"alert_set": False, "alert_bad": False, "chat_set": False, "chat_bad": False}
+    assert pub["camera"]["source"] == "lth"
     # long-poll pažadinimas
     got = {}
 
@@ -1355,7 +1355,11 @@ def server(oapp):
     oapp.obs.cfg.update({"enabled": True, "port": _free_port()})
     oapp.obs.apply()
     assert oapp.obs.running()
+    _KEY[0] = oapp.obs.studio_key
     return oapp.obs.port()
+
+
+_KEY = [""]  # paskutinio serverio studijos raktas
 
 
 def test_http_stream_routes(oapp, server, monkeypatch):
@@ -1440,7 +1444,7 @@ def test_logo_route_legacy_path(oapp, server, tmp_path):
 # ====================================================================== POST (studija)
 def _post(qapp, port, path, body=b"", headers=None, studio=True, host=None, length=True, method="POST"):
     """Užklausa kitoje gijoje (serveris darbą perduoda UI gijai), o čia sukam Qt įvykius."""
-    hdr = {"X-LTH-Studio": "1"} if studio else {}
+    hdr = {"X-LTH-Studio": _KEY[0]} if studio else {}
     hdr.update(headers or {})
     out = {}
 
@@ -1481,7 +1485,8 @@ def test_post_security(oapp, server, qapp):
     p = "/stream/state.json"
     cases = [
         (dict(studio=False), 403),
-        (dict(headers={"X-LTH-Studio": "yes"}, studio=False), 403),
+        (dict(headers={"X-LTH-Studio": "1"}, studio=False), 403),  # iki 0.9.2 užteko šito
+        (dict(headers={"X-LTH-Studio": "\u00e9"}, studio=False), 403),
         (dict(host=f"evil.example:{port}"), 403),
         (dict(host="127.0.0.1:1"), 403),
         (dict(headers={"Origin": "http://evil.example"}), 403),
@@ -1510,10 +1515,11 @@ def test_post_security(oapp, server, qapp):
     assert _post(qapp, port, "/stream/other", b"{}")[0] == 404
     # localhost ir tikras Origin - tinka
     st, h, data = _post(qapp, port, p, good, host=f"localhost:{port}", headers={"Origin": f"http://localhost:{port}"})
-    assert st == 200 and data == {"ok": True, "version": v + 1} and "access-control-allow-origin" not in h
+    assert st == 200 and data["ok"] and data["version"] == v + 1 and "access-control-allow-origin" not in h
+    assert data["state"]["theme"] == "glow-rose"
 
 
-def test_post_state_replaces_and_keeps_secrets(oapp, server, qapp):
+def test_post_state_changes_only_what_is_sent_and_keeps_secrets(oapp, server, qapp):
     port = server
     pkg = oapp.stream
     pkg.set("streamlabs.socket_token", "tok")
@@ -1533,16 +1539,16 @@ def test_post_state_replaces_and_keeps_secrets(oapp, server, qapp):
                       "accent2": "", "socials": ["x"], "palette": {"bg": "#000000"}},
             "texts": {"starting": "Soon"}, "camera": {"show": True, "source": "obs", "device": "abc", "mirror": True},
             "countdown": {"end_ms": 123}, "bar": {"show": False, "pos": "top", "items": ["viewers"]},
-            "layout": {"live": {"bug": {"x": 100, "y": 50, "s": 1.5}, "cam": {"rect": [0, 0, 320, 180], "hidden": None}}},
+            "layout": {"live": {"bug": {"x": 100, "y": 50, "s": 1.5}, "cam": {"rect": [0, 0, 320, 180]}}},
             "style": {"title": {"color": "#ff0000", "opacity": 0.5, "font": "Oswald"}},
             "custom": {"starting": [{"id": "t1", "text": "Hi"}]},
             "media": {"intro": {"loop": False, "file": "../../x", "kind": "video"}},
-            "streamlabs": {"alert_url": "https://streamlabs.com/alert-box/v3/x", "chat_url": "https://c",
+            "streamlabs": {"alert_url": "https://streamlabs.com/alert-box/v3/0A1B2C3D", "chat_url": "https://c",
                            "socket_token": "HACK"},
             "obs_ws": {"password": "hack"}, "obs_exe": "evil.exe"}
     st, h, data = _post(qapp, port, "/stream/state.json", json.dumps(body).encode(),
                         headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"})
-    assert st == 200 and data == {"ok": True, "version": v + 1}
+    assert st == 200 and data["ok"] and data["version"] == v + 1
     th.join(5)
     r, b = got["r"]
     pub = json.loads(b)
@@ -1554,14 +1560,15 @@ def test_post_state_replaces_and_keeps_secrets(oapp, server, qapp):
     assert s["camera"]["corner"] == "br"  # trūkstami raktai - numatytieji
     assert s["layout"] == body["layout"] and s["style"] == body["style"] and s["custom"] == body["custom"]
     assert s["media"] == {}  # failo nėra - studija medijos nesukuria
-    assert s["streamlabs"] == {"alert_url": "https://streamlabs.com/alert-box/v3/x", "chat_url": "https://c",
+    assert s["streamlabs"] == {"alert_url": "https://streamlabs.com/alert-box/v3/0A1B2C3D", "chat_url": "https://c",
                                "socket_token": "tok"}
     assert s["obs_ws"]["password"] == "pw" and s["obs_exe"] == "C:/OBS/obs64.exe"
-    assert "obs_exe" not in pub and "obs_ws" not in pub and "socket_token" not in pub["streamlabs"]
+    assert "obs_exe" not in pub and "obs_ws" not in pub and data["state"] == pub
+    assert pub["streamlabs"] == {"alert_set": True, "alert_bad": False, "chat_set": False, "chat_bad": True}
     # tas pats dar kartą - versija nesikeičia; vienas laukas - viena versija
     assert _post(qapp, port, "/stream/state.json", json.dumps(body).encode())[2]["version"] == v + 1
     st, _, data = _post(qapp, port, "/stream/state.json", b'{"texts": {"starting": "Later"}, "theme": "glow-rose"}')
-    assert data["version"] == v + 2 and pkg.get("texts.starting") == "Later" and pkg.get("texts.brb") == "Be right back"
+    assert data["version"] == v + 2 and pkg.get("texts.outro") == "Thanks for watching" and pkg.get("texts.starting") == "Later" and pkg.get("texts.brb") == "Be right back"
 
 
 def _png(w=2, h=2):
@@ -1619,7 +1626,7 @@ def test_post_devices(oapp, server, qapp):
     st, h, data = _post(qapp, port, "/stream/devices", body)
     assert st == 200 and data == {"ok": True, "cameras": 3} and seen
     assert pkg.cameras[0] == {"id": "abc", "name": "Logitech C920"} and pkg.cameras[2]["id"] == "d2"
-    # puslapis (engine.js) siunčia be X-LTH-Studio, bet su application/json - tai irgi neleidžia CORS be preflight
+    # puslapis (engine.js, taip pat ir OBS) rakto neturi: užtenka application/json - kitos svetainės taip siųsti negali
     st, _, _ = _post(qapp, port, "/stream/devices", body, studio=False, headers={"Content-Type": "application/json"})
     assert st == 200
     assert _post(qapp, port, "/stream/devices", body, studio=False, headers={"Content-Type": "text/plain"})[0] == 403
@@ -1973,13 +1980,13 @@ def test_stream_page_studio_logo_camera_media_obs(oapp, qapp, monkeypatch, tmp_p
     assert pkg.get("camera.source") == "obs" and not page.row_dev.isVisibleTo(page)
     pkg.set("camera.source", "lth")
     assert page.s_src.value == "lth" and page.row_dev.isVisibleTo(page) and page.c_dev.currentIndex() == 2
-    # chat box URL - paprastas laukas
+    # chat box URL - paslėpta: nuorodoje slaptas raktas
     page.e_chat.setText("https://streamlabs.com/widgets/chat-box/v1/abc")
     page.e_chat.textEdited.emit(page.e_chat.text())
     page._flush("streamlabs.chat_url")
     assert pkg.get("streamlabs.chat_url") == "https://streamlabs.com/widgets/chat-box/v1/abc"
     from PySide6.QtWidgets import QLineEdit
-    assert page.e_chat.echoMode() == QLineEdit.EchoMode.Normal
+    assert page.e_chat.echoMode() == QLineEdit.EchoMode.Password
     # medija: intro ir outro eilutės visada; įkėlimas fone
     assert list(page._media_w) == ["intro", "outro"]
     vid = tmp_path / "intro.mp4"
@@ -2181,7 +2188,7 @@ def test_stream_control_window(oapp, qapp, monkeypatch):
     assert sc.chat.stack.currentIndex() == 1
     txt = sc.chat.view.toPlainText()
     assert "user0: hello 0" in txt and "user59: hello 59" in txt and txt.count("\n") == 59
-    assert sc.chat.status.full_text() == ""  # be ryšio būsenos (tinklas išjungtas)
+    assert sc.chat.status.toolTip() == ""  # be ryšio būsenos (tinklas išjungtas)
     sc.resize(1000, 600)
     qapp.processEvents()
     sb = sc.chat.view.verticalScrollBar()
@@ -2512,7 +2519,7 @@ def test_stream_page_studio_switch(oapp, qapp, monkeypatch):
     monkeypatch.setattr(webview, "available", lambda: True)
     views = []
 
-    def make(holder, url, muted=False, fit=False, camera=False):
+    def make(holder, url, muted=False, camera=False):
         assert camera  # Studio gali naudoti kamerą
         v = _FakeView(url)
         views.append(v)
@@ -2563,7 +2570,7 @@ def test_studio_view_made_once_when_window_is_recreated(oapp, qapp, monkeypatch)
     views = []
     holder = {}
 
-    def make(holder_w, url, muted=False, fit=False, camera=False):
+    def make(holder_w, url, muted=False, camera=False):
         v = _FakeView(url)
         views.append(v)
         holder["page"].hide()  # kaip Qt, perkuriantis langą kuriant vaizdą

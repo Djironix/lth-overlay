@@ -192,9 +192,6 @@ class ElidedLabel(QLabel):
         self.setToolTip(self._full)
         self._elide()
 
-    def full_text(self) -> str:
-        return self._full
-
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self._elide()
@@ -941,8 +938,7 @@ class StreamControl(QWidget):
         if not self._ensure_server():
             self.preview.note.setText(getattr(self.ctx.obs, "error", "") or "Local server is off")
             return
-        self._view = webview.make_view(self.preview.box, f"{self.ctx.obs.base_url()}/stream/program?preview=1", muted=True,
-                                      fit=True)
+        self._view = webview.make_view(self.preview.box, f"{self.ctx.obs.base_url()}/stream/preview", muted=True)
         if self._view is None:
             self.preview.note.setText("Preview is not available in this build.")
             return
