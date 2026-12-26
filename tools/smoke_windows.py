@@ -33,11 +33,25 @@ PORT = 8399
 SOFT_MEM_MB = 900.0  # guard.LIMITS["mem_mb"][0]
 # paleidžiama su paketo python.exe: ta pati programa, tik po paleidimo atidaroma Studio
 DRIVER = """
-import sys
+import http.server, json, os, sys
 sys.path.insert(0, sys.argv[1])
 from PySide6.QtCore import QTimer
 from lth_overlays import app as A
 start = A.OverlayApp.start
+respond = http.server.BaseHTTPRequestHandler.send_response
+def logged(self, code, message=None):
+    if code >= 400:
+        print("HTTP", code, self.command, self.path.split("k=")[0], {k: v for k, v in self.headers.items()
+              if k.startswith("Sec-") or k in ("Host", "Origin")}, flush=True)
+    respond(self, code, message)
+http.server.BaseHTTPRequestHandler.send_response = logged
+def look(view):  # kas dabar Studio puslapyje
+    def save(text):
+        with open(sys.argv[2] + ".tmp", "w", encoding="utf-8") as fh:
+            fh.write(json.dumps({"url": view.url().toString().split("k=")[0], "title": view.title(), "page": text}))
+        os.replace(sys.argv[2] + ".tmp", sys.argv[2])
+    view.page().runJavaScript("JSON.stringify([document.readyState, document.querySelectorAll('*').length, "
+                              "!!document.getElementById('pv'), (document.body||{}).innerText||''])", 0, save)
 def patched(self, *a, **k):
     start(self, *a, **k)
     def studio():
@@ -45,6 +59,14 @@ def patched(self, *a, **k):
         self.control.go("stream")
         self.control._pages["stream"].set_mode("studio")
     QTimer.singleShot(4000, studio)
+    def tick():
+        view = self.control and self.control._pages["stream"].view
+        print("view", bool(view), "server", self.obs.running(), self.obs.error, flush=True)
+        if view:
+            look(view)
+    self._look = QTimer(self)
+    self._look.timeout.connect(tick)
+    self._look.start(3000)
 A.OverlayApp.start = patched
 sys.exit(A.main(["--demo"]))
 """
@@ -278,7 +300,9 @@ class Smoke:
         with open(drv, "w", encoding="utf-8") as fh:
             fh.write(DRIVER)
         log = open(os.path.join(self.out, "studio-output.txt"), "w", encoding="utf-8")
-        p = subprocess.Popen([self.py, "-E", "-s", "-X", "utf8", drv, self.app], env=self.env, stdout=log, stderr=log)
+        seen = os.path.join(self.out, "studio-page.json")
+        p = subprocess.Popen([self.py, "-E", "-s", "-X", "utf8", drv, self.app, seen], env=self.env, stdout=log,
+                             stderr=log)
         ren = self.wait(lambda: self.web_pids(True), 60, 2)
         if self.check("Studio opens", ren, ren):
             time.sleep(15)
@@ -286,7 +310,17 @@ class Smoke:
             total = sum(win32._private_mb(h) for h in
                         [win32._kx.OpenProcess(0x1000, False, x) for x in self.web_pids()] if h)
             self.report["studio_processes_mb"] = round(total)
-            self.check("Studio processes use a normal amount of memory", 20 < total < 1500, f"{total:.0f} MB")
+            self.check("Studio processes use a normal amount of memory", total < 1500, f"{total:.0f} MB")
+            try:
+                with open(seen, encoding="utf-8") as fh:
+                    page = json.load(fh)
+                state, nodes, pv, text = json.loads(page["page"])
+            except (OSError, ValueError, KeyError, TypeError) as e:
+                page, state, nodes, pv, text = repr(e), "", 0, False, ""
+            with open(log.name, encoding="utf-8", errors="replace") as fh:
+                out = fh.read()[-3000:]
+            self.check("the Studio page is loaded", state == "complete" and nodes > 200 and pv and "BRB" in text,
+                       (page, out))
             self.crash_renderers()
             again = self.wait(lambda: self.web_pids(True), 25, 2)
             self.check("Studio page comes back once after a crash", again and p.poll() is None, again)
