@@ -26,13 +26,14 @@ from .pages import (AboutPage, AppearancePage, DiagnosticsPage, GeneralPage, Hot
 from .preview import PreviewRenderer
 from .drivers_page import DriversPage
 from .stream_page import StreamPage
+from .team_page import TeamPage
 from .history_page import HistoryPage
 from .telemetry_page import TelemetryPage
 from .style import T, icon, qcolor, qss, ui_font
 
 # Viršutinis meniu (GoFast stiliaus „piliulės“) ir nustatymų meniu (krumpliaratis)
 NAV_MAIN = (("overview", "Overview"), ("widgets", "Widgets"), ("layout", "Layout"), ("appearance", "Appearance"),
-            ("telemetry", "Telemetry"), ("history", "History"), ("drivers", "Drivers"), ("stream", "Stream"))
+            ("telemetry", "Telemetry"), ("history", "History"), ("team", "Team"), ("drivers", "Drivers"), ("stream", "Stream"))
 NAV_MORE = (("profiles", "Profiles", "layers"),
             ("hotkeys", "Hotkeys", "keyboard"), ("general", "General", "settings"),
             ("performance", "Performance", "activity"), ("diagnostics", "Diagnostics", "bug"), ("about", "About", "info"))
@@ -40,7 +41,7 @@ HIGHLIGHT = "appearance"  # apvestas auksu, kol žmogus jo neatidarė - kad past
 PAGES = {"overview": OverviewPage, "widgets": WidgetsPage, "layout": LayoutPage, "profiles": ProfilesPage,
          "appearance": AppearancePage, "hotkeys": HotkeysPage, "general": GeneralPage,
          "performance": PerformancePage, "diagnostics": DiagnosticsPage, "about": AboutPage,
-         "stream": StreamPage, "drivers": DriversPage,
+         "stream": StreamPage, "drivers": DriversPage, "team": TeamPage,
          "telemetry": TelemetryPage, "history": HistoryPage}
 
 
@@ -53,8 +54,8 @@ class ControlCenter(QMainWindow):
         from ..app import make_icon
         self.setWindowIcon(make_icon())
         self.setStyleSheet(qss())
-        self.setMinimumSize(1180, 720)  # 8 piliulės + profilio avataras
-        w, h = 1400, 880  # 8 piliulės + visas profilio užrašas
+        self.setMinimumSize(1180, 720)  # 9 piliulės (siauros) + profilio avataras
+        w, h = 1400, 880  # 9 piliulės + visas profilio užrašas
         scr = QApplication.primaryScreen()
         if scr is not None:
             av = scr.availableGeometry()

@@ -163,6 +163,17 @@ ENGINEER_TYPES = {
     "faster_class": ("Faster class from behind", True),
 }
 
+TEAM_FUEL_ROWS = {
+    "laps": ("Laps of fuel", True),
+    "per_lap": ("Per lap", True),
+    "finish": ("To finish", True),
+    "add": ("Add at stop", True),
+    "pit_menu": ("Set in pit menu", False),
+    "last": ("Last lap", True),
+    "stint": ("Stint", True),
+    "inc": ("Incidents (driver / team)", False),
+}
+
 NAME_MODES = {"abbrev": "J. Smith", "full": "John Smith", "last": "Smith", "three": "SMI"}
 
 
@@ -460,6 +471,21 @@ WIDGETS: list[WidgetSpec] = [
       {"x": 540, "y": 120, "width": 200, "height": None}, rate=5, fields=[
           Field("show_drivers", "Driver change status", "bool", True),
       ]),
+    W("team_fuel", "Team fuel", "Race", "Fuel of the teammate in the car.",
+      "lth_overlays.widgets.team", "TeamFuelWidget", "fuel",
+      {"x": 540, "y": 240, "width": 270, "height": None}, rate=5, fields=[
+          Field("margin", "Safety margin", "float", 0.5, 0.0, 3.0, 0.1, suffix=" laps"),
+          Field("unit", "Unit", "choice", "l", options={"l": "Litres", "gal": "Gallons"}),
+          Field("rows", "Rows", "checks", None, spec=TEAM_FUEL_ROWS),
+      ]),
+    W("stint_plan", "Stint plan", "Race", "Who drives next and when.",
+      "lth_overlays.widgets.team", "StintPlanWidget", "list",
+      {"x": 540, "y": 500, "width": 320, "height": None}, rate=5, fields=[
+          Field("after", "Stints ahead", "int", 2, 1, 10),
+          Field("show_prev", "Previous stint", "bool", True),
+          Field("clock", "Stint start", "choice", "local", options={"local": "PC clock", "race": "Race time"}),
+          Field("show_warn", "Warnings", "bool", True),
+      ]),
     W("formation", "Formation", "Race", "Grid row and line.",
       "lth_overlays.widgets.race", "FormationWidget", "grid",
       {"x": -1, "y": 300, "width": 260, "height": None}, rate=2, fields=[]),
@@ -471,6 +497,7 @@ WIDGETS: list[WidgetSpec] = [
       {"x": 540, "y": -260, "width": 260, "height": None}, rate=5, fields=[
           Field("margin", "Safety margin", "float", 0.5, 0.0, 3.0, 0.1, suffix=" laps"),
           Field("unit", "Unit", "choice", "l", options={"l": "Litres", "gal": "Gallons"}),
+          Field("teammate", "Teammate's fuel when I'm not driving", "bool", False),
       ]),
     W("fuel_strategy", "Fuel strategy", "Car", "When to pit and how much to save.",
       "lth_overlays.widgets.car", "FuelStrategyWidget", "fuel",

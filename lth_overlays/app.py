@@ -268,6 +268,8 @@ class OverlayApp(QObject):
         self.obs = ObsServer(self)
         from .streampkg import StreamPackage
         self.stream = StreamPackage(self)
+        from .team import TeamHub
+        self.team = TeamHub(self)  # komandos kuras ir stintų planas; tinklas - tik kai žmogus įjungė
         from .updater import Updater
         self.updater = Updater(self)
         self._bg = _BgWorker()
@@ -572,6 +574,7 @@ class OverlayApp(QObject):
         self.obs.stop()
         self.stream.stop()
         self.chat.stop()
+        self.team.stop()
         for hid in getattr(self, "_hk_ids", ()):
             win32.unregister_hotkey(hid)
         self.save_config()
@@ -589,6 +592,8 @@ class OverlayApp(QObject):
         snap = self.engine.latest
         if self._tick % 10 == 3:
             self.updater.tick()
+        if self._tick % 10 == 7:
+            self.team.tick(snap)
         if self._tick % 10 == 0:
             cpu, ram = self._proc.sample()
             self.perf.update(cpu=cpu, ram=ram, engine_us=self.engine.update_us, fps=self.engine.fps)
