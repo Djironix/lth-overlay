@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import importlib
 from dataclasses import dataclass, field
+from functools import partial
 
 # ---------------------------------------------------------------- stulpeliai
 STANDINGS_COLUMNS = {
@@ -192,6 +193,9 @@ class Field:
     group: str = "Content"
     help: str = ""
     suffix: str = ""
+    adv: bool = False  # retai keičiamas - suskleistoje „Advanced“ dalyje
+    when: tuple | None = None  # (laukas, reikšmės): rodomas tik kai tas laukas turi vieną iš reikšmių
+    unit: str = ""  # bendras matavimo vienetas (UNITS), kurio laikomasi
 
 
 @dataclass
@@ -236,10 +240,12 @@ def _cols(spec):
     return {k: v[1] for k, v in spec.items()}
 
 
+Adv = partial(Field, adv=True)
+
 COMMON_FIELDS = [
     Field("visible", "Show this widget", "bool", False, group="Visibility"),
     Field("hide_in_garage", "Hide in garage", "bool", False, group="Visibility"),
-    Field("hide_when_spectating", "Hide when spectating", "bool", False, group="Visibility"),
+    Adv("hide_when_spectating", "Hide when spectating", "bool", False, group="Visibility"),
     Field("sessions", "Show in", "checks", None, group="Visibility",
           spec={"practice": ("Practice", True), "qualify": ("Qualifying", True), "warmup": ("Warmup", True),
                 "race": ("Race", True)}),
@@ -247,108 +253,105 @@ COMMON_FIELDS = [
     Field("minimal", "Minimal look", "bool", False, group="Look",
           help="No title or frame"),
     Field("opacity", "Background opacity", "percent", 1.0, 0.0, 1.0, 0.05, group="Look"),
-    Field("outline_mode", "Outline", "choice", "global", group="Look",
-          options={"global": "Global", "off": "Off", "custom": "Custom"}),
-    Field("outline_width", "Outline width", "float", 1.5, 0.5, 6.0, 0.5, suffix=" px", group="Look"),
-    Field("outline_color", "Outline colour", "color", "#ECBE58", group="Look"),
-    Field("outline_opacity", "Outline opacity", "percent", 0.8, 0.1, 1.0, 0.05, group="Look"),
+    # kontūras visiems valdikliams - Appearance > Outline; čia - tik šiam
+    Adv("outline_mode", "Outline", "choice", "global", group="Look",
+        options={"global": "Global", "off": "Off", "custom": "Custom"}),
+    Adv("outline_width", "Outline width", "float", 1.5, 0.5, 6.0, 0.5, suffix=" px", group="Look",
+        when=("outline_mode", ("custom",))),
+    Adv("outline_color", "Outline colour", "color", "#ECBE58", group="Look", when=("outline_mode", ("custom",))),
+    Adv("outline_opacity", "Outline opacity", "percent", 0.8, 0.1, 1.0, 0.05, group="Look",
+        when=("outline_mode", ("custom",))),
 ]
-HEADER_FIELD = Field("show_header", "Show header", "bool", True, group="Look")
+HEADER_FIELD = Adv("show_header", "Show header", "bool", True, group="Look")
+
+# Matavimo vienetai visiems valdikliams (General > Units); valdiklis gali turėti savo (Advanced)
+UNITS = {"speed": ("Speed", {"kmh": "km/h", "mph": "mph"}), "fuel": ("Fuel", {"l": "Litres", "gal": "Gallons"})}
+DEFAULT_UNITS = {k: next(iter(v[1])) for k, v in UNITS.items()}
 
 
-def look_fields():
-    """iRating, boksų ir vėliavų išvaizda (Standings ir Relative)."""
-    return [
-        Field("delta_mode", "Delta", "choice", "lap", group="Columns",
-              options={"lap": "Once per lap", "live": "Live"}),
-        Field("pit_style", "Pit column shows", "choice", "stop", group="Columns",
-              options={"stop": "Last stop (L23 34s)", "since": "Laps since the stop",
-                       "both": "Last stop + laps since"}),
-        Field("status_icons", "Flag icons for black / meatball / DQ / blue", "bool", True, group="Columns"),
-        Field("irating_style", "iRating shows as", "choice", "badge", group="Columns",
-              options={"badge": "Coloured block", "text": "Plain text"}),
-        Field("flag_style", "Country flags", "choice", "3d", group="Look", options={"3d": "3D waving", "flat": "Flat"}),
-        Field("flag_frame", "Flag frame", "choice", "none", group="Look",
-              options={"none": "None", "dark": "Dark", "white": "White", "accent": "Theme colour"}),
+def unit_field(kind: str) -> Field:
+    title, options = UNITS[kind]
+    return Adv("unit", f"{title} unit", "choice", DEFAULT_UNITS[kind], options=options, unit=kind)
+
+
+def smooth_fields(on: bool, hz: int, rates=(30, 60, 120), label: str = "Smooth (up to 60 fps)", help: str = "") -> list:
+    """Sklandus piešimas; bendra riba visiems - Performance > Eco mode."""
+    return [Adv("smooth", label, "bool", on, help=help),
+            Adv("smooth_hz", "Smooth rate", "choice", hz, options={r: f"{r} fps" for r in rates})]
+
+
+def table_fields(rows: list, columns: dict, more_rows: list) -> list:
+    """Standings ir Relative laukai. rows - kurios mašinos rodomos, more_rows - tas pats, bet rečiau keičiama."""
+    align = {"left": "Left", "center": "Centre", "right": "Right"}
+    return rows + [
+        Field("name_mode", "Names", "choice", "abbrev", options=NAME_MODES),
+        Field("density", "Row height", "choice", "normal", group="Look",
+              options={"roomy": "Roomy", "normal": "Normal", "compact": "Compact", "ultra": "Ultra"}),
+        Field("columns", "Columns", "columns", None, spec=columns, group="Columns"),
+        Field("header_items", "Header", "items", None, spec=INFO_ITEMS, group="Header"),
+    ] + more_rows + [
+        Adv("row_style", "Rows", "choice", "alternate", group="Look",
+            options={"alternate": "Alternating", "lines": "Lines", "class": "Class lines", "plain": "Plain"}),
+        Adv("flag_border", "Flag border", "int", 2, 0, 6, suffix=" px", group="Look", help="0 = off"),
+        Adv("blue_rows", "Blue rows", "bool", True, group="Look"),
+        Adv("flag_style", "Country flags", "choice", "3d", group="Look", options={"3d": "3D waving", "flat": "Flat"}),
+        Adv("flag_frame", "Flag frame", "choice", "none", group="Look",
+            options={"none": "None", "dark": "Dark", "white": "White", "accent": "Theme colour"}),
+        Adv("column_header", "Column titles", "bool", True, group="Columns"),
+        Adv("license_style", "License shows", "choice", "letter", group="Columns",
+            options={"letter": "Letter (A)", "full": "Letter + SR (A 4.2)"}),
+        Adv("irating_style", "iRating shows as", "choice", "badge", group="Columns",
+            options={"badge": "Coloured block", "text": "Plain text"}),
+        Adv("brand_style", "Car (manufacturer) shows", "choice", "logo", group="Columns",
+            options={"logo": "Logo", "badge": "Coloured badge (POR, BMW...)"},
+            help="Own logos: Appearance > Car logos"),
+        Adv("pit_style", "Pit column shows", "choice", "stop", group="Columns",
+            options={"stop": "Last stop (L23 34s)", "since": "Laps since the stop",
+                     "both": "Last stop + laps since"}),
+        Adv("status_icons", "Flag icons for black / meatball / DQ / blue", "bool", True, group="Columns"),
+        Adv("delta_mode", "Delta", "choice", "lap", group="Columns",
+            options={"lap": "Once per lap", "live": "Live"}),
+        Adv("laps_n", "Last laps: how many", "choice", "5", group="Columns", options={"5": "5 laps", "10": "10 laps"}),
+        Adv("laps_style", "Last laps: show as", "choice", "delta", group="Columns",
+            options={"delta": "Difference (+0.4 / -0.2)", "squares": "Coloured squares", "times": "Lap times"}),
+        Adv("laps_ref", "Last laps: compare with", "choice", "my_pace", group="Columns",
+            options={"my_pace": "My pace (last 5 clean laps)", "my_last": "My last lap",
+                     "their_best": "Their own best lap", "their_avg": "Their own average"}),
+        Adv("header_align", "Header info position", "choice", "right", group="Header & footer", options=align),
+        Adv("footer_align", "Footer info position", "choice", "left", group="Header & footer", options=align),
+        Adv("footer_items", "Footer", "items", None, spec=FOOTER_ITEMS, group="Header & footer"),
     ]
 
 
-def brand_field():
-    return Field("brand_style", "Car (manufacturer) shows", "choice", "logo", group="Columns",
-                 options={"logo": "Logo", "badge": "Coloured badge (POR, BMW...)"},
-                 help="Own logos: Appearance > Car logos")
+def map_fields() -> list:
+    """Track map ir Flat track map."""
+    return [Field("dot", "Car size", "float", 1.0, 0.5, 2.5, 0.1, suffix="×"),
+            Field("numbers", "Car numbers", "bool", False),
+            Adv("blue_flags", "Blue ring on cars being lapped", "bool", True)] + smooth_fields(True, 30)
 
-
-def laps_fields():
-    """Last laps stulpelio nustatymai (Standings ir Relative)."""
-    return [
-        Field("laps_n", "Last laps: how many", "choice", "5", group="Columns", options={"5": "5 laps", "10": "10 laps"}),
-        Field("laps_style", "Last laps: show as", "choice", "delta", group="Columns",
-              options={"delta": "Difference (+0.4 / -0.2)", "squares": "Coloured squares", "times": "Lap times"}),
-        Field("laps_ref", "Last laps: compare with", "choice", "my_pace", group="Columns",
-              options={"my_pace": "My pace (last 5 clean laps)", "my_last": "My last lap",
-                       "their_best": "Their own best lap", "their_avg": "Their own average"}),
-    ]
 
 W = WidgetSpec
 WIDGETS: list[WidgetSpec] = [
     # ------------------------------------------------------------- Timing
     W("standings", "Standings", "Timing", "Full field with gaps, laps and pit info.",
       "lth_overlays.widgets.standings", "StandingsWidget", "list",
-      {"x": 24, "y": 180, "width": 500, "height": None}, visible=True, rate=5, fields=[
+      {"x": 24, "y": 180, "width": 500, "height": None}, visible=True, rate=5, fields=table_fields([
           Field("class_mode", "Multiclass layout", "choice", "grouped",
                 options={"grouped": "Grouped by class", "overall": "Overall", "mine": "My class only"}),
           Field("filter", "My class shows", "choice", "all",
                 options={"all": "Everyone", "top_around": "Top N + around me", "around": "Around me only"}),
-          Field("top_n", "Top N (my class)", "int", 3, 0, 20),
-          Field("around_n", "Around me ±", "int", 5, 1, 20),
-          Field("other_classes_n", "Other classes: top", "int", 3, 0, 20),
-          Field("max_rows", "Max rows", "int", 26, 5, 72),
-          Field("name_mode", "Names", "choice", "abbrev", options=NAME_MODES),
-          Field("license_style", "License shows", "choice", "letter",
-                options={"letter": "Letter (A)", "full": "Letter + SR (A 4.2)"}),
-          Field("density", "Row height", "choice", "normal", group="Look",
-                options={"roomy": "Roomy", "normal": "Normal", "compact": "Compact", "ultra": "Ultra"}),
-          Field("row_style", "Rows", "choice", "alternate", group="Look",
-                options={"alternate": "Alternating", "lines": "Lines", "class": "Class lines", "plain": "Plain"}),
-          Field("flag_border", "Flag border", "int", 2, 0, 6, suffix=" px", group="Look",
-                help="0 = off"),
-          Field("blue_rows", "Blue rows", "bool", True, group="Look"),
-          Field("columns", "Columns", "columns", None, spec=STANDINGS_COLUMNS, group="Columns"),
-          Field("column_header", "Column titles", "bool", True, group="Columns"),
-      ] + laps_fields() + [brand_field()] + look_fields() + [
-          Field("header_items", "Header", "items", None, spec=INFO_ITEMS, group="Header & footer"),
-          Field("footer_items", "Footer", "items", None, spec=FOOTER_ITEMS, group="Header & footer"),
-          Field("header_align", "Header info position", "choice", "right", group="Header & footer",
-                options={"left": "Left", "center": "Centre", "right": "Right"}),
-          Field("footer_align", "Footer info position", "choice", "left", group="Header & footer",
-                options={"left": "Left", "center": "Centre", "right": "Right"}),
-      ]),
+          Field("top_n", "Top N (my class)", "int", 3, 0, 20, when=("filter", ("top_around",))),
+          Field("around_n", "Around me ±", "int", 5, 1, 20, when=("filter", ("top_around", "around"))),
+      ], STANDINGS_COLUMNS, [
+          Adv("other_classes_n", "Other classes: top", "int", 3, 0, 20),
+          Adv("max_rows", "Max rows", "int", 26, 5, 72),
+      ])),
     W("relative", "Relative", "Timing", "Cars around you on track.",
       "lth_overlays.widgets.relative", "RelativeWidget", "relative",
-      {"x": -480, "y": -340, "width": 420, "height": None}, visible=True, rate=1, fields=[
+      {"x": -480, "y": -340, "width": 420, "height": None}, visible=True, rate=1, fields=table_fields([
           Field("ahead", "Cars ahead", "int", 4, 1, 15),
           Field("behind", "Cars behind", "int", 4, 1, 15),
-          Field("name_mode", "Names", "choice", "abbrev", options=NAME_MODES),
-          Field("license_style", "License shows", "choice", "letter",
-                options={"letter": "Letter (A)", "full": "Letter + SR (A 4.2)"}),
-          Field("density", "Row height", "choice", "normal", group="Look",
-                options={"roomy": "Roomy", "normal": "Normal", "compact": "Compact", "ultra": "Ultra"}),
-          Field("row_style", "Rows", "choice", "alternate", group="Look",
-                options={"alternate": "Alternating", "lines": "Lines", "class": "Class lines", "plain": "Plain"}),
-          Field("flag_border", "Flag border", "int", 2, 0, 6, suffix=" px", group="Look",
-                help="0 = off"),
-          Field("blue_rows", "Blue rows", "bool", True, group="Look"),
-          Field("columns", "Columns", "columns", None, spec=RELATIVE_COLUMNS, group="Columns"),
-          Field("column_header", "Column titles", "bool", True, group="Columns"),
-      ] + laps_fields() + [brand_field()] + look_fields() + [
-          Field("header_items", "Header", "items", None, spec=INFO_ITEMS, group="Header & footer"),
-          Field("footer_items", "Footer", "items", None, spec=FOOTER_ITEMS, group="Header & footer"),
-          Field("header_align", "Header info position", "choice", "right", group="Header & footer",
-                options={"left": "Left", "center": "Centre", "right": "Right"}),
-          Field("footer_align", "Footer info position", "choice", "left", group="Header & footer",
-                options={"left": "Left", "center": "Centre", "right": "Right"}),
-      ]),
+      ], RELATIVE_COLUMNS, [])),
     W("battle", "Battle analysis", "Timing", "Where you gain or lose to the cars around you.", "lth_overlays.widgets.timing", "BattleWidget", "swords",
       {"x": -500, "y": -520, "width": 420, "height": None}, rate=5, fields=[
           Field("show_ahead", "Car ahead", "bool", True),
@@ -369,10 +372,7 @@ WIDGETS: list[WidgetSpec] = [
                          "session_last": "My last lap"}),
           Field("range", "Bar range", "float", 2.0, 0.5, 5.0, 0.5, suffix=" s"),
           Field("show_lap_time", "Current lap time", "bool", True),
-          Field("smooth", "Smooth (up to 60 fps)", "bool", False,
-                help="More CPU"),
-          Field("smooth_hz", "Smooth rate", "choice", 60, options={30: "30 fps", 60: "60 fps", 120: "120 fps"}),
-      ]),
+      ] + smooth_fields(False, 60, help="More CPU")),
     W("lap_timer", "Lap timer", "Timing", "Current lap, last, best, PB.",
       "lth_overlays.widgets.laps", "LapTimerWidget", "timer",
       {"x": -1, "y": 220, "width": 260, "height": None}, rate=2, fields=[
@@ -380,9 +380,7 @@ WIDGETS: list[WidgetSpec] = [
           Field("show_best", "Best lap (session)", "bool", True),
           Field("show_pb", "Personal best (all time)", "bool", True),
           Field("show_pred", "Predicted lap", "bool", True),
-          Field("smooth", "Smooth running time", "bool", True),
-          Field("smooth_hz", "Smooth rate", "choice", 10, options={10: "10 fps", 20: "20 fps", 30: "30 fps"}),
-      ]),
+      ] + smooth_fields(True, 10, (10, 20, 30), "Smooth running time")),
     W("sectors", "Sectors", "Timing", "Sector times vs your best.",
       "lth_overlays.widgets.laps", "SectorsWidget", "list",
       {"x": -1, "y": 340, "width": 360, "height": None}, rate=2, fields=[
@@ -413,11 +411,12 @@ WIDGETS: list[WidgetSpec] = [
               "black": ("Black / meatball / DQ", True), "red": ("Red", True), "white": ("White (last lap)", True),
               "checkered": ("Chequered", True), "start": ("Green / formation", True)}),
           Field("show_green", "Start flags", "bool", False),
-          Field("hold", "Keep short flags for", "float", 4.0, 1.0, 15.0, 1.0, suffix=" s"),
-          Field("blue_early", "Early blue", "bool", True),
-          Field("blue_window", "Early blue within", "float", 1.5, 0.5, 4.0, 0.5, suffix=" s"),
-          Field("blue_strict", "Only blue when a faster car is close", "bool", False),
-          Field("blue_outside_race", "Blue in practice / qualifying", "bool", False),
+          Adv("hold", "Keep short flags for", "float", 4.0, 1.0, 15.0, 1.0, suffix=" s"),
+          Adv("blue_early", "Early blue", "bool", True),
+          Adv("blue_window", "Early blue within", "float", 1.5, 0.5, 4.0, 0.5, suffix=" s",
+              when=("blue_early", (True,))),
+          Adv("blue_strict", "Only blue when a faster car is close", "bool", False),
+          Adv("blue_outside_race", "Blue in practice / qualifying", "bool", False),
       ]),
     W("radar", "Radar / Blind spot", "Race", "Cars alongside, as radar or blind spot.",
       "lth_overlays.widgets.race", "RadarWidget", "radar",
@@ -436,15 +435,15 @@ WIDGETS: list[WidgetSpec] = [
       {"x": -1, "y": -470, "width": 340, "height": None}, rate=1, has_header=False, fields=[
           Field("range_behind", "Warn when behind within", "float", 3.0, 1.0, 8.0, 0.5, suffix=" s"),
           Field("slower_ahead", "Slower class ahead", "bool", True),
-          Field("range_ahead", "Slower car ahead within", "float", 2.0, 0.5, 6.0, 0.5, suffix=" s"),
-          Field("same_class_lapping", "Same-class leaders lapping me", "bool", False),
-          Field("max_cars", "Cars shown", "int", 2, 1, 4),
+          Adv("range_ahead", "Slower car ahead within", "float", 2.0, 0.5, 6.0, 0.5, suffix=" s"),
+          Adv("same_class_lapping", "Same-class leaders lapping me", "bool", False),
+          Adv("max_cars", "Cars shown", "int", 2, 1, 4),
       ]),
     W("rejoin", "Rejoin indicator", "Race", "Is it safe to rejoin.", "lth_overlays.widgets.alerts", "RejoinWidget", "route",
       {"x": -1, "y": -560, "width": 300, "height": None}, rate=1, has_header=False, fields=[
           Field("wait_s", "WAIT when a car is closer than", "float", 2.0, 0.5, 5.0, 0.5, suffix=" s"),
           Field("clear_s", "CLEAR when the gap is over", "float", 4.0, 1.0, 10.0, 0.5, suffix=" s"),
-          Field("slow_kmh", "Also show when slower than", "int", 40, 10, 100, suffix=" km/h"),
+          Adv("slow_kmh", "Also show when slower than", "int", 40, 10, 100, suffix=" km/h"),
       ]),
     W("pit_helper", "Pit helper", "Race", "Pit service and limiter.",
       "lth_overlays.widgets.race", "PitHelperWidget", "wrench",
@@ -464,7 +463,7 @@ WIDGETS: list[WidgetSpec] = [
           Field("limit", "Incident limit", "int", 0, 0, 200, help="0 = from session"),
           Field("display", "Show", "choice", "always",
                 options={"always": "Always visible", "popup": "Only when I get an incident"}),
-          Field("popup", "Popup time", "float", 5.0, 1.0, 15.0, 1.0, suffix=" s"),
+          Adv("popup", "Popup time", "float", 5.0, 1.0, 15.0, 1.0, suffix=" s"),
       ]),
     W("stint", "Stint", "Race", "Stint time, laps, driver swaps.",
       "lth_overlays.widgets.race", "StintWidget", "timer",
@@ -475,7 +474,7 @@ WIDGETS: list[WidgetSpec] = [
       "lth_overlays.widgets.team", "TeamFuelWidget", "fuel",
       {"x": 540, "y": 240, "width": 270, "height": None}, rate=5, fields=[
           Field("margin", "Safety margin", "float", 0.5, 0.0, 3.0, 0.1, suffix=" laps"),
-          Field("unit", "Unit", "choice", "l", options={"l": "Litres", "gal": "Gallons"}),
+          unit_field("fuel"),
           Field("rows", "Rows", "checks", None, spec=TEAM_FUEL_ROWS),
       ]),
     W("stint_plan", "Stint plan", "Race", "Who drives next and when.",
@@ -483,8 +482,8 @@ WIDGETS: list[WidgetSpec] = [
       {"x": 540, "y": 500, "width": 320, "height": None}, rate=5, fields=[
           Field("after", "Stints ahead", "int", 2, 1, 10),
           Field("show_prev", "Previous stint", "bool", True),
-          Field("clock", "Stint start", "choice", "local", options={"local": "PC clock", "race": "Race time"}),
-          Field("show_warn", "Warnings", "bool", True),
+          Adv("clock", "Stint start", "choice", "local", options={"local": "PC clock", "race": "Race time"}),
+          Adv("show_warn", "Warnings", "bool", True),
       ]),
     W("formation", "Formation", "Race", "Grid row and line.",
       "lth_overlays.widgets.race", "FormationWidget", "grid",
@@ -496,25 +495,22 @@ WIDGETS: list[WidgetSpec] = [
       "lth_overlays.widgets.car", "FuelWidget", "fuel",
       {"x": 540, "y": -260, "width": 260, "height": None}, rate=5, fields=[
           Field("margin", "Safety margin", "float", 0.5, 0.0, 3.0, 0.1, suffix=" laps"),
-          Field("unit", "Unit", "choice", "l", options={"l": "Litres", "gal": "Gallons"}),
+          unit_field("fuel"),
           Field("teammate", "Teammate's fuel when I'm not driving", "bool", False),
       ]),
     W("fuel_strategy", "Fuel strategy", "Car", "When to pit and how much to save.",
       "lth_overlays.widgets.car", "FuelStrategyWidget", "fuel",
       {"x": 540, "y": -480, "width": 300, "height": None}, rate=5, fields=[
           Field("margin", "Safety margin", "float", 0.5, 0.0, 3.0, 0.25, suffix=" laps"),
-          Field("max_save", "Show saving up to", "percent", 0.12, 0.03, 0.25, 0.01),
-          Field("unit", "Unit", "choice", "l", options={"l": "Litres", "gal": "Gallons"}),
+          Adv("max_save", "Show saving up to", "percent", 0.12, 0.03, 0.25, 0.01),
+          unit_field("fuel"),
       ]),
     W("dash", "Dash", "Car", "Gear, speed, RPM, shift light.", "lth_overlays.widgets.car", "DashWidget",
       "gauge", {"x": -1, "y": -170, "width": 260, "height": None}, rate=1, has_header=False, fields=[
-          Field("unit", "Speed unit", "choice", "kmh", options={"kmh": "km/h", "mph": "mph"}),
           Field("shift_pct", "Shift light at", "percent", 0.94, 0.7, 1.0, 0.01,
                 help="94% = the car's own shift light. Lower is earlier"),
-          Field("smooth", "Smooth (up to 60 fps)", "bool", True,
-                help="More CPU"),
-          Field("smooth_hz", "Smooth rate", "choice", 30, options={30: "30 fps", 60: "60 fps", 120: "120 fps"}),
-      ]),
+          unit_field("speed"),
+      ] + smooth_fields(True, 30, help="More CPU")),
     W("inputs", "Inputs", "Car", "Pedals, steering, wheel.", "lth_overlays.widgets.car",
       "InputsWidget", "pedals", {"x": -760, "y": -170, "width": 420, "height": 110}, rate=1, needs_inputs=True,
       has_header=False, fields=[
@@ -523,18 +519,15 @@ WIDGETS: list[WidgetSpec] = [
                 help="Drag to reorder"),
           Field("show_clutch", "Clutch", "bool", False),
           Field("show_steering", "Steering trace", "bool", True),
-          Field("show_percent", "Pedal percentages", "bool", True),
-          Field("show_speed", "Speed under the wheel", "bool", True),
+          Adv("show_percent", "Pedal percentages", "bool", True),
+          Adv("show_speed", "Speed under the wheel", "bool", True),
           Field("gear_pos", "Gear", "choice", "wheel",
                 options={"wheel": "On the wheel", "box": "Under ABS", "off": "Hidden"}),
           Field("wheel_style", "Wheel", "choice", "auto", options=WHEEL_OPTIONS, group="Look"),
           Field("wheel_image", "Own wheel image", "image", "", group="Look",
                 help="Transparent PNG, wheel upright"),
-          Field("unit", "Speed unit", "choice", "kmh", options={"kmh": "km/h", "mph": "mph"}),
-          Field("smooth", "Smooth (up to 60 fps)", "bool", True,
-                help="More CPU"),
-          Field("smooth_hz", "Smooth rate", "choice", 60, options={30: "30 fps", 60: "60 fps", 120: "120 fps"}),
-      ]),
+          unit_field("speed"),
+      ] + smooth_fields(True, 60, help="More CPU")),
     W("gforce", "G-force", "Car", "G meter.", "lth_overlays.widgets.car",
       "GForceWidget", "target", {"x": -900, "y": -200, "width": 140, "height": 140}, rate=1,
       has_header=False, fields=[
@@ -557,32 +550,22 @@ WIDGETS: list[WidgetSpec] = [
     # ------------------------------------------------------------- Track
     W("track_map", "Track map", "Track", "Cars on the track outline.", "lth_overlays.widgets.track", "TrackMapWidget", "map",
       {"x": -300, "y": -640, "width": 260, "height": 260}, rate=2, fields=[
-          Field("dot", "Car size", "float", 1.0, 0.5, 2.5, 0.1, suffix="×"),
-          Field("numbers", "Car numbers", "bool", False),
-          Field("blue_flags", "Blue ring on cars being lapped", "bool", True),
-          Field("mirror", "Mirror", "bool", False),
           Field("rotate", "Rotate", "choice", "0", options={"0": "0°", "90": "90°", "180": "180°", "270": "270°"}),
-          Field("smooth", "Smooth (up to 60 fps)", "bool", True),
-          Field("smooth_hz", "Smooth rate", "choice", 30, options={30: "30 fps", 60: "60 fps", 120: "120 fps"}),
-      ]),
+          Field("mirror", "Mirror", "bool", False),
+      ] + map_fields()),
     W("flat_map", "Flat track map", "Track", "Cars on a straight line.", "lth_overlays.widgets.track", "FlatMapWidget", "route",
       {"x": -1, "y": -80, "width": 520, "height": None}, rate=2, has_header=False, fields=[
           Field("center_me", "Keep me in the middle", "bool", False),
-          Field("blue_flags", "Blue ring on cars being lapped", "bool", True),
-          Field("dot", "Car size", "float", 1.0, 0.5, 2.5, 0.1, suffix="×"),
-          Field("numbers", "Car numbers", "bool", False),
-          Field("smooth", "Smooth (up to 60 fps)", "bool", True),
-          Field("smooth_hz", "Smooth rate", "choice", 30, options={30: "30 fps", 60: "60 fps", 120: "120 fps"}),
-      ]),
+      ] + map_fields()),
     W("weather", "Weather", "Track", "Wetness, temps, rain, wind.",
       "lth_overlays.widgets.weather", "WeatherWidget", "cloud",
       {"x": -300, "y": 24, "width": 270, "height": None}, visible=True, rate=10, fields=[
           Field("mode", "Mode", "choice", "expanded", options={"expanded": "Expanded", "compact": "Compact"}),
           Field("only_when_wet", "Only when the track is not dry", "bool", False),
-          Field("rain_calls", "Rain calls above the widget", "bool", True),
+          Adv("rain_calls", "Rain calls above the widget", "bool", True),
           Field("fields", "Fields", "checks", None, spec=WEATHER_FIELDS),
-          Field("compass", "Wind compass", "choice", "compass",
-                options={"compass": "Compass (north up)", "arrow": "Small arrow"}),
+          Adv("compass", "Wind compass", "choice", "compass",
+              options={"compass": "Compass (north up)", "arrow": "Small arrow"}),
       ]),
     W("rain_master", "Rain Master", "Track", "Rain calls by Regis / LTH Racing.",
       "lth_overlays.widgets.rain", "RainMasterWidget", "cloud",
@@ -590,7 +573,7 @@ WIDGETS: list[WidgetSpec] = [
           Field("mode", "Mode", "choice", "auto",
                 options={"auto": "Expand when stopped", "compact": "Always compact", "expanded": "Always expanded"}),
           Field("track_tips", "Track tips", "bool", True),
-          Field("max_tips", "Tips when expanded", "int", 6, 3, 14),
+          Adv("max_tips", "Tips when expanded", "int", 6, 3, 14),
       ]),
     # ------------------------------------------------------------- Stream
     W("garage_cover", "Garage cover", "Stream", "Hides your setup on stream.", "lth_overlays.widgets.cover", "GarageCoverWidget", "eye_off",
@@ -607,15 +590,15 @@ WIDGETS: list[WidgetSpec] = [
           Field("twitch", "Twitch channel", "text", "", help="Channel name or link"),
           Field("youtube", "YouTube", "text", "",
                 help="Live link or @handle"),
-          Field("max_messages", "Messages kept", "int", 30, 5, 100),
-          Field("fade", "Hide messages after", "int", 0, 0, 300, suffix=" s", help="0 = never"),
-          Field("show_platform", "Show Twitch / YouTube badge", "bool", True, group="Look"),
+          Adv("max_messages", "Messages kept", "int", 30, 5, 100),
+          Adv("fade", "Hide messages after", "int", 0, 0, 300, suffix=" s", help="0 = never"),
+          Adv("show_platform", "Show Twitch / YouTube badge", "bool", True, group="Look"),
       ]),
     # ------------------------------------------------------------- System
     W("connection", "Connection", "System", "Connection warnings.",
       "lth_overlays.widgets.race", "ConnectionWidget", "wifi",
       {"x": 24, "y": 24, "width": 220, "height": None}, rate=5, has_header=False, fields=[
-          Field("threshold", "Warn below quality", "percent", 0.9, 0.5, 1.0, 0.01),
+          Adv("threshold", "Warn below quality", "percent", 0.9, 0.5, 1.0, 0.01),
           Field("always", "Always show", "bool", False),
       ]),
     W("perf", "Performance", "System", "CPU, GPU, RAM, FPS.",
@@ -625,8 +608,8 @@ WIDGETS: list[WidgetSpec] = [
           Field("show_gpu", "GPU load and video memory", "bool", True),
           Field("show_fps", "iRacing FPS", "bool", True),
           Field("show_lth", "LTH Overlays CPU and RAM", "bool", True),
-          Field("show_engine", "Timing engine cost", "bool", False),
-          Field("bars", "Bars", "bool", True, group="Look"),
+          Adv("show_engine", "Timing engine cost", "bool", False),
+          Adv("bars", "Bars", "bool", True, group="Look"),
       ]),
 ]
 
@@ -658,6 +641,13 @@ def defaults_for(spec: WidgetSpec) -> dict:
 
 
 DEFAULT_WIDGETS = {w.name: defaults_for(w) for w in WIDGETS}
+UNIT_FIELDS = {w.name: [(f.key, f.unit) for f in w.fields if f.unit] for w in WIDGETS}  # valdiklis -> [(laukas, UNITS)]
+UNIT_FIELDS = {k: v for k, v in UNIT_FIELDS.items() if v}
+
+
+def unit_fields(name: str) -> list:
+    """Laukai, kurie laikosi bendrų vienetų (kopija - kaip originalas)."""
+    return UNIT_FIELDS.get(name.split("__")[0], [])
 
 
 # ---------------------------------------------------------------- kopijos

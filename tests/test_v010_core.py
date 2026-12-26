@@ -181,3 +181,127 @@ def test_team_page_lap_time_rounds_before_splitting():
     from lth_timing.fmt import hour_minute, lap_time
     assert lap_time(107.5, 1, minutes=False) == "1:47.5" and lap_time(119.96, 1, minutes=False) == "2:00.0"
     assert hour_minute(14 * 3600 + 5 * 60 + 59) == "14:05" and hour_minute(86400 + 60) == "00:01"
+
+
+# ====================================================================== nustatymai: bendri vienetai, Advanced
+def _cfg(tmp_path, data):
+    import json
+    from lth_overlays.config import Config
+    p = tmp_path / "config.json"
+    p.write_text(json.dumps(data), encoding="utf-8")
+    return Config(str(p))
+
+
+def _old(**profiles):
+    return {"version": 11, "profile": "race", "copies": [{"name": "dash__2", "base": "dash"}],
+            "profiles": {k: {"name": k, "widgets": w} for k, w in profiles.items()}}
+
+
+def test_old_units_stay_as_they_were(tmp_path):
+    """v11: vienetai buvo kiekvieno valdiklio. Atnaujinus kiekvienas rodo tą patį."""
+    from lth_overlays.config import CONFIG_VERSION, Config
+    c = _cfg(tmp_path, _old(race={"dash": {"unit": "mph"}, "dash__2": {"unit": "kmh"}, "inputs": {"x": 5},
+                                  "fuel": {"unit": "gal"}, "fuel_strategy": {"unit": "gal"}},
+                            league={"fuel": {"unit": "gal"}}))
+    assert c.data["version"] == CONFIG_VERSION == 12
+    assert c.units() == {"speed": "kmh", "fuel": "gal"}  # greitis skirtingas - bendras lieka numatytas
+    w = c.data["profiles"]["race"]["widgets"]
+    assert (w["dash"]["unit"], w["dash__2"]["unit"], w["inputs"]["unit"]) == ("mph", "kmh", "kmh")
+    assert w["fuel"]["unit"] == w["fuel_strategy"]["unit"] == "gal"
+    assert w["team_fuel"]["unit"] == "gal"  # naujas valdiklis ima bendrą
+    assert c.data["profiles"]["league"]["widgets"]["team_fuel"]["unit"] == "gal"
+    c.save()
+    again = Config(c.path)
+    assert again.data == c.data
+    c.set_unit("speed", "mph")
+    assert w["dash__2"]["unit"] == w["inputs"]["unit"] == "mph"
+    w["inputs"]["unit"] = "kmh"  # savas
+    c.set_unit("fuel", "l")
+    assert w["inputs"]["unit"] == "kmh" and w["fuel"]["unit"] == "l"
+    c.reset_widget("inputs")
+    assert c.widget("inputs")["unit"] == "mph"
+
+
+@pytest.mark.parametrize("units", [None, 5, [], {"speed": "x", "fuel": None, "other": 1}])
+def test_damaged_units_do_not_reset_settings(tmp_path, units):
+    old = dict(_old(race={"dash": {"unit": ["?"], "x": 77}}), units=units)
+    for version in (11, 12):
+        c = _cfg(tmp_path, dict(old, version=version))
+        assert c.units() == {"speed": "kmh", "fuel": "l"} and c.widget("dash")["x"] == 77
+
+
+def test_update_keeps_every_changed_setting(tmp_path):
+    """Kiekvienas pakeistas laukas po atnaujinimo toks pat."""
+    import copy
+    from lth_overlays.registry import WIDGETS, defaults_for, fields_for
+    race = {}
+    for sp in WIDGETS:
+        w = defaults_for(sp)
+        for f in fields_for(sp):
+            if f.kind == "bool":
+                w[f.key] = not f.default
+            elif f.kind == "choice":
+                w[f.key] = list(f.options)[-1]
+            elif f.kind in ("int", "float", "percent"):
+                w[f.key] = f.max
+            elif f.kind == "columns":
+                w["columns"], w["order"] = {k: not v[1] for k, v in f.spec.items()}, list(f.spec)[::-1]
+            elif f.kind in ("checks", "items"):
+                w[f.key] = {k: not v[1] for k, v in f.spec.items()}
+        race[sp.name] = w
+    want = copy.deepcopy(race)
+    assert _cfg(tmp_path, _old(race=race)).data["profiles"]["race"]["widgets"] == {**want, "dash__2": _any()}
+
+
+class _any:
+    def __eq__(self, other):
+        return True
+
+
+def test_widget_settings_basic_and_advanced(oapp, qapp):
+    """Forma: visi laukai pasiekiami, reti - „Advanced“, pakeisti ten matomi iš karto."""
+    from lth_overlays.registry import WIDGETS, fields_for
+    from lth_overlays.control.forms import WidgetForm
+    basic = 0
+    for sp in WIDGETS:
+        form = WidgetForm(oapp, sp.name)
+        keys = {f.key for f in fields_for(sp) if f.kind not in ("text", "image")}
+        first = set(form._controls)
+        assert {"scale", "opacity", "sessions"} <= first and (sp.name != "standings" or "columns" in first)
+        basic += len(first)
+        form.show_advanced()
+        assert set(form._controls) == keys - {"visible"}  # „Show“ - puslapio antraštėje
+        form.deleteLater()
+    assert basic < 330
+
+    form = WidgetForm(oapp, "standings")
+    cfg = oapp.config.widget("standings")
+    assert form.advanced is None and form.adv_note.text() == ""
+    form.show_advanced()
+    rows = {f.key: r for r, f in form._when}
+    assert rows["outline_width"].isHidden() and rows["top_n"].isHidden()
+    form._controls["outline_mode"].changed.emit("custom")
+    form._controls["filter"].changed.emit("around")
+    assert not rows["outline_width"].isHidden() and rows["top_n"].isHidden() and not rows["around_n"].isHidden()
+    assert cfg["outline_mode"] == "custom" and form.adv_note.text() == "1 changed"
+    form.show_advanced(False)
+    assert form.advanced.isHidden()
+    form.deleteLater()
+
+
+def test_units_in_general_change_every_widget(oapp, qapp):
+    oapp.open_control_center()
+    cc = oapp.control
+    cc.open_widget("dash")
+    cc.go("general")
+    oapp.config.widget("fuel")["unit"] = "gal"
+    cc._pages["general"].units["speed"].changed.emit("mph")
+    assert oapp.config.widget("dash")["unit"] == oapp.config.widget("inputs")["unit"] == "mph"
+    assert oapp.config.widget("fuel")["unit"] == "gal" and oapp.config.units() == {"speed": "mph", "fuel": "l"}
+    cc.open_widget("dash")
+    form = cc._widget_pages["dash"].form
+    form.show_advanced()
+    assert form.adv_note.text() == "" and form._controls["unit"].value == "mph"
+    from lth_overlays.share import import_layout
+    key = import_layout(oapp, {"lth_layout": 1, "widgets": {"dash": {"visible": True}}})
+    assert oapp.config.data["profiles"][key]["widgets"]["dash"]["unit"] == "mph"  # svetimas išdėstymas - mano vienetai

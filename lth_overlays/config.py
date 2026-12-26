@@ -17,10 +17,9 @@ from .log import log_exc, notice
 APP_DIR_NAME = "LTH Overlays"
 
 # Valdiklių aprašai ir numatyti nustatymai - registry.py (vienas tiesos šaltinis)
-from .registry import (DEFAULT_WIDGETS, ENGINEER_TYPES, RELATIVE_COLUMNS,  # noqa: E402,F401
-                       STANDINGS_COLUMNS, WEATHER_FIELDS)
+from .registry import DEFAULT_UNITS, DEFAULT_WIDGETS, UNITS, unit_fields  # noqa: E402
 
-CONFIG_VERSION = 11
+CONFIG_VERSION = 12
 
 DEFAULT_CONFIG = {
     "version": CONFIG_VERSION,
@@ -34,6 +33,7 @@ DEFAULT_CONFIG = {
     "profile": "race",
     "series_themes": {},
     "outline": {"width": 1.0, "color": "accent", "opacity": 0.5},  # kontūras visiems valdikliams
+    "units": dict(DEFAULT_UNITS),  # matavimo vienetai visiems valdikliams (registry.UNITS)
     "friends": {},  # {"123456": {"name": "J. Smith", "color": "#ecbe58"}} - paryškinti Standings / Relative  # {"league:12345": "lth", "series:228": "minimal"}
     "custom_colors": {},  # vartotojo spalvų perrašymai temai: {"accent": "#e2b13c", ...}
     "class_colors": {},  # klasės spalvos perrašymas: {"GT3": "#ff5888"}
@@ -139,12 +139,46 @@ def _upgrade(text: bytes) -> dict:
         if changed:
             notice("opacity", "Overlay backgrounds are darker now, so text is easier to read. "
                               "To change it: Widgets > Look > Background opacity.")
+    _upgrade_units(raw, ver)
     # v5: nauji valdikliai ir laukai ateina iš numatytų reikšmių (_merge)
     raw["version"] = CONFIG_VERSION
     data = _merge(DEFAULT_CONFIG, raw)
     if not all(isinstance(p, dict) for p in data["profiles"].values()):
         raise ValueError("bad profiles")
     return data
+
+
+def _upgrade_units(raw: dict, ver: int):
+    """v12 (v0.10): bendri matavimo vienetai. Valdikliai rodo tą patį kaip iki tol: jei visi rodė vienodai, tai ir yra
+    bendras vienetas, kitaip bendras lieka numatytas, o valdikliai - su savais. Nauji valdikliai ima bendrą."""
+    units = raw.get("units")
+    units = raw["units"] = {k: v for k, v in units.items() if k in UNITS and v in UNITS[k][1]} \
+        if isinstance(units, dict) else {}
+    widgets = [ws for p in (raw.get("profiles") or {}).values() for ws in [(p or {}).get("widgets")]
+               if ws is not None]
+    if ver < 12:
+        seen = {}
+        for ws in widgets:
+            for name, wc in ws.items():
+                for key, kind in unit_fields(name) if isinstance(wc, dict) else ():
+                    seen.setdefault(kind, set()).add(str(wc.setdefault(key, DEFAULT_UNITS[kind])))
+        for kind, vals in seen.items():
+            v = vals.pop() if len(vals) == 1 else None
+            if v in UNITS[kind][1]:
+                units[kind] = v
+    for kind, v in DEFAULT_UNITS.items():
+        units.setdefault(kind, v)
+    for ws in widgets:
+        _fill_units(ws, units)
+
+
+def _fill_units(widgets: dict, units: dict):
+    """Valdikliams, kurie dar neturi vieneto, - bendras."""
+    for name in DEFAULT_WIDGETS:
+        for key, kind in unit_fields(name):
+            wc = widgets.setdefault(name, {})
+            if isinstance(wc, dict):
+                wc.setdefault(key, units[kind])
 
 
 def _register(data: dict):
@@ -288,12 +322,36 @@ class Config:
     def widget(self, name: str) -> dict:
         widgets = self.data["profiles"][self.profile_key]["widgets"]
         if name not in widgets:  # naujas valdiklis profilyje, kuris jo dar neturėjo
-            widgets[name] = copy.deepcopy(DEFAULT_WIDGETS[name])
+            widgets[name] = self.new_widget(name)
         return widgets[name]
+
+    # ---- bendri matavimo vienetai ----
+    def new_widget(self, name: str) -> dict:
+        """Numatyti valdiklio nustatymai su bendrais vienetais."""
+        w = copy.deepcopy(DEFAULT_WIDGETS[name])
+        for key, kind in unit_fields(name):
+            w[key] = self.units()[kind]
+        return w
+
+    def new_widgets(self) -> dict:
+        return {name: self.new_widget(name) for name in DEFAULT_WIDGETS}
+
+    def units(self) -> dict:
+        return {**DEFAULT_UNITS, **(self.data.get("units") or {})}
+
+    def set_unit(self, kind: str, value: str):
+        """Keičia visus valdiklius, kurie rodė bendru vienetu; atskirai pasirinkti lieka."""
+        old = self.units()[kind]
+        for prof in self.data["profiles"].values():
+            for name, w in prof["widgets"].items():
+                for key, k in unit_fields(name):
+                    if k == kind and w.get(key, DEFAULT_UNITS[k]) == old:
+                        w[key] = value
+        self.data["units"] = {**self.units(), kind: value}
 
     def add_profile(self, key: str, name: str, copy_from: str | None = None):
         src = self.data["profiles"].get(copy_from or self.profile_key)
-        widgets = copy.deepcopy(src["widgets"]) if src else copy.deepcopy(DEFAULT_WIDGETS)
+        widgets = copy.deepcopy(src["widgets"]) if src else self.new_widgets()
         self.data["profiles"][key] = {"name": name, "widgets": widgets}
 
     def delete_profile(self, key: str):
@@ -304,7 +362,7 @@ class Config:
             self.data["profile"] = "race"
 
     def reset_widget(self, name: str):
-        self.data["profiles"][self.profile_key]["widgets"][name] = copy.deepcopy(DEFAULT_WIDGETS[name])
+        self.data["profiles"][self.profile_key]["widgets"][name] = self.new_widget(name)
 
     def friends(self) -> dict:
         """Draugų / žymų spalvos: {iRacing ID: "#rrggbb"}."""
