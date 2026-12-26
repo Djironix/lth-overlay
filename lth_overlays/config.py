@@ -43,6 +43,9 @@ DEFAULT_CONFIG = {
     "fps_cap": 0,  # Eco: visų „smooth“ valdiklių fps riba (0 = be ribos)
     "telemetry": {"record": True, "hz": 30, "auto_save_best": True, "save_sessions": True},  # savo ratų telemetrija
     "obs": {"enabled": False, "port": 8399, "fps": 30},  # OBS Browser Source serveris (tik 127.0.0.1)
+    # telefonas / planšetė (phone.py): key - slaptas kodas iš QR, port 0 - parenkamas pirmą kartą įjungus
+    "phone": {"enabled": False, "port": 0, "fps": 15, "widgets": ["relative", "standings", "fuel"], "key": "",
+              "adapter": ""},
     "snap": True,  # prilipimas prie tinklelio ir kitų valdiklių
     "profiles": {
         "race": {"name": "Race", "widgets": copy.deepcopy(DEFAULT_WIDGETS)},

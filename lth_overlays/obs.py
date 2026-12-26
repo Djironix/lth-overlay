@@ -683,6 +683,8 @@ class _Server(ThreadingHTTPServer):
 class ObsServer(QObject):
     """HTTP gija + UI laikmatis, piešiantis prašomus valdiklius."""
 
+    zoom_max = ZOOM_MAX  # telefonui (phone.py) - savas
+
     def __init__(self, ctx):
         super().__init__()
         self.ctx = ctx
@@ -824,7 +826,7 @@ class ObsServer(QObject):
             if not self._room_for(key, now):
                 return 0, None, 1.0
             self._wanted[key] = now
-            if 1.0 <= z <= ZOOM_MAX:
+            if 1.0 <= z <= self.zoom_max:
                 self._zoom.setdefault(key, {})[round(z * 4) / 4] = now
             return self._frames.get(key, (0, None, 1.0))
 
@@ -985,12 +987,15 @@ class ObsServer(QObject):
         img.fill(Qt.GlobalColor.transparent)
         w.obs_dpr = zoom
         w.render(img, QPoint(), QRegion(), QWidget.RenderFlag.DrawChildren)
+        self._store(fkey, self._encode(img), zoom)
+
+    def _encode(self, img: QImage):
         ba = QByteArray()
         buf = QBuffer(ba)
         buf.open(QIODevice.OpenModeFlag.WriteOnly)
         img.save(buf, "PNG", 85)  # greitesnis suspaudimas (dydis lokaliai nesvarbus)
         buf.close()
-        self._store(fkey, bytes(ba.data()), zoom)
+        return bytes(ba.data())
 
     def _store(self, key, png, zoom=1.0):
         with self._lock:
