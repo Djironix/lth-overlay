@@ -121,8 +121,7 @@ class RainMasterWidget(PanelWidget):
             from lth_timing.rain_tips import RainCall, CALLS
             t, k, d = CALLS["wet_tyres"]
             call = RainCall("wet_tyres", t, k, d, True)
-        tyres = "WET" if p is not None and p.tyre_compound == 1 else "DRY" if p is not None and p.tyre_compound == 0 \
-            else ""
+        tyres = {True: "WET", False: "DRY"}.get(p.tyre_wet if p is not None else None, "")
         trend = w.trend if w is not None and w.valid else "stable"
         if w is not None and w.valid and not (self.editing and w.wetness < rain_tips.LIGHT):
             wtext = w.wetness_text

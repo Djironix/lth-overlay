@@ -310,17 +310,6 @@ class SimRace:
         k = min(1.0, self.t / 900.0)
         return {"wet": 1 + int(k * 4), "precip": 0.6 * k, "track": 31.0 - 6 * k}
 
-    # ---- tikrieji gap'ai testams ----
-    def true_time_at(self, c, prog):
-        p = np.array([x[c] for x in self.traj_p])
-        t = np.array(self.traj_t)
-        return float(np.interp(prog, p, t))
-
-    def true_gap(self, ahead, behind, t_idx=-1):
-        """Kada behind buvo dabartinėje vietoje minus kada ahead ten buvo."""
-        p_b = self.traj_p[t_idx][behind]
-        return self.traj_t[t_idx] - self.true_time_at(ahead, p_b)
-
 
 def _track_geometry(track_m: float):
     """Uždara trasa su 3 lėtais posūkiais; grąžina (pct, x, y, yaw, kreivumas) lenteles."""

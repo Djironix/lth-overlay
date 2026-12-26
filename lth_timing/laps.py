@@ -48,6 +48,11 @@ class SectorTracker:
         self.lap_done_t = -1e9
         self.t = 0.0
 
+    def pause(self):
+        """Trūko duomenų: einamas sektorius negalioja, geriausi laikai lieka."""
+        self.prev = None
+        self.sec_start = None
+
     def _sector_of(self, pct: float) -> int:
         k = 0
         for i, b in enumerate(self.bounds):
@@ -176,13 +181,16 @@ def project_irating(cars) -> dict:
 
 
 # ---------------------------------------------------------------- likę ratai lenktynėse
+UNLIMITED_S = 600000.0  # SessionTimeRemain be laiko ribos = 604800 (savaitė)
+
+
 def laps_left_timed(time_remain: float, my_pct: float, my_lap: float,
                     leader_pct: float | None = None, leader_lap: float | None = None) -> float | None:
     """Kiek ratų (su dalimi) dar nuvažiuosiu laiko lenktynėse.
 
     Lenktynės baigiasi, kai bendras lyderis kerta liniją pasibaigus laikui; aš baigiu, kai po to
     pirmą kartą kertu liniją. Kai lyderio duomenų nėra (arba lyderis - aš), skaičiuojama mano tempu."""
-    if not (my_lap and my_lap > 0) or time_remain is None or time_remain > 1e6:
+    if not (my_lap and my_lap > 0) or time_remain is None or not time_remain < UNLIMITED_S:
         return None
     t = max(0.0, float(time_remain))
     p = float(my_pct) % 1.0

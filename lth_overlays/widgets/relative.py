@@ -29,7 +29,7 @@ class RelativeWidget(TableWidget):
         cols = ordered_columns(c, RELATIVE_COLUMNS)
         self.WIDTHS = dict(type(self).WIDTHS, license=3.6 if c.get("license_style") == "full" else 2.0,
                            laps=self.laps_width(), brand=2.9 if c.get("brand_style", "logo") == "logo" else 2.3,
-                           status=self.pit_width() if c.get("pit_style", "stop") != "badge" else 2.4)
+                           status=self.pit_width())
         self._cols = self._all_cols = ["classbar"] + cols
         rel = snap.relative
         me_i = next((i for i, r in enumerate(rel) if r.is_me), None)
@@ -87,8 +87,7 @@ class RelativeWidget(TableWidget):
             elif k == "carname":
                 cells.append(self.carname_cell(k, r))
             elif k == "status":
-                cells.append(self.pit_cell(k, r, race) if self.cfg.get("pit_style", "stop") != "badge"
-                             else self.status_cell(k, r, race))
+                cells.append(self.pit_cell(k, r, race))
             elif k == "irating":
                 cells.append(self.irating_cell(k, r))
             elif k == "irchange":
@@ -127,7 +126,7 @@ class RelativeWidget(TableWidget):
                     if (r.interval is not None or r.interval_laps) else ""
                 cells.append(Cell(k, t, fg="dim", align=RIGHT, font="small"))
             elif k == "tire":
-                cells.append(Cell(k, "W" if r.tire == 1 else "", fg="blue", align=CENTER, font="tiny"))
+                cells.append(Cell(k, "W" if r.tire_wet else "", fg="blue", align=CENTER, font="tiny"))
             elif k == "pitstops":
                 cells.append(Cell(k, str(r.pit_stops) if r.pit_stops else "", fg="dim", align=CENTER, font="small"))
             elif k == "lapsdone":

@@ -16,6 +16,9 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .frame import MAX_CARS, STATE_RACING
+from .laps import UNLIMITED_S, clean_fuel_avg, laps_left_timed
+
 INPUT_SECONDS = 6.0
 G = 9.80665
 
@@ -38,6 +41,7 @@ FLAG_BITS = (
 # Vairuotojo (ne sesijos) vėliavos: skaitomos iš CarIdxSessionFlags[aš]
 DRIVER_FLAG_MASK = 0x00000020 | 0x00010000 | 0x00020000 | 0x00080000 | 0x00100000  # blue, black, DQ, furled, repair
 FLAG_BLUE = 0x00000020
+CAUTION_MASK = 0x00004000 | 0x00008000
 BLUE_GRACE_S = 10.0  # po žalios vėliavos mėlyna dar nerodoma (rolling startas)
 
 PENALTY_BITS = (0x00010000, 0x00020000, 0x00080000, 0x00100000)  # black, DQ, furled, repair
@@ -90,7 +94,7 @@ class PlayerState:
     fuel_per_lap: float | None = None
     fuel_last_lap: float | None = None
     fuel_laps_left: float | None = None
-    race_laps_left: float | None = None
+    race_laps_left: float | None = None  # su dalimi; 0 = jau finišavau
     fuel_to_finish: float | None = None
     # ratai
     lap_no: int = 0
@@ -159,7 +163,8 @@ class PlayerState:
     pace_mode: int = -1
     pace_row: int = -1
     pace_line: int = -1
-    tyre_compound: int = -1  # iRacing CarIdxTireCompound: 0 = sausos, 1 = lietaus (-1 = nežinoma)
+    tyre_compound: int = -1  # iRacing CarIdxTireCompound (-1 = nežinoma); kas tai per padangos - tyre_wet
+    tyre_wet: bool | None = None  # ar uždėtos lietaus padangos (None = nežinoma)
     brake_bias: float | None = None  # dcBrakeBias (jei mašina turi)
 
 
@@ -211,7 +216,7 @@ class PlayerTracker:
         self.inputs_enabled = False
         self.fuel_max_l = 0.0  # iš sesijos aprašo - nauja sesija (praktika -> lenktynės) jo nekeičia
         self.car_flags = None  # CarIdxSessionFlags su išvalytomis baudų vėliavomis (PenaltyFilter)
-        self._penalty = PenaltyFilter(64)
+        self._penalty = PenaltyFilter(MAX_CARS)
         self.reset()
 
     def reset(self):
@@ -241,6 +246,7 @@ class PlayerTracker:
         self._g = deque(maxlen=20)
         self._last_t = None
         self._prev_fuel = None
+        self._pit_fuel_low = None  # mažiausias kuras šio rato boksuose (nuo jo matuojam, ar pilta)
         self.car_flags = None
         self._penalty.reset()
 
@@ -309,6 +315,14 @@ class PlayerTracker:
                 self._lap_had_pit = True
             if fuel is not None and self._prev_fuel is not None and fuel > self._prev_fuel + 0.3:
                 self._lap_refuel = True
+            # boksuose pilama po truputį (2,5 l/s = 0,13 l per kadrą), todėl žiūrim visą prieaugį
+            if not on_pit or fuel is None:
+                self._pit_fuel_low = None
+            else:
+                low = self._pit_fuel_low
+                self._pit_fuel_low = fuel if low is None else min(low, fuel)
+                if fuel > self._pit_fuel_low + 0.1:
+                    self._lap_refuel = True
             if self._lap_completed is None:
                 self._lap_completed = lc
                 self._lap_fuel_start = fuel
@@ -316,7 +330,7 @@ class PlayerTracker:
                 used = None
                 if fuel is not None and self._lap_fuel_start is not None and not self._lap_refuel:
                     used = float(self._lap_fuel_start) - float(fuel)
-                    if used <= 0.01:
+                    if used <= 0.01 or lc != self._lap_completed + 1:  # keli ratai iš karto (trūko duomenų)
                         used = None
                 clean = not self._lap_had_pit and lc == self._lap_completed + 1
                 if used is not None and clean and on_track:
@@ -326,6 +340,7 @@ class PlayerTracker:
                 self._lap_fuel_start = fuel
                 self._lap_had_pit = on_pit
                 self._lap_refuel = False
+                self._pit_fuel_low = fuel if on_pit else None
             elif lc < self._lap_completed:  # nauja sesija / reset
                 self._lap_completed = lc
                 self._lap_fuel_start = fuel
@@ -364,7 +379,8 @@ class PlayerTracker:
 
     def _flag_bits(self, f, t: float) -> int:
         """Sesijos vėliavos iš SessionFlags, vairuotojo - iš CarIdxSessionFlags[aš].
-        Mėlyna nerodoma prieš lenktynes, per parade / pace laps ir pirmas BLUE_GRACE_S po žalios."""
+        Mėlyna nerodoma prieš lenktynes, per parade / pace laps, geltoną su pace car ir pirmas BLUE_GRACE_S po
+        žalios. PaceMode vien nepakanka: iRacing jį dažnai palieka 1 („double file start“) visoms lenktynėms."""
         session = int(f.get("SessionFlags", 0) or 0)
         bits = session & ~DRIVER_FLAG_MASK
         pl = f.PlayerCarIdx
@@ -375,8 +391,8 @@ class PlayerTracker:
             bits |= session & DRIVER_FLAG_MASK
         state = int(f.get("SessionState", 0) or 0)
         pace = f.PaceMode
-        pacing = pace is not None and 0 <= int(pace) <= 3
-        if state >= 4 and not pacing:  # STATE_RACING
+        pacing = pace is not None and 0 <= int(pace) <= 3 and bool(session & CAUTION_MASK)
+        if state >= STATE_RACING and not pacing:
             if self._racing_since is None:
                 self._racing_since = t
         else:
@@ -395,7 +411,6 @@ class PlayerTracker:
         s.fuel_max_l = self.fuel_max_l
         hist = list(self._fuel_hist)
         if hist:
-            from .laps import clean_fuel_avg
             s.fuel_per_lap = clean_fuel_avg(hist) or sum(hist) / len(hist)
             s.fuel_last_lap = hist[-1]
             if s.fuel_per_lap > 0 and math.isfinite(s.fuel_l):
@@ -423,11 +438,10 @@ class PlayerTracker:
         s.pace_lap = recent[len(recent) // 2] if recent else (s.last_lap if s.last_lap > 0 else None)
         avg_lap = s.pace_lap
         if race:
-            if 0 <= laps_remain < 30000:
-                s.race_laps_left = max(0.0, laps_remain - s.lap_pct)
-            elif avg_lap and 0 <= time_remain < 1e6:
-                from .laps import laps_left_timed
-                s.race_laps_left = laps_left_timed(time_remain, s.lap_pct, avg_lap)
+            by_laps = max(0.0, laps_remain - s.lap_pct) if 0 <= laps_remain < 30000 else None
+            by_time = laps_left_timed(time_remain, s.lap_pct, avg_lap) if 0 <= time_remain < UNLIMITED_S else None
+            # lenktynės gali turėti abi ribas - baigiasi ta, kuri pirmesnė
+            s.race_laps_left = min((x for x in (by_laps, by_time) if x is not None), default=None)
             if s.race_laps_left is not None and s.fuel_per_lap:
                 s.fuel_to_finish = s.race_laps_left * s.fuel_per_lap
         # delta
@@ -520,6 +534,7 @@ def pl_ok(f, arr) -> bool:
 
 def _f(v, default=math.nan) -> float:
     try:
-        return float(v)
+        v = float(v)
     except (TypeError, ValueError):
         return default
+    return v if math.isfinite(v) else default

@@ -18,6 +18,14 @@ interpoliuojame tarp jų, todėl sustingimas neiškraipo laikų. Kol mašina
 „pasenusi“, gap'as skaičiuojamas paskutinėje patikimoje vietoje ir
 pažymimas stale=True (overlay'uje „~“).
 
+Sustojimai (Relative)
+---------------------
+Priekyje esančios mašinos sugaištas laikas (boksai, avarija) nėra atstumas iki jos:
+po 30 s sustojimo 2,5 s už manęs esanti mašina yra 2,5, o ne 32,5 s. Kiekvienam
+trasos ruožui žinom įprastą viso lauko laiką; tai, kas gerokai viršija jį, kaupiama
+kaip „sugaišta“ (lost, hist_l) ir iš Relative gap'o atimama. Įprastame važiavime
+sugaišta lygiai 0, todėl gap'ai nesikeičia. Standings - tikri lenktynių gap'ai su sustojimais.
+
 Efektyvumas
 -----------
 Visi masyvai paruošti iš anksto (64 mašinos), kadro apdorojimas yra
@@ -31,9 +39,9 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .frame import (MAX_CARS, STATE_CHECKERED, STATE_RACING, SURF_NOT_IN_WORLD,
+from .frame import (MAX_CARS, STATE_CHECKERED, STATE_INVALID, STATE_RACING, SURF_NOT_IN_WORLD,
                     SURF_OFF_TRACK, Frame)
-from .laps import SectorTracker, laps_left_timed, project_irating
+from .laps import UNLIMITED_S, SectorTracker, laps_left_timed, project_irating
 from .telemetry import LapRecorder
 from .player import BLUE_GRACE_S, FLAG_BLUE, PlayerTracker
 from .sessioninfo import SessionModel
@@ -46,6 +54,12 @@ from .weather import WeatherTracker
 POINT_SPACING_M = 50.0
 HISTORY_LAPS = 4
 STALE_AFTER_S = 0.25
+# Sugaištas laikas ruože (dt), kai įprastas laikas r: iki SLOW_FROM×r - nieko, nuo ~2,4×r - viskas virš r, tarp jų - tolygiai
+SLOW_FROM = 1.8
+SLOW_RAMP = 7 / 3
+MAX_SPEED_MS = 90.0  # greičiau niekas nevažiuoja: mažiausias įmanomas gap'as šiam atstumui
+STOPPED_S = 1.5  # tiek nejudanti mašina trasoje laikoma sustojusia
+FLAG_LAG_S = 2.0  # lyderis liniją galėjo kirsti tiek anksčiau, nei pamatėm finišo vėliavą
 OFF_MIN_S = 0.8  # tiek ilgai už trasos, kad lentelėse rodytume OFF
 MAX_EXTRAPOLATE_S = 3.0
 # Packet loss / lag: iRacing pozicija sustingsta, po to šoka pirmyn arba atgal („rubber band“). Rodoma pozicija
@@ -92,7 +106,9 @@ class CarRow:
     status: str = "track"  # track, pit, off, garage, out
     stale: bool = False
     approx: bool = False  # gap'as apytikslis (dar nėra istorijos)
-    tire: int = 0
+    tire: int = 0  # CarIdxTireCompound
+    tire_wet: bool | None = None  # lietaus padangos (None = nežinoma)
+    stopped: bool = False  # stovi trasoje (ne boksuose), kai vyksta lenktynės
     pos_change_start: int = 0
     pos_change_lap: int = 0
     is_me: bool = False
@@ -165,6 +181,10 @@ class Snapshot:
     car_key: str = ""
     my_sectors: object = None  # laps.SectorState
     ir_change: dict = field(default_factory=dict)  # idx -> prognozuojamas iRating pokytis (lenktynėse)
+    # mano mašinos perjungimo sūkiai (0 = nežinoma): lemputė, mirksėjimas, raudona riba
+    shift_rpm: float = 0.0
+    blink_rpm: float = 0.0
+    redline_rpm: float = 0.0
     car_pct: object = None  # np.ndarray: kiekvienos mašinos rato dalis šiame kadre (trasos žemėlapiui)
 
 
@@ -188,6 +208,7 @@ class TimingEngine:
         self._init_track(4000.0)
         self._session_num = None
         self._last_t = None
+        self._last_replay = False
         self.frame: Frame | None = None
         self.stats = {"frames": 0, "crossings": 0, "resets": 0}
 
@@ -198,25 +219,64 @@ class TimingEngine:
         self.track_m = max(length_m, 500.0)
         self.P = int(min(400, max(40, round(self.track_m / self.spacing))))
         self.R = self.P * self.history_laps
+        self.ref_dt = [0.0] * self.P  # įprastas viso lauko laikas ruože iki timing taško (0 = dar nežinomas)
+        self.ref_n = [0] * self.P
+        self._ref_none = self.track_m / self.P / 20.0  # kol nežinomas: laikom, kad įprastai važiuojama 20 m/s
         self._reset_cars()
 
-    def _reset_cars(self):
+    def _reset_history(self):
+        """Tik pozicijos ir gap'ų istorija; skaitikliai (sustojimai, ratai, kuras) lieka."""
         n = MAX_CARS
         self.hist_t = np.full((n, self.R), np.nan)
         self.hist_n = np.full((n, self.R), -1, dtype=np.int64)
+        self.hist_l = np.zeros((n, self.R))  # kiek mašina iki to taško buvo sugaišusi (žr. „Sustojimai“)
+        self.lost = [0.0] * n
+        self.loss_n = [-1] * n  # paskutinis taškas, iki kurio mašina kažkiek sugaišo
+        self.cross_n = [-1] * n  # paskutinis kirstas taškas ir jo laikas
+        self.cross_t = [0.0] * n
         self.last_pct = np.full(n, -1.0)
-        self.lap_ctr = np.zeros(n, dtype=np.int64)
         self.known = np.zeros(n, dtype=bool)
         self.obs_prog = np.full(n, np.nan)  # paskutinis tikras pokytis
         self.obs_t = np.full(n, np.nan)
         self.speed = np.zeros(n)  # ratai per sekundę (EMA)
+        self.v_last = np.zeros(n)  # paskutinio žingsnio greitis: sustojo stabdydama ar dingo duomenys važiuojant
         self.ofs = np.zeros(n)  # rodomos pozicijos išlyginimas (ratais), nyksta per SMOOTH_TAU_S
         self.ofs_t = np.zeros(n)
         self.in_world = np.zeros(n, dtype=bool)
-        self.on_pit = np.zeros(n, dtype=bool)
         self.surface = np.full(n, SURF_NOT_IN_WORLD, dtype=np.int64)
         # „OFF“ tik kai iRacing laiko mašiną už trasos ilgiau nei OFF_MIN_S (bordiūras / trumpas pervažiavimas - ne)
         self.off_since = np.full(n, np.nan)
+        self._rel_hist = {}  # idx -> (pusė, {mano taškas: |gap|}, delta talpykla)
+        self._lap_delta = {}  # idx -> (mano ratas, pusė, delta, tikslus) - delta kartą per ratą
+        self._shown = {}  # (idx, ref) -> (value, t, was_stale, blend)
+        self._rows_cache = None
+        self._derived = None
+        self._prev_proc_t = None
+
+    def _resume(self):
+        """Tos pačios sesijos duomenys grįžo po trūkio (kompiuteris užstrigo, programa buvo sustabdyta)."""
+        self._reset_history()
+        self._resumed = True
+        self._pre_green = self._saw_racing = False
+        self.recorder.reset()
+        self.my_sectors.pause()
+
+    def _reset_cars(self):
+        n = MAX_CARS
+        self._reset_history()
+        self._resumed = False
+        self.lap_ctr = np.zeros(n, dtype=np.int64)
+        self.seen = np.zeros(n, dtype=bool)  # bent kartą matyta šioje sesijoje
+        self.on_pit = np.zeros(n, dtype=bool)
+        # Finišas: kiekviena mašina baigia, kai po vėliavos pirmą kartą kerta liniją
+        self._pre_green = False  # matėm sesiją dar prieš žalią (starto tvarką žinom patys)
+        self._saw_racing = False  # matėm lenktynes be trūkio iki finišo (finišo gap'ai tikslūs)
+        self._flagged = False
+        self._expire_lap = None  # laikui pasibaigus: lyderio ratas, po kurio finišas
+        self.fin_lap = np.full(n, -1, dtype=np.int64)  # ties kokiu progresu mašina baigia (-1 = nevažiavo)
+        self.fin_t = np.full(n, np.nan)
+        self.fin_done = np.zeros(n, dtype=bool)
+        self._fin_gap = {}  # (idx, "L" / "A", kitas idx) -> paskutinis žinomas finišo gap'as
         self.pit_stops = np.zeros(n, dtype=np.int64)
         self.pit_exit_lap = np.full(n, -1, dtype=np.int64)
         # iRacing nuresetina CarIdxBestLapTime / LastLapTime / LapCompleted, kai mašina grįžta į garažą
@@ -229,18 +289,12 @@ class TimingEngine:
         self.start_class_pos = {}
         self.lap_pos = {}  # idx -> (lap, pos) paskutinio rato pradžioje
         self.pos_change_lap = {}
-        self._rel_hist = {}  # idx -> (pusė, {mano taškas: |gap|}, delta talpykla)
-        self._lap_delta = {}  # idx -> (mano ratas, pusė, delta, tikslus) - delta kartą per ratą
-        self._shown = {}  # (idx, ref) -> (value, t, was_stale, blend)
         self._race_started = False
-        self._rows_cache = None
-        self._derived = None
         self.pit_in = {}  # idx -> (progresas, laikas) įvažiuojant į boksus
         self.pit_lap = {}  # idx -> ratas, kurio metu įvažiavo į boksus
         self.last_stop = {}  # idx -> (ratas, laikas boksų kelyje s, stovėjo s) - paskutinis sustojimas
         self.pit_stationary = np.zeros(n)  # kiek s stovėjo boksuose šio sustojimo metu
         self.pit_losses = []  # (klasė, viso nuostolis, boksų tako nuostolis)
-        self._prev_proc_t = None
         if hasattr(self, "player"):
             self.player.reset()
         if hasattr(self, "my_sectors"):
@@ -255,6 +309,7 @@ class TimingEngine:
         old_len = old.track_length_m if old else None
         if old is not None and (old.track_key, old.subsession_id) != (model.track_key, model.subsession_id):
             self.weather = WeatherTracker()  # kita trasa / serveris: senas oras nebeturi tendencijos
+            self._session_num = None  # ir skaitikliai - iš naujo (update)
         self.session = model
         if model.track_length_m and model.track_length_m != old_len:
             self._init_track(model.track_length_m)
@@ -287,13 +342,20 @@ class TimingEngine:
         self.recorder.sample(f, bool(f.IsOnTrack) and not bool(f.IsReplayPlaying) and pl is not None and pl >= 0)
         t = float(f.SessionTime)
         num = f.SessionNum
-        # Nauja sesija arba šuolis laike (replay) -> pradedam iš naujo
-        if num != self._session_num or (self._last_t is not None and (t < self._last_t - 0.5 or t > self._last_t + 5.0)):
+        # Nauja sesija arba šuolis laike (replay) -> pradedam iš naujo; trūkis važiuojant -> tik gap'ų istorija
+        last_t, replay = self._last_t, bool(f.IsReplayPlaying)
+        hole = last_t is not None and t > last_t + 5.0
+        if num != self._session_num or (last_t is not None and t < last_t - 0.5) or \
+                (hole and (replay or self._last_replay)):
             if self._session_num is not None:
                 self.stats["resets"] += 1
             self._session_num = num
             self._reset_cars()
             self._last_t = None
+        elif hole:
+            self._resume()
+            self._last_t = None
+        self._last_replay = replay
         if self._last_t is not None and t - self._last_t < self._min_dt:
             return
         self._last_t = t
@@ -306,6 +368,11 @@ class TimingEngine:
                                m.sectors if m and m.sectors else (0.0, 1 / 3, 2 / 3))
         dt_proc = t - self._prev_proc_t if self._prev_proc_t is not None else 0.0
         self._prev_proc_t = t
+        state = int(f.get("SessionState", 0) or 0)
+        if state == STATE_RACING:
+            self._saw_racing = True
+        elif STATE_INVALID < state < STATE_RACING:
+            self._pre_green = True
 
         pct = f.CarIdxLapDistPct.astype(np.float64)
         lap_started = f.CarIdxLap
@@ -321,6 +388,9 @@ class TimingEngine:
             exited = self.on_pit & ~on_pit
             for c in np.nonzero(exited)[0]:
                 self.pit_exit_lap[c] = self.lap_ctr[c]
+                if self._resumed:  # išvažiavo, kol nebuvo duomenų - trukmės nežinom
+                    self.pit_in.pop(int(c), None)
+                    continue
                 st = self.pit_in.get(int(c))
                 if st is not None and math.isfinite(st[1]):
                     lane_s = float(t - st[1])
@@ -328,7 +398,7 @@ class TimingEngine:
                         self.last_stop[int(c)] = (int(self.pit_lap.get(int(c), self.lap_ctr[c])), lane_s,
                                                   float(self.pit_stationary[c]))
                 self._pit_loss(int(c), t)
-            entered = ~self.on_pit & on_pit & self.known
+            entered = ~self.on_pit & on_pit & self.seen
             self.pit_stops[entered] += 1
             for c in np.nonzero(entered)[0]:
                 self.pit_in[int(c)] = (self.obs_prog[c], self.obs_t[c])
@@ -339,6 +409,7 @@ class TimingEngine:
                 stopped = self.on_pit & self.known & (t - self.obs_t > 0.5)
                 self.pit_stationary[stopped] += dt_proc
             self.on_pit[:] = on_pit
+        self._resumed = False
 
         valid = pct >= 0.0
         self.in_world[:] = valid
@@ -353,6 +424,7 @@ class TimingEngine:
             self.ofs[new] = 0.0
             self.last_pct[new] = pct[new]
             self.known[new] = True
+            self.seen[new] = True
 
         changed = valid & self.known & (pct != self.last_pct) & ~new
         if not changed.any():
@@ -388,49 +460,99 @@ class TimingEngine:
             v = dprog[good] / dt[good]
             a = np.clip(dt[good] / 0.5, 0.05, 1.0)
             self.speed[idx[good]] = self.speed[idx[good]] * (1 - a) + v * a
+            self.v_last[idx[good]] = v
         lag = (dprog < 0) & (-dprog * self.track_m < LAG_BACK_M)  # rubber band dėl lag'o: mašina vis dar važiuoja
         bad = ~ok & (np.abs(dprog) > 0.002) & ~lag
         if bad.any():  # teleportas / atgal: istorijos nepildom
             self.speed[idx[bad]] = 0.0
+            self.v_last[idx[bad]] = 0.0
         # Timing taškų kirtimai
-        P = self.P
+        P, R = self.P, self.R
         n0 = np.floor(p0 * P).astype(np.int64)
         n1 = np.floor(prog * P).astype(np.int64)
         crossed = ok & (n1 > n0)
-        for k in np.nonzero(crossed)[0]:
-            c = idx[k]
-            a_p, b_p, a_t = p0[k], prog[k], t0[k]
-            span_p, span_t = b_p - a_p, t - a_t
-            for j in range(n0[k] + 1, n1[k] + 1):
+        cross_n, cross_t, lost = self.cross_n, self.cross_t, self.lost
+        for k in np.nonzero(crossed)[0].tolist():
+            c, j0, j1 = int(idx[k]), int(n0[k]), int(n1[k])
+            a_p, a_t = float(p0[k]), float(t0[k])
+            span_p, span_t = float(prog[k]) - a_p, t - a_t
+            for j in range(j0 + 1, j1 + 1):
                 tj = a_t + (j / P - a_p) / span_p * span_t
-                s = j % self.R
+                if cross_n[c] == j - 1:
+                    dt_j, b = tj - cross_t[c], j % P
+                    slow = self._excess(dt_j, b)
+                    if slow > 0:
+                        lost[c] += slow
+                        self.loss_n[c] = j
+                    if not self.on_pit[c]:
+                        self._learn_ref(b, dt_j)
+                cross_n[c], cross_t[c] = j, tj
+                s = j % R
                 self.hist_t[c, s] = tj
                 self.hist_n[c, s] = j
-            self.stats["crossings"] += int(n1[k] - n0[k])
+                self.hist_l[c, s] = lost[c]
+            self.stats["crossings"] += j1 - j0
         self.obs_prog[idx] = prog
         self.obs_t[idx] = t
         self.last_pct[idx] = p_new
+
+    def _excess(self, dt: float, b: int) -> float:
+        """Kiek iš dt ruože iki taško b mašina sugaišo (stovėjo / šliaužė), palyginus su įprastu laiku."""
+        r = self.ref_dt[b] or self._ref_none
+        over = dt - SLOW_FROM * r
+        return min(over * SLOW_RAMP, dt - r) if over > 0 else 0.0
+
+    def _learn_ref(self, b: int, dt: float):
+        """Įprastas ruožo laikas - viso lauko slenkantis vidurkis; labai lėti pravažiavimai beveik neturi svorio,
+        bet kai lėtas visas laukas (pace car, liūtis), per ratą kitą prie jo prisitaikoma."""
+        r = self.ref_dt[b]
+        if dt <= 0:
+            return
+        if not r:
+            self.ref_dt[b], self.ref_n[b] = min(dt, 4 * self._ref_none), 1
+            return
+        n = self.ref_n[b] = self.ref_n[b] + 1
+        a = max(0.15, 1.0 / n) if dt <= SLOW_FROM * r else 0.05
+        self.ref_dt[b] = r + a * (min(dt, 3 * r) - r)
+
+    def _finish_update(self, t: float):
+        """Po finišo vėliavos: kas ir kada baigė lenktynes. Baigiama pirmą kartą po jos kertant liniją."""
+        if not self._flagged:
+            self._flagged = True
+            run = self.known & self.in_world & np.isfinite(self.obs_prog)
+            self.fin_lap[run] = np.floor(self.obs_prog[run]).astype(np.int64) + 1
+            moving = run & (t - self.obs_t < 5.0)
+            if moving.any():  # vėliavą gavęs lyderis liniją jau galėjo kirsti ką tik
+                c = int(np.argmax(np.where(moving, self.obs_prog, -np.inf)))
+                line = int(self.fin_lap[c]) - 1
+                if t - self.time_at(c, float(line)) < FLAG_LAG_S:
+                    self.fin_lap[c] = line
+        new = (self.fin_lap >= 0) & ~self.fin_done & (self.obs_prog >= self.fin_lap)
+        if new.any():
+            for c in np.nonzero(new)[0].tolist():
+                self.fin_done[c] = True
+                self.fin_t[c] = self.time_at(c, float(self.fin_lap[c]))
 
     # ------------------------------------------------------------------
     # Laiko paieška istorijoje
     # ------------------------------------------------------------------
     def time_at(self, c: int, prog: float) -> float:
         """Kada mašina c buvo progreso taške prog (absoliutus: ratai + dalis)."""
-        if not np.isfinite(prog):
+        if not math.isfinite(prog):
             return math.nan
         P = self.P
         x = prog * P
-        n0 = int(math.floor(x))
+        n0 = math.floor(x)
         s0 = n0 % self.R
         if self.hist_n[c, s0] != n0:
             return math.nan
-        t0 = self.hist_t[c, s0]
+        t0 = float(self.hist_t[c, s0])
         n1 = n0 + 1
         s1 = n1 % self.R
         if self.hist_n[c, s1] == n1:
-            return t0 + (x - n0) * (self.hist_t[c, s1] - t0)
+            return t0 + (x - n0) * (float(self.hist_t[c, s1]) - t0)
         # Tarp paskutinio taško ir paskutinio stebėjimo
-        op, ot = self.obs_prog[c], self.obs_t[c]
+        op, ot = float(self.obs_prog[c]), float(self.obs_t[c])
         if op >= prog and op * P > n0:
             return t0 + (x - n0) / (op * P - n0) * (ot - t0)
         return math.nan
@@ -460,7 +582,14 @@ class TimingEngine:
     def est_progress(self, t: float) -> np.ndarray:
         age = np.clip(t - self.obs_t, 0, MAX_EXTRAPOLATE_S)
         smooth = self.ofs * np.exp(-np.maximum(t - self.ofs_t, 0) / SMOOTH_TAU_S)
-        return self.obs_prog + np.where(self.on_pit, 0.0, self.speed * age + smooth)
+        # sustojo stabdydama arba dingo už trasos (žr. base_time): toliau nespėliojam
+        halted = (age > STALE_AFTER_S) & ((self.v_last * self.track_m <= 5.0) | (self.surface == SURF_OFF_TRACK))
+        return self.obs_prog + np.where(self.on_pit, 0.0, np.where(halted, 0.0, self.speed * age) + smooth)
+
+    def _was_moving(self) -> np.ndarray:
+        """Ar mašina važiavo (> 5 m/s) prieš nustodama judėti. EMA vėluoja, todėl žiūrim ir paskutinį žingsnį:
+        stabdžiusios iki sustojimo jis mažas, o dingus duomenims - pilnas greitis."""
+        return np.minimum(self.speed, self.v_last) * self.track_m > 5.0
 
     def base_time(self, t: float) -> np.ndarray:
         """Laikas, kuriam galioja paskutinė žinoma pozicija.
@@ -476,8 +605,8 @@ class TimingEngine:
 
     def is_stale(self, t: float) -> np.ndarray:
         age = t - self.obs_t
-        moving = self.speed * self.track_m > 5.0  # > 5 m/s prieš sustingimą
-        return self.known & self.in_world & (age > STALE_AFTER_S) & moving
+        parked = self.on_pit & (age > MAX_EXTRAPOLATE_S)  # boksuose tiek laiko nejuda - stovi, o ne dingo duomenys
+        return self.known & self.in_world & (age > STALE_AFTER_S) & self._was_moving() & ~parked
 
     @staticmethod
     def is_watching(f: Frame, m) -> bool:
@@ -554,10 +683,16 @@ class TimingEngine:
         snap.league_id = m.league_id if m else 0
         snap.series_id = m.series_id if m else 0
         snap.weather = self.weather.state()
+        snap.shift_rpm, snap.blink_rpm, snap.redline_rpm = self.shift_rpms(f)
         me = self.ref_car(f)
         snap.me = me
         own = m.drivers.get(m.driver_car_idx) if m else None
         snap.driver_name = own.name if own is not None else ""
+
+        race = snap.session_type == "race"
+        if race and snap.session_state >= STATE_CHECKERED:
+            self._finish_update(t)
+        time_left = self._race_time(snap)
 
         # Standings perskaičiuojami ~2 Hz, relative - kiekvieną kartą
         cache = self._rows_cache
@@ -568,10 +703,11 @@ class TimingEngine:
             rows = cache[1]
         snap.cars = rows
         snap.relative = self._relative(f, t, me, rows, snap)
-        race = snap.session_type == "race"
-        snap.player = self.player.state(f, t, snap.laps_remain, snap.time_remain, race)
+        snap.player = self.player.state(f, t, snap.laps_remain, time_left, race)
+        if snap.player.tyre_compound >= 0 and m is not None:
+            snap.player.tyre_wet = m.tire_wet(int(f.PlayerCarIdx), snap.player.tyre_compound, f.WeatherDeclaredWet)
         if race:
-            self._race_laps_left(snap, rows, f)
+            self._race_laps_left(snap, rows, f, time_left)
         tm = self.trackmap
         snap.track_map = {"points": tm.points, "recording": tm.recording, "progress": tm.progress,
                           "partial": tm.partial() if tm.points is None else None}
@@ -582,7 +718,7 @@ class TimingEngine:
         if dc is None or dc[0] is not rows:
             dc = self._derived = (rows, self._sof(rows), self._battle(me, snap.relative, snap.sectors),
                                   self._pit_summary())
-            dc = dc + (project_irating(rows) if snap.session_type == "race" else {},)
+            dc = dc + (project_irating(rows) if race else {},)
             self._derived = dc
         snap.sof, snap.battle, snap.pit, snap.ir_change = dc[1], dc[2], dc[3], dc[4]
         snap.incident_limit = m.incident_limit if m else 0
@@ -596,30 +732,76 @@ class TimingEngine:
         w, pl = snap.weather, snap.player
         if w is not None and w.valid and pl is not None:
             close = any(0 < r.gap < 1.0 for r in snap.relative if not r.is_me)
-            snap.rain_call = self.rain.update(t, w.wetness, w.trend, w.precipitation, pl.tyre_compound,
-                                              pl.on_pit_road, close)
+            # nežinomos padangos arba mašina lietaus padangų neturi: apie padangas tylim
+            tyres = -1 if pl.tyre_wet is None or not (pl.tyre_wet or m.has_wets) else int(pl.tyre_wet)
+            snap.rain_call = self.rain.update(t, w.wetness, w.trend, w.precipitation, tyres, pl.on_pit_road, close)
         return snap
 
-    def _race_laps_left(self, snap, rows, f):
-        """Laiko lenktynėse likę ratai pagal bendro lyderio tempą (ne savo), kuras iki finišo."""
+    def shift_rpms(self, f) -> tuple:
+        """(perjungimo, mirksėjimo, raudonos ribos) sūkiai; 0 = nežinoma. Telemetrijoje - šiai pavarai, YAML - bendri."""
+        m = self.session
+
+        def pick(live, desc):
+            v = live if live is not None and math.isfinite(live) and live > 0 else desc
+            return float(v) if v and math.isfinite(v) and v > 0 else 0.0
+        return (pick(f.PlayerCarSLShiftRPM, m.shift_rpm if m else 0.0),
+                pick(f.PlayerCarSLBlinkRPM, m.blink_rpm if m else 0.0), pick(None, m.redline_rpm if m else 0.0))
+
+    @staticmethod
+    def _race_time(snap) -> float:
+        """Kiek liko lenktynių laiko; inf - ribos nėra arba SessionTimeRemain dabar reiškia ką kita:
+        prieš žalią tai laikas iki starto (per parade -1), po finišo - iki sesijos uždarymo."""
+        tr = snap.time_remain
+        if snap.session_state not in (STATE_INVALID, STATE_RACING) or not tr < UNLIMITED_S:
+            return math.inf
+        if tr < 0:
+            return math.inf if 0 <= snap.laps_remain < 30000 else 0.0
+        return tr
+
+    def _race_laps_left(self, snap, rows, f, time_left: float):
+        """Likę ratai (pirmesnė iš ratų ir laiko ribų; laikas - pagal bendro lyderio tempą, ne savo) ir kuras iki finišo."""
         p = snap.player
-        if p is None or not p.valid or 0 <= snap.laps_remain < 30000:
+        if p is None or not p.valid:
             return
-        my_lap = p.pace_lap
-        me = next((r for r in rows if r.is_me), None)
-        leader = rows[0] if rows else None
-        lp = ll = None
-        if leader is not None and me is not None and leader.idx != me.idx and leader.progress >= 0:
-            ll = leader.last_lap if leader.last_lap > 0 else 0.0
-            if leader.best_lap > 0 and (ll <= 0 or ll > leader.best_lap * 1.05):
-                ll = leader.best_lap * 1.01  # paskutinis ratas su boksais / incidentu - netinka
-            lp = leader.progress % 1.0
-        left = laps_left_timed(snap.time_remain, p.lap_pct, my_lap, lp, ll or None)
+        if snap.session_state >= STATE_CHECKERED:
+            pl = f.PlayerCarIdx
+            line = int(self.fin_lap[pl]) if pl is not None and 0 <= pl < MAX_CARS else -1
+            left = 1.0 - p.lap_pct % 1.0
+            if line >= 0 and np.isfinite(self.obs_prog[pl]):  # kitą kartą kirtęs liniją - jau finišavau
+                left = min(1.0, max(0.0, line - float(self.obs_prog[pl])))
+        else:
+            left = self._timed_laps_left(rows, p, time_left)
+            if 0 <= snap.laps_remain < 30000:
+                by_laps = max(0.0, snap.laps_remain - p.lap_pct)
+                left = by_laps if left is None else min(left, by_laps)
         if left is None:
             return
         p.race_laps_left = left
         if p.fuel_per_lap:
             p.fuel_to_finish = left * p.fuel_per_lap
+
+    def _timed_laps_left(self, rows, p, time_left: float) -> float | None:
+        if not time_left < UNLIMITED_S:
+            return None
+        my_lap = p.pace_lap
+        me = next((r for r in rows if r.is_me), None)
+        leader = rows[0] if rows else None
+        lp = ll = None
+        if time_left > 0:
+            self._expire_lap = None
+        elif leader is not None and np.isfinite(self.obs_prog[leader.idx]):
+            # laikas baigėsi: lenktynės baigsis, kai lyderis kirs liniją (vėliavos dar galim nematyti)
+            lead = float(self.obs_prog[leader.idx])
+            if self._expire_lap is None:
+                self._expire_lap = math.floor(lead) + 1
+            if lead >= self._expire_lap:
+                return 1.0 - p.lap_pct % 1.0
+        if leader is not None and me is not None and leader.idx != me.idx and leader.progress >= 0:
+            ll = leader.last_lap if leader.last_lap > 0 else 0.0
+            if leader.best_lap > 0 and (ll <= 0 or ll > leader.best_lap * 1.05):
+                ll = leader.best_lap * 1.01  # paskutinis ratas su boksais / incidentu - netinka
+            lp = leader.progress % 1.0
+        return laps_left_timed(time_left, p.lap_pct, my_lap, lp, ll or None)
 
     # ------------------------------------------------------------------
     # Boksai, SOF, sektoriai
@@ -734,6 +916,9 @@ class TimingEngine:
         ipos = f.CarIdxPosition
         tires = f.CarIdxTireCompound
         cflags = self.player.car_flags if self.player.car_flags is not None else f.CarIdxSessionFlags
+        declared = f.WeatherDeclaredWet
+        halted = self.known & self.in_world & ~self.on_pit & ~stale & (t - self.obs_t > STOPPED_S) & \
+            (state == STATE_RACING)
         rows = {c: self._make_row(c, m, me) for c in cars}
         if cflags is not None:
             rs = self.player._racing_since  # mėlyna nerodoma per pace / rolling start ir pirmas sekundes
@@ -794,6 +979,8 @@ class TimingEngine:
             r.laps_since_pit = int(self.lap_ctr[c] - self.pit_exit_lap[c]) if self.pit_exit_lap[c] >= 0 else None
             r.stale = bool(stale[c])
             r.tire = int(tires[c]) if tires is not None else 0
+            r.tire_wet = m.tire_wet(c, r.tire, declared) if m and tires is not None else None
+            r.stopped = bool(halted[c])
             surf = self.surface[c]
             if not self.known[c] or not self.in_world[c]:
                 r.status = "garage" if self.known[c] or surf == SURF_NOT_IN_WORLD else "out"
@@ -819,10 +1006,13 @@ class TimingEngine:
                         p = int(results[c].get("Position") or 0)
                     if p > 0:
                         return (0, p, 0.0)
+                # be oficialios pozicijos - po tų, kurie ją turi (kitaip nebaigęs atsidurtų P1)
                 if self.known[c] and r.progress >= 0:
-                    return (0, 0, -r.progress)
+                    if self.fin_done[c]:
+                        return (1, -float(self.fin_lap[c]), float(np.nan_to_num(self.fin_t[c], nan=1e9)))
+                    return (1, -r.progress, 0.0)
                 p = int(results.get(c, {}).get("Position") or 999)
-                return (1, p, 0.0)
+                return (2, p, 0.0)
             order = sorted(cars, key=key)
         else:
             order = sorted(cars, key=lambda c: (rows[c].best_lap <= 0, rows[c].best_lap or 1e9, rows[c].number))
@@ -837,9 +1027,9 @@ class TimingEngine:
 
         # Starto pozicijos ir pokytis per ratą
         if stype == "race":
-            if state >= STATE_RACING and not self._race_started:
+            if state >= STATE_RACING and not self._race_started and m:
                 self._race_started = True
-                self.start_class_pos = {c: rows[c].class_pos for c in order}
+                self.start_class_pos = self._start_positions(order, rows, m.grid)
             for c in order:
                 r = rows[c]
                 if c in self.start_class_pos:
@@ -881,6 +1071,16 @@ class TimingEngine:
                 prev_best[r.class_id] = r.best_lap
         return [rows[c] for c in order]
 
+    def _start_positions(self, order, rows, grid) -> dict:
+        """Starto pozicijos klasėje: matėm startą - kaip rikiavosi; programa įjungta vėliau - pagal gridą."""
+        if self._pre_green or not grid:
+            return {c: rows[c].class_pos for c in order}
+        out, count = {}, {}
+        for c in sorted((c for c in order if grid.get(c, 0) > 0), key=grid.get):
+            cid = rows[c].class_id
+            out[c] = count[cid] = count.get(cid, 0) + 1
+        return out
+
     def _race_gaps(self, order, rows, t):
         # Grupės pagal klasę: lyderis ir priekyje esantis tos pačios klasės
         leader = {}
@@ -898,27 +1098,31 @@ class TimingEngine:
         my_prog = self.obs_prog[cars]
         my_t = self.base_time(t)[cars]
         stale = self.is_stale(t)
+        prog_est = self.est_progress(t)
+        done = self.fin_done if self._saw_racing else np.zeros(MAX_CARS, dtype=bool)
+        if done.any():  # baigusios lenktynes mašinos: gap'as toks, koks buvo ant finišo linijos
+            prog_est = np.where(done, self.fin_lap, prog_est)
+            my_prog = np.where(done[cars], self.fin_lap[cars], my_prog)
+            my_t = np.where(done[cars], self.fin_t[cars], my_t)
         lead = np.array([leader[rows[c].class_id] for c in valid], dtype=np.int64)
         ahd = np.array([ahead[c] if ahead[c] is not None else c for c in valid], dtype=np.int64)
         # laikas, kai lyderis / priekinis buvo mano paskutinėje patikimoje vietoje
         tl = self._time_at_many(lead, my_prog)
         ta = self._time_at_many(ahd, my_prog)
-        prog_est = self.est_progress(t)
         for i, c in enumerate(valid):
             r = rows[c]
+            fin = bool(done[c])
             L = int(lead[i])
             if L == c:
                 r.gap = None
             else:
                 laps = _whole_laps(prog_est[L] - prog_est[c])
+                if done[L] and not fin and (not self.in_world[c] or t - self.obs_t[c] > 10.0):
+                    laps = max(laps, int(self.fin_lap[L] - math.floor(prog_est[c])))  # nebaigė
                 if laps >= 1:
                     r.gap, r.gap_laps = None, laps
                 else:
-                    g = my_t[i] - tl[i]
-                    if not np.isfinite(g):
-                        g = self._fallback_gap(L, c, prog_est)
-                        r.approx = True
-                    r.gap = self._smooth((c, "L", L), g, t, bool(stale[c] or stale[L]))
+                    r.gap = self._race_gap((c, "L", L), my_t[i] - tl[i], fin, r, prog_est, t, stale)
             A = ahead[c]
             if A is None:
                 r.interval = None
@@ -927,15 +1131,24 @@ class TimingEngine:
                 if laps >= 1:
                     r.interval, r.interval_laps = None, laps
                 else:
-                    g = my_t[i] - ta[i]
-                    if not np.isfinite(g):
-                        g = self._fallback_gap(A, c, prog_est)
-                        r.approx = True
-                    r.interval = self._smooth((c, "A", A), g, t, bool(stale[c] or stale[A]))
+                    r.interval = self._race_gap((c, "A", A), my_t[i] - ta[i], fin, r, prog_est, t, stale)
             if r.gap is not None and r.gap < 0:
                 r.gap = 0.0
             if r.interval is not None and r.interval < 0:
                 r.interval = 0.0
+
+    def _race_gap(self, key, g, fin: bool, r, prog_est, t, stale):
+        c, _, other = key
+        if fin and np.isfinite(g):
+            self._fin_gap[key] = float(g)
+        elif self._flagged and not np.isfinite(g) and key not in self._fin_gap and key in self._shown:
+            self._fin_gap[key] = self._shown[key][0]  # pravažiavo jau sustojusį lyderį: paskutinis tikras gap'as
+        if fin or (self._flagged and not np.isfinite(g) and key in self._fin_gap):
+            return self._fin_gap.get(key)
+        if not np.isfinite(g):
+            g = self._fallback_gap(other, c, prog_est)
+            r.approx = True
+        return self._smooth(key, g, t, bool(stale[c] or stale[other]))
 
     def _fallback_gap(self, a, b, prog_est):
         """Kai istorijos dar nėra (startas, prisijungėm vėliau): atstumas ×
@@ -965,13 +1178,17 @@ class TimingEngine:
         if me < 0 or not self.known[me] or not np.isfinite(self.obs_prog[me]):
             return []
         by_idx = {r.idx: r for r in rows}
-        prog_est = self.est_progress(t)
-        stale = self.is_stale(t)
+        # paprasti Python skaičiai: čia skaičiuojama po vieną mašiną, o numpy skaliarai kelis kartus lėtesni
+        prog_est = self.est_progress(t).tolist()
+        stale = self.is_stale(t).tolist()
+        known, in_world = self.known.tolist(), self.in_world.tolist()
+        self._base = self.base_time(t).tolist()
+        self._obs = self.obs_prog.tolist()
         my_pct = prog_est[me] % 1.0
         cand = []
         for r in rows:
             c = r.idx
-            if c == me or not self.known[c] or not self.in_world[c] or not np.isfinite(prog_est[c]):
+            if c == me or not known[c] or not in_world[c] or not math.isfinite(prog_est[c]):
                 continue
             off = ((prog_est[c] % 1.0) - my_pct + 0.5) % 1.0 - 0.5
             cand.append((off, c))
@@ -981,8 +1198,7 @@ class TimingEngine:
         race = snap.session_type == "race"
         my_lap_time = self._lap_time(me)
         laps_left = self._laps_left(snap, my_lap_time)
-        my_point = int(math.floor(self.obs_prog[me] * self.P))
-        self._base = self.base_time(t)
+        my_lap, my_point = math.floor(self._obs[me]), math.floor(self._obs[me] * self.P)
         for off, c in list(reversed(ahead)) + [(0.0, me)] + behind:
             r = by_idx.get(c)
             if r is None:
@@ -997,18 +1213,21 @@ class TimingEngine:
                 gap = off * lap if lap else 0.0
                 gap_ago = None
                 approx = True
-            shown = self._smooth((c, "R", me), gap, t, bool(stale[c] or stale[me]))
+            shown = self._smooth((c, "R", me), gap, t, stale[c] or stale[me])
+            if (shown > 0) != (off > 0):  # persikėlė į kitą pusę: ženklas visada pagal vietą
+                self._shown.pop((c, "R", me), None)
+                shown = gap
             lap_rel = 0
             if race:
                 d = prog_est[c] - prog_est[me] - off
-                lap_rel = int(round(d)) if np.isfinite(d) else 0
-            row = RelRow(idx=c, car=r, gap=shown, distance=off, lap_rel=lap_rel, stale=bool(stale[c]), approx=approx)
+                lap_rel = round(d)
+            row = RelRow(idx=c, car=r, gap=shown, distance=off, lap_rel=lap_rel, stale=stale[c], approx=approx)
             if gap_ago is not None and math.isfinite(gap_ago) and (gap_ago > 0) == (gap > 0):
                 # Tikslus: gap'as dabar ir toje pačioje vietoje prieš vieną ratą
                 row.delta = abs(gap) - abs(gap_ago)
                 row.delta_exact = True
             self._delta(row, my_point, my_lap_time, laps_left)
-            self._lap_sampled_delta(row, int(math.floor(self.obs_prog[me])))
+            self._lap_sampled_delta(row, my_lap)
             if off <= 0:
                 row.eta = self._eta_to(c, prog_est[c], my_pct)
             out.append(row)
@@ -1028,42 +1247,108 @@ class TimingEngine:
     def _eta_to(self, c: int, c_prog: float, target_pct: float) -> float | None:
         """Po kiek sekundžių mašina c pasieks trasos vietą target_pct: kiek tą pačią atkarpą
         ji važiavo praėjusį ratą (tikslu ir posūkiuose), o jei istorijos nėra - pagal jos greitį."""
-        if not np.isfinite(c_prog):
+        if not math.isfinite(c_prog):
             return None
         d = (target_pct - (c_prog % 1.0)) % 1.0
         lap = self._typical_lap(c)
         cap = d * lap * 1.15 if lap else math.inf  # praėjęs ratas su boksais, išvažiavimu ar geltona - netinka
         a = self.time_at(c, c_prog - 1.0)
         b = self.time_at(c, c_prog + d - 1.0)
-        if math.isfinite(a) and math.isfinite(b) and b > a and (b - a) <= cap:
-            return float(b - a)
+        dt, ref = b - a, None
+        if dt > cap:  # lėtas ruožas ar sustojimas? Atimam, kiek stovėjo, ir lyginam su įprastu viso lauko laiku
+            dt -= self._lost_between(c, c_prog - 1.0, d)
+            ref = self._ref_time(c_prog % 1.0, d)
+            cap = max(cap, 1.3 * ref) if ref else cap
+        if 0 < dt <= cap:
+            return dt
+        ref = ref or self._ref_time(c_prog % 1.0, d)
+        if ref:
+            return ref
         v = float(self.speed[c])
         if v * self.track_m > 5.0:
             return float(min(d / v, cap))
         return float(d * lap) if lap else None
+
+    def _lost_between(self, c: int, prog: float, d: float) -> float:
+        a, b = math.floor(prog * self.P), math.ceil((prog + d) * self.P)
+        sa, sb = a % self.R, b % self.R
+        ok = self.hist_n[c, sa] == a and self.hist_n[c, sb] == b
+        return float(self.hist_l[c, sb] - self.hist_l[c, sa]) if ok else 0.0
+
+    def _ref_time(self, pct: float, d: float) -> float | None:
+        """Per kiek laukas įprastai nuvažiuoja rato dalį d nuo vietos pct (None - ruožai dar nepažįstami)."""
+        P, ref = self.P, self.ref_dt
+        x, y = pct * P, (pct + d) * P
+        i, j = math.floor(x), math.floor(y)
+        seg = [ref[(k + 1) % P] for k in range(i, j + 1)]
+        if not all(seg):
+            return None
+        return sum(seg) - (x - i) * seg[0] - (j + 1 - y) * seg[-1]
 
     def _pair_gap(self, me, c, off):
         """Gap'as sekundėmis tarp manęs ir c toje pačioje vietoje trasoje.
 
         Grąžina (gap dabar, gap toje pačioje vietoje prieš ratą). + = c priekyje.
         """
-        base = self._base
-        my_prog, my_t = self.obs_prog[me], base[me]
-        c_prog, c_t = self.obs_prog[c], base[c]
+        base, obs = self._base, self._obs
+        my_prog, my_t = obs[me], base[me]
+        c_prog, c_t = obs[c], base[c]
+        d = ((c_prog % 1.0) - (my_prog % 1.0)) % 1.0 if off > 0 else ((my_prog % 1.0) - (c_prog % 1.0)) % 1.0
+        if abs(d - abs(off)) > 0.5:  # beveik greta, o paskutinis stebėjimas dar kitoje pusėje: būtų viso rato gap'as
+            return None, None
         if off > 0:  # c priekyje: kada c buvo mano paskutinėje patikimoje vietoje
-            target = c_prog - (((c_prog % 1.0) - (my_prog % 1.0)) % 1.0)
+            target = c_prog - d
             tc = self.time_at(c, target)
-            if not math.isfinite(tc):
+            if not math.isfinite(tc) or my_t <= tc:
                 return None, None
-            ago = self.time_at(me, my_prog - 1.0) - self.time_at(c, target - 1.0)
-            return my_t - tc, ago
+            return self._moving_gap(c, target, my_t, my_t - tc, off), self._gap_ago(c, target, me, my_prog)
         # c už manęs: kada aš buvau c paskutinėje patikimoje vietoje
-        target = my_prog - (((my_prog % 1.0) - (c_prog % 1.0)) % 1.0)
+        target = my_prog - d
         tm = self.time_at(me, target)
         if not math.isfinite(tm) or c_t < tm:
             return None, None
-        ago = -(self.time_at(c, c_prog - 1.0) - self.time_at(me, target - 1.0))
-        return -(c_t - tm), ago
+        return -self._moving_gap(me, target, c_t, c_t - tm, off), -self._gap_ago(me, target, c, c_prog)
+
+    def _lost_now(self, c: int) -> float:
+        """Kiek mašina iki dabar sugaišo, įskaitant dar nebaigtą ruožą (jei joje stovi)."""
+        n = self.cross_n[c]
+        if n < 0 or n != math.floor(self._obs[c] * self.P):
+            return self.lost[c]
+        return self.lost[c] + self._excess(self._base[c] - self.cross_t[c], (n + 1) % self.P)
+
+    def _moving_gap(self, front: int, target: float, t: float, raw: float, off: float) -> float:
+        """Gap'as be priekinės mašinos sugaišto laiko tarp target (kur yra galinė) ir jos dabartinės vietos."""
+        x = target * self.P
+        n0 = math.floor(x)
+        s0, now = n0 % self.R, self._lost_now(front)
+        if self.loss_n[front] <= n0 and now == self.lost[front]:
+            return raw  # nuo tada nestovėjo
+        l0 = float(self.hist_l[front, s0])
+        if now - l0 <= 1e-9:
+            return raw
+        # laikrodis, kuris priekinei mašinai stovint nestovi: laikas - sugaišta
+        v0 = float(self.hist_t[front, s0]) - l0
+        s1 = (n0 + 1) % self.R
+        if self.hist_n[front, s1] == n0 + 1:
+            v1, w = float(self.hist_t[front, s1] - self.hist_l[front, s1]), x - n0
+        else:
+            v1, w = self._base[front] - now, (x - n0) / max(self._obs[front] * self.P - n0, 1e-9)
+        gap = (t - now) - (v0 + min(w, 1.0) * (v1 - v0))
+        return min(raw, max(gap, abs(off) * self.track_m / MAX_SPEED_MS))
+
+    def _gap_ago(self, front: int, target: float, rear: int, rear_prog: float) -> float:
+        """Tas pats gap'as toje pačioje vietoje prieš ratą (vėl be priekinės sugaišto laiko)."""
+        t_rear, t_front = self.time_at(rear, rear_prog - 1.0), self.time_at(front, target - 1.0)
+        raw = t_rear - t_front
+        n0 = math.floor((target - 1.0) * self.P)
+        if self.loss_n[front] <= n0:
+            return raw
+        l0 = self.hist_l[front, n0 % self.R]
+        if not raw > 0 or self.hist_l[front, (n0 + self.P) % self.R] - l0 <= 1e-9:
+            return raw
+        s = np.arange(n0, n0 + self.P + 1) % self.R  # stovėjo per tą ratą: kiek iki t_rear?
+        k = int(np.count_nonzero(self.hist_t[front, s] <= t_rear))
+        return max(0.0, raw - float(self.hist_l[front, s[max(k - 1, 0)]] - l0))
 
     def _delta(self, row: RelRow, my_point: int, lap_time: float | None, laps_left: float | None):
         """Atsarginis delta: kai istorijoje dar nėra viso rato, nuolydis iš
@@ -1119,11 +1404,11 @@ class TimingEngine:
     def _laps_left(self, snap, lap_time):
         if snap.session_type != "race":
             return None
-        if 0 <= snap.laps_remain < 30000:
-            return float(snap.laps_remain)
-        if lap_time and snap.time_remain > 0:
-            return snap.time_remain / lap_time
-        return None
+        left = [float(snap.laps_remain)] if 0 <= snap.laps_remain < 30000 else []
+        time_left = self._race_time(snap)
+        if lap_time and 0 < time_left < UNLIMITED_S:
+            left.append(time_left / lap_time)
+        return min(left, default=None)
 
 
 def _whole_laps(d) -> int:

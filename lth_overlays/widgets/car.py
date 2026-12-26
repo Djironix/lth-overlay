@@ -191,20 +191,39 @@ class DashWidget(PanelWidget):
     HAS_HEADER = False
     MIN_WIDTH = 180
     FAST_CAPABLE = True
+    SHIFT_DEFAULT = 0.94  # „Shift light at“ numatyta reikšmė = tiksliai iRacing perjungimo sūkiai
 
     def __init__(self, ctx):
         self._rpm_max = 0.0
         self._car = None
         super().__init__(ctx)
 
-    def _make_view(self, rpm, speed, gear, limiter):
+    def _shift_at(self, rpms) -> tuple:
+        """(skalės galas, lemputės sūkiai). rpms - iRacing (perjungimo, mirksėjimo, raudonos ribos) sūkiai, 0 = nežinoma.
+
+        Žinomi perjungimo sūkiai: „Shift light at“ juos ankstina / vėlina (94% = kaip iRacing), bet lemputė visada
+        užsidega iki raudonos ribos. Kitaip - dalis raudonos ribos, o jei ir jos nėra - didžiausių matytų sūkių."""
+        shift, blink, redline = rpms
+        pct = float(self.cfg.get("shift_pct", self.SHIFT_DEFAULT) or self.SHIFT_DEFAULT)
+        top = redline or max(shift, blink) or self._rpm_max
+        if shift <= 0:
+            return top, top * pct
+        limit = max(shift, min(x for x in (blink, redline, top) if x > 0))
+        return top, min(shift * pct / self.SHIFT_DEFAULT, limit)
+
+    def _make_view(self, car, rpms, rpm, speed, gear, limiter):
+        if car != self._car:  # ir iš snapshot, ir iš sklandaus piešimo kelio
+            self._car, self._rpm_max = car, 0.0
+        rpm = rpm if math.isfinite(rpm) else 0.0
+        speed = speed if math.isfinite(speed) else 0.0
         self._rpm_max = max(self._rpm_max, rpm, 6000.0)  # didžiausi matyti šios mašinos sūkiai (nemažėja)
+        top, light = self._shift_at(rpms)
         mph = self.cfg.get("unit", "kmh") == "mph"
         spd = speed * (2.23694 if mph else 3.6)
-        frac = rpm / self._rpm_max if self._rpm_max else 0.0
-        shift = frac >= float(self.cfg.get("shift_pct", 0.94))
+        frac = min(1.0, rpm / top)
+        level = 2 if rpm >= light else 1 if rpm >= light * 0.9 else 0  # 2 - perjunk, 1 - tuoj
         g = "R" if gear < 0 else "N" if gear == 0 else str(gear)
-        return (g, f"{spd:.0f}", "mph" if mph else "km/h", round(frac, 3), shift, limiter)
+        return (g, f"{spd:.0f}", "mph" if mph else "km/h", round(frac, 3), level, limiter)
 
     def content_key(self, snap):
         if self.fast_active():
@@ -213,15 +232,15 @@ class DashWidget(PanelWidget):
         if p is None or not p.valid:
             self._view = None
             return None
-        if snap.car_key != self._car:
-            self._car, self._rpm_max = snap.car_key, 0.0
-        self._view = self._make_view(p.rpm, p.speed, p.gear, p.limiter)
+        rpms = (snap.shift_rpm, snap.blink_rpm, snap.redline_rpm)
+        self._view = self._make_view(snap.car_key, rpms, p.rpm, p.speed, p.gear, p.limiter)
         return (self._view, self.width())
 
     def fast_tick(self, timing) -> bool:
         f = timing.frame
         rpm = float(f.get("RPM", 0.0) or 0.0)
-        view = self._make_view(rpm, float(f.get("Speed", 0.0) or 0.0), int(f.get("Gear", 0) or 0),
+        m = timing.session
+        view = self._make_view(m.car_path if m is not None else "", timing.shift_rpms(f), rpm, float(f.get("Speed", 0.0) or 0.0), int(f.get("Gear", 0) or 0),
                                bool(int(f.get("EngineWarnings", 0) or 0) & 0x10))
         if view == self._view:
             return False
@@ -234,12 +253,12 @@ class DashWidget(PanelWidget):
     def paint_content(self, p: QPainter):
         if self._view is None:
             return
-        gear, spd, unit, frac, shift, limiter = self._view
+        gear, spd, unit, frac, level, limiter = self._view
         r = QRectF(self.rect())
         pal = self.pal
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(pal.bg)
-        if shift:
+        if level == 2:
             c = QColor(pal.red)
             c.setAlpha(150)
             p.setBrush(c)
@@ -254,8 +273,7 @@ class DashWidget(PanelWidget):
         p.setPen(pal.dim)
         self.draw_text(p, QRectF(top.x() + top.width() * 0.82, top.y(), top.width() * 0.18, top.height()), unit, "tiny")
         bar = QRectF(pad, r.height() - pad - bar_h, r.width() - 2 * pad, bar_h)
-        col = pal.bad if frac > 0.94 else pal.yellow if frac > 0.85 else pal.good
-        self.bar(p, bar, frac, col)
+        self.bar(p, bar, frac, (pal.good, pal.yellow, pal.bad)[level])
         if limiter:
             self.chip(p, QRectF(pad, pad * 0.5, self.text_width("LIMITER", "tiny") + 14, bar_h * 1.6), "LIMITER",
                       pal.blue, pal.text)

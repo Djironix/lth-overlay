@@ -85,6 +85,8 @@ PLAYER_VARS = (
     ("BrakeABSactive", np.bool_),
     ("Gear", np.int32),
     ("RPM", np.float32),
+    ("PlayerCarSLShiftRPM", np.float32),  # perjungimo lemputė šiai pavarai (YAML - viena reikšmė visoms)
+    ("PlayerCarSLBlinkRPM", np.float32),
     ("LatAccel", np.float32),
     ("LongAccel", np.float32),
     ("OnPitRoad", np.bool_),
