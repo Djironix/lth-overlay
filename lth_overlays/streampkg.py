@@ -312,11 +312,104 @@ def _check_rect(v, what):
     _need(isinstance(v, list) and len(v) == 4 and all(_num_ok(x) for x in v) and v[2] > 0 and v[3] > 0, what)
 
 
-STUDIO_KEYS = ("theme", "scene", "game_frame", "quality", "goal", "brand", "texts", "camera", "countdown", "bar", "layout",
-               "style", "custom", "media", "streamlabs")
 _STR_FIELDS = {"brand": ("title", "subtitle", "logo", "accent", "accent2"),
                "camera": ("name", "corner", "size", "source", "device", "device_name"), "bar": ("pos",)}
 _BOOL_FIELDS = {"camera": ("show", "mirror"), "bar": ("show",)}
+
+
+def _strings(v) -> bool:
+    return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+
+# Skyrių tikrinimai: blogas - ValueError, grąžina tai, kas įrašoma (perteklius išmetamas).
+def _check_brand(v: dict) -> dict:
+    _need(_strings(v.get("socials", [])), "brand.socials")
+    pal = v.get("palette", {})
+    _need(isinstance(pal, dict) and all(isinstance(x, str) for x in pal.values()), "brand.palette")
+    return v
+
+
+def _check_camera(v: dict) -> dict:
+    _need(v.get("source", "lth") in ("lth", "obs"), "camera.source")
+    return v
+
+
+def _check_goal(v: dict) -> dict:
+    for f, n in (("title", 80), ("currency", 8)):
+        _need(isinstance(v.get(f, ""), str) and len(v.get(f, "")) <= n, "goal")
+    for f in ("target", "raised", "raised_edit"):
+        _need(_num_ok(v.get(f, 0)) and 0 <= v.get(f, 0) <= 1e13, "goal")
+    return {f: v[f] for f in ("title", "currency", "target", "raised", "raised_edit") if f in v}
+
+
+def _check_texts(v: dict) -> dict:
+    _need(all(isinstance(x, str) for x in v.values()), "texts")
+    return v
+
+
+def _check_countdown(v: dict) -> dict:
+    _need(_num_ok(v.get("end_ms", 0)), "countdown.end_ms")
+    return v
+
+
+def _check_bar(v: dict) -> dict:
+    _need(_strings(v.get("items", [])), "bar.items")
+    return dict(v, items=[x for x in v["items"] if x in BAR_ITEMS]) if "items" in v else v
+
+
+def _check_streamlabs(v: dict) -> dict:
+    v = {f: v[f] for f in ("alert_url", "chat_url") if f in v}
+    _need(all(isinstance(x, str) and len(x) <= 2000 for x in v.values()), "streamlabs")
+    return v
+
+
+def _check_layout(v: dict) -> dict:
+    for els in v.values():
+        _need(isinstance(els, dict), "layout")
+        for el in els.values():
+            _need(isinstance(el, dict), "layout")
+            _need(all(el.get(f) is None or _num_ok(el[f]) for f in ("x", "y", "s")), "layout")
+            _need(el.get("hidden") is None or isinstance(el["hidden"], bool), "layout")
+            if el.get("rect") is not None:
+                _check_rect(el["rect"], "layout rect")
+    return v
+
+
+def _check_style(v: dict) -> dict:
+    for el in v.values():
+        _need(isinstance(el, dict) and all(_scalar_ok(x) for x in el.values()), "style")
+    return v
+
+
+def _check_custom(v: dict) -> dict:
+    """Laisvi tekstai {id, text} ir LTH overlay'ai {id, w, name, nw, nh, lw}."""
+    for items in v.values():
+        _need(isinstance(items, list), "custom")
+        for it in items:
+            _need(isinstance(it, dict) and isinstance(it.get("id"), str) and it["id"]
+                  and isinstance(it.get("text", ""), str), "custom")
+            if "w" in it:  # LTH overlay'us (Relative, Standings...); ištrinta kopija - tiesiog tuščias langelis
+                _need(isinstance(it["w"], str) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", it["w"]) is not None
+                      and isinstance(it.get("name", ""), str)
+                      and all(_num_ok(it.get(f, 1)) and 0 < it.get(f, 1) < 10000 for f in ("nw", "nh", "lw")), "custom")
+    return v
+
+
+def _check_media(v: dict) -> dict:
+    for sc, m in v.items():
+        _need(sc in SCENES and isinstance(m, dict), "media")
+        _need(m.get("fit", "cover") in ("cover", "contain"), "media.fit")
+        for f in ("loop", "sound", "graphics"):
+            _need(isinstance(m.get(f, True), bool), f"media.{f}")
+        _need(_num_ok(m.get("volume", 1.0)) and 0 <= m.get("volume", 1.0) <= 1, "media.volume")
+    return v
+
+
+_WORDS = {"theme": None, "scene": SCENES, "game_frame": GAME_FRAMES, "quality": QUALITIES}  # None - bet koks
+_SECTIONS = {"goal": _check_goal, "brand": _check_brand, "texts": _check_texts, "camera": _check_camera,
+             "countdown": _check_countdown, "bar": _check_bar, "layout": _check_layout, "style": _check_style,
+             "custom": _check_custom, "media": _check_media, "streamlabs": _check_streamlabs}
+STUDIO_KEYS = (*_WORDS, *_SECTIONS)
 
 
 def check_studio_state(data) -> dict:
@@ -327,11 +420,8 @@ def check_studio_state(data) -> dict:
         if k not in data:
             continue
         v = data[k]
-        if k in ("theme", "scene", "game_frame", "quality"):
-            _need(isinstance(v, str) and len(v) <= 100, k)
-            _need(k != "scene" or v in SCENES, k)
-            _need(k != "game_frame" or v in GAME_FRAMES, k)
-            _need(k != "quality" or v in QUALITIES, k)
+        if k in _WORDS:
+            _need(isinstance(v, str) and len(v) <= 100 and (_WORDS[k] is None or v in _WORDS[k]), k)
             out[k] = v
             continue
         _need(isinstance(v, dict), k)
@@ -339,61 +429,7 @@ def check_studio_state(data) -> dict:
             _need(isinstance(v.get(f, ""), str), f"{k}.{f}")
         for f in _BOOL_FIELDS.get(k, ()):
             _need(isinstance(v.get(f, False), bool), f"{k}.{f}")
-        if k == "brand":
-            _need(isinstance(v.get("socials", []), list) and all(isinstance(x, str) for x in v.get("socials", [])),
-                  "brand.socials")
-            pal = v.get("palette", {})
-            _need(isinstance(pal, dict) and all(isinstance(x, str) for x in pal.values()), "brand.palette")
-        elif k == "camera":
-            _need(v.get("source", "lth") in ("lth", "obs"), "camera.source")
-        elif k == "goal":
-            _need(all(isinstance(v.get(f, ""), str) and len(v.get(f, "")) <= n for f, n in (("title", 80), ("currency", 8)))
-                  and all(_num_ok(v.get(f, 0)) and 0 <= v.get(f, 0) <= 1e13
-                          for f in ("target", "raised", "raised_edit")), "goal")
-            v = {f: v[f] for f in ("title", "currency", "target", "raised", "raised_edit") if f in v}
-        elif k == "texts":
-            _need(all(isinstance(x, str) for x in v.values()), "texts")
-        elif k == "countdown":
-            _need(_num_ok(v.get("end_ms", 0)), "countdown.end_ms")
-        elif k == "bar":
-            items = v.get("items", [])
-            _need(isinstance(items, list) and all(isinstance(x, str) for x in items), "bar.items")
-            if "items" in v:
-                v = dict(v, items=[x for x in items if x in BAR_ITEMS])
-        elif k == "streamlabs":
-            v = {f: v[f] for f in ("alert_url", "chat_url") if f in v}
-            _need(all(isinstance(x, str) and len(x) <= 2000 for x in v.values()), "streamlabs")
-        elif k == "layout":
-            for sc, els in v.items():
-                _need(isinstance(els, dict), "layout")
-                for el in els.values():
-                    _need(isinstance(el, dict), "layout")
-                    for f in ("x", "y", "s"):
-                        _need(el.get(f) is None or _num_ok(el.get(f)), "layout")
-                    _need(el.get("hidden") is None or isinstance(el.get("hidden"), bool), "layout")
-                    if el.get("rect") is not None:
-                        _check_rect(el["rect"], "layout rect")
-        elif k == "style":
-            for el in v.values():
-                _need(isinstance(el, dict) and all(_scalar_ok(x) for x in el.values()), "style")
-        elif k == "custom":
-            for items in v.values():
-                _need(isinstance(items, list), "custom")
-                for it in items:
-                    _need(isinstance(it, dict) and isinstance(it.get("id"), str) and it["id"]
-                          and isinstance(it.get("text", ""), str), "custom")
-                    if "w" in it:  # LTH overlay'us (Relative, Standings...); ištrinta kopija - tiesiog tuščias langelis
-                        _need(isinstance(it["w"], str) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", it["w"]) is not None
-                              and isinstance(it.get("name", ""), str)
-                              and all(_num_ok(it.get(f, 1)) and 0 < it.get(f, 1) < 10000 for f in ("nw", "nh", "lw")), "custom")
-        elif k == "media":
-            for sc, m in v.items():
-                _need(sc in SCENES and isinstance(m, dict), "media")
-                _need(m.get("fit", "cover") in ("cover", "contain"), "media.fit")
-                for f in ("loop", "sound", "graphics"):
-                    _need(isinstance(m.get(f, True), bool), f"media.{f}")
-                _need(_num_ok(m.get("volume", 1.0)) and 0 <= m.get("volume", 1.0) <= 1, "media.volume")
-        out[k] = v
+        out[k] = _SECTIONS[k](v)
     return out
 
 
