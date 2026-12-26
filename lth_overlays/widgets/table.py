@@ -14,10 +14,11 @@ import time
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 
-from lth_timing.fmt import lap_time
+from lth_timing.fmt import hour_minute, lap_time
 
 from ..flags import draw_flag_styled
-from ..theme import contrast_ratio, fmt_clock, fmt_lap
+from ..registry import FOOTER_ITEMS, INFO_ITEMS
+from ..theme import contrast_ratio, fmt_clock, fmt_gap, fmt_lap, short_name
 from ..window import OverlayWidget
 
 LEFT, RIGHT, CENTER = "l", "r", "c"
@@ -65,12 +66,53 @@ def contrast(rgb: int) -> str:
     return "ink" if contrast_ratio(c, (0, 0, 0)) > 3.0 * contrast_ratio(c, (255, 255, 255)) else "white"
 
 
+def irating_text(ir: int) -> str:
+    """2413 -> „2.4k“ (iRating ir SOF)."""
+    return f"{ir / 1000:.1f}k" if ir >= 1000 else str(ir or "")
+
+
 class TableWidget(OverlayWidget):
+    MIN_WIDTH = 220
+    HEIGHT_MODE = "rows"
+    COLUMNS = {}  # visi galimi stulpeliai (registry)
     # stulpelio raktas -> plotis em vienetais (1 em = šrifto aukštis); None = lankstus
-    WIDTHS = {}
+    WIDTHS = {"classbar": 0.01, "pos": 1.6, "change": 0.9, "number": 2.2, "flag": 1.45, "brand": 2.3, "name": None,
+              "carname": 6.5, "interval": 3.2, "start": 1.9, "irating": 2.8, "irchange": 2.2, "license": 2.0,
+              "tire": 1.2, "pitstops": 1.6, "lapsdone": 2.0, "laps": 11.5, "team": 7.5, "delta": 2.9}
     NAME_MIN_EM = 6.5  # vardo stulpelis ne siauresnis (≈ "J. SURNAME")
 
     COLLAPSIBLE = ("status", "catch", "tire", "change", "flag", "irchange", "laps", "team")  # tušti stulpeliai neužima vietos
+
+    def __init__(self, ctx):
+        self._rows = []
+        self._cols = []
+        self._title = ("", ())
+        self._footer = ()
+        self._border = None
+        super().__init__(ctx)
+
+    def content_key(self, snap):
+        c = self.cfg
+        cols = ordered_columns(c, self.COLUMNS)
+        pit = self.pit_width()
+        self.WIDTHS = dict(type(self).WIDTHS, license=3.6 if c.get("license_style") == "full" else 2.0,
+                           laps=self.laps_width(), brand=2.9 if c.get("brand_style", "logo") == "logo" else 2.3,
+                           pit=pit, status=pit)
+        self._cols = self._all_cols = ["classbar"] + cols
+        self._footer = self.footer_info(snap)
+        self._rows = rows = self.build_rows(snap, cols)
+        self._cols = ["classbar"] + self.collapse_empty(cols, rows)
+        self._title = (self.title_text(snap), self.header_info(snap))
+        self._border = self.session_border(snap)
+        return (tuple(rows), tuple(cols), self._title, self._footer, self._border, self.width(),
+                bool(c.get("column_header")))
+
+    def title_text(self, snap) -> str:
+        return self.TITLE.upper()
+
+    def build_rows(self, snap, cols) -> list:
+        """Būsena -> eilutės (poklasiai)."""
+        raise NotImplementedError
 
     def collapse_empty(self, cols: list, rows) -> list:
         """Stulpeliai, kuriuose visose eilutėse tuščia (pvz. niekas neboksuose), paslepiami."""
@@ -85,7 +127,7 @@ class TableWidget(OverlayWidget):
 
     def content_min_width(self) -> int:
         # stream scenoje plotis pastovus: skaičiuojami visi pasirinkti stulpeliai, ne tik dabar rodomi
-        cols = getattr(self, "_all_cols" if self.obs_width else "_cols", None) or []
+        cols = getattr(self, "_all_cols", ()) if self.obs_width else self._cols
         if not cols:
             return 0
         em = self.fonts.em_base
@@ -125,6 +167,79 @@ class TableWidget(OverlayWidget):
         return out
 
     # ---------------- ląstelės, kurias naudoja abu valdikliai ----------------
+    def car_cells(self, r, rr, cols, snap, friend, fg, time_fg, time_font="base") -> tuple:
+        """Mašinos eilutė. r - CarRow, rr - jos RelRow (jei yra); fg - pozicijos ir vardo spalva,
+        time_fg, time_font - laikų ir tarpų."""
+        race = snap.session_type == "race"
+        rough = r.stale or r.approx
+        cells = [Cell("classbar", "", bg=("rgb", r.class_color))]
+        add = cells.append
+        for k in cols:
+            if k == "pos":
+                add(Cell(k, str(r.class_pos if snap.multiclass else r.pos) if r.pos else "", fg=fg, align=RIGHT,
+                         font="bold"))
+            elif k == "change":
+                ch = r.pos_change_lap if race else 0
+                add(Cell(k, "▲" if ch > 0 else "▼" if ch < 0 else "", fg="good" if ch > 0 else "bad", align=CENTER,
+                         font="tiny"))
+            elif k == "number":
+                add(self.number_cell(k, r))
+            elif k == "flag":
+                add(self.flag_cell(k, r))
+            elif k == "brand":
+                add(self.brand_cell(k, r))
+            elif k == "carname":
+                add(self.carname_cell(k, r))
+            elif k == "name":
+                add(Cell(k, short_name(r, self.cfg.get("name_mode", "abbrev"), self.pal.upper_names),
+                         fg=("hex", friend) if friend and not r.is_me else fg, font="bold" if r.is_me else "base"))
+            elif k == "team":
+                add(self.team_cell(k, r))
+            elif k == "last":
+                add(Cell(k, fmt_lap(r.last_lap),
+                         fg="purple" if r.last_is_fastest else "good" if r.last_is_pb else time_fg, align=RIGHT,
+                         font=time_font))
+            elif k == "best":
+                add(Cell(k, fmt_lap(r.best_lap), fg="purple" if r.best_is_fastest else time_fg, align=RIGHT,
+                         font=time_font))
+            elif k == "interval":
+                t = fmt_gap(r.interval, r.interval_laps, rough) if r.interval is not None or r.interval_laps else ""
+                add(Cell(k, t, fg="dim" if rough else time_fg, align=RIGHT, font=time_font))
+            elif k == "start":
+                ch = r.pos_change_start if race else 0
+                add(Cell(k, f"{ch:+d}" if ch else "", fg="good" if ch > 0 else "bad", align=RIGHT, font="small"))
+            elif k == "irating":
+                add(self.irating_cell(k, r))
+            elif k == "irchange":
+                add(self.irchange_cell(k, r, snap))
+            elif k == "license":
+                add(self.license_cell(k, r))
+            elif k in ("pit", "status"):
+                add(self.pit_cell(k, r, race))
+            elif k == "delta":
+                add(self.delta_cell(rr))
+            elif k == "tire":
+                add(Cell(k, "W" if r.tire_wet else "", fg="blue", align=CENTER, font="tiny"))
+            elif k == "pitstops":
+                add(Cell(k, str(r.pit_stops) if r.pit_stops else "", fg="dim", align=CENTER, font="small"))
+            elif k == "lapsdone":
+                add(Cell(k, str(r.laps) if r.laps else "", fg="dim", align=RIGHT, font="small"))
+            elif k == "laps":
+                add(self.laps_cell(k, r, snap))
+            else:
+                add(self.own_cell(k, r, rr, race, fg))
+        return tuple(cells)
+
+    def own_cell(self, key, r, rr, race, fg):
+        """Stulpelis, kurį turi tik šis valdiklis."""
+        raise KeyError(key)
+
+    def row_flags(self, r, race, friend) -> tuple:
+        flags = ("me",) if r.is_me else ("friend",) if friend else ()
+        if race and r.flag_bits & _DRIVER_BLUE and self.cfg.get("blue_rows", True):
+            flags += ("blue",)
+        return flags
+
     def number_cell(self, key, r):
         """Mašinos numeris: klasės spalvos plytelė su kontrastingu tekstu."""
         return Cell(key, r.number, fg=contrast(r.class_color), bg=("rgb", r.class_color), align=CENTER, font="bold")
@@ -145,7 +260,6 @@ class TableWidget(OverlayWidget):
 
     def irating_cell(self, key, r):
         """iRating: aiškus blokelis (spalva pagal lygį) arba paprastas tekstas."""
-        from .standings import irating_text
         if not r.irating:
             return Cell(key, "", align=CENTER)
         txt = irating_text(r.irating)
@@ -334,7 +448,7 @@ class TableWidget(OverlayWidget):
                 cid = me.class_id if me is not None and snap.multiclass else 0
                 sof = snap.sof.get(cid) or snap.sof.get(0)
                 if sof:
-                    label, v = "SOF", f"{sof / 1000:.1f}k" if sof >= 1000 else str(sof)
+                    label, v = "SOF", irating_text(sof)
             elif k == "lap" and me is not None:
                 label, v = "Lap", str(me.laps + 1)
                 left = getattr(p, "race_laps_left", None) if (p is not None and race) else None
@@ -351,8 +465,7 @@ class TableWidget(OverlayWidget):
             elif k == "precip" and w is not None and w.valid:
                 label, v = "Rain", f"{w.precipitation * 100:.0f}%"
             elif k == "clock" and w is not None and w.valid:
-                sec = int(w.time_of_day) % 86400
-                v = f"{sec // 3600:02d}:{(sec % 3600) // 60:02d}"
+                v = hour_minute(w.time_of_day)
             elif k == "local":
                 v = time.strftime("%H:%M")
             elif k == "incidents" and p is not None and p.valid:
@@ -377,12 +490,10 @@ class TableWidget(OverlayWidget):
         return tuple(out)
 
     def header_info(self, snap) -> tuple:
-        from ..registry import INFO_ITEMS
         keys = ordered_columns(self.cfg, INFO_ITEMS, "header_items", "header_items_order")
         return self.info_values(snap, keys)
 
     def footer_info(self, snap) -> tuple:
-        from ..registry import FOOTER_ITEMS
         keys = ordered_columns(self.cfg, FOOTER_ITEMS, "footer_items", "footer_items_order")
         return self.info_values(snap, keys)
 
@@ -420,7 +531,7 @@ class TableWidget(OverlayWidget):
         return y + h
 
     def footer_h(self) -> int:
-        return round(self.fonts.em_small * 1.8) if getattr(self, "_footer", ()) else 0
+        return round(self.fonts.em_small * 1.8) if self._footer else 0
 
     def session_border(self, snap) -> tuple | None:
         """Vėliavos kontūro spalva (sesijos vėliava arba mėlyna man)."""
@@ -436,6 +547,15 @@ class TableWidget(OverlayWidget):
         return None
 
     # ---------------- piešimas ----------------
+    def paint_content(self, p):
+        if not self._rows and not self.editing:
+            return
+        y = self.paint_frame(p, *self._title)
+        y = self.paint_colhead(p, self._rows, self._cols, y)
+        y = self.paint_rows(p, self._rows, self._cols, y)
+        self.paint_footer(p, y)
+        self.paint_flag_border(p)
+
     def paint_rows(self, p: QPainter, rows, cols, y0: float, me_flag="me"):
         rh = self.row_h()
         lay = self.layout(cols)
@@ -606,7 +726,7 @@ class TableWidget(OverlayWidget):
             x += wv + gap
 
     def paint_footer(self, p: QPainter, y: float):
-        info = getattr(self, "_footer", ())
+        info = self._footer
         if not info:
             return
         fh = self.footer_h()
@@ -617,7 +737,7 @@ class TableWidget(OverlayWidget):
         self._paint_info(p, r.adjusted(10 + ix, 0, -10 - ix, 0), info, al)
 
     def paint_flag_border(self, p: QPainter):
-        col = getattr(self, "_border", None)
+        col = self._border
         if col is None:
             return
         wpx = float(self.cfg.get("flag_border", 2) or 0)

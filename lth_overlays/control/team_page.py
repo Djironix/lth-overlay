@@ -8,6 +8,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLineEdit, QMessageBox, QStackedWidget, QVBoxLayout, QWidget
 
 from lth_timing import stintplan as sp
+from lth_timing.fmt import lap_time
 
 from .components import (Card, Combo, NumberField, Pill, Segmented, SettingRow, Toggle, button, clear_layout, divider,
                          hbox, label)
@@ -59,10 +60,6 @@ def parse_clock(text: str, now: float) -> int | None:
 def fmt_hm(s: float) -> str:
     m = int(round(s / 60))
     return f"{m // 60}:{m % 60:02d}"
-
-
-def fmt_lap(s: float) -> str:
-    return f"{int(s // 60)}:{s % 60:04.1f}" if s >= 60 else f"{s:.1f}"
 
 
 def fmt_num(v: float, k: int = 1) -> str:
@@ -625,7 +622,7 @@ class TeamPage(Page):
             else:
                 self.e_len.show_value(fmt_hm(p.length_s) if p.length_s else "", "6:00")
             self.e_start.show_value(time.strftime("%H:%M", time.localtime(p.start)) if p.start else "", "19:00")
-            self.e_lap.show_value(fmt_lap(p.lap_s) if p.lap_s else "", "1:47.5")
+            self.e_lap.show_value(lap_time(p.lap_s, 1, minutes=False), "1:47.5")
             self.s_by.set_value(p.stint_by)
             self.n_stint.setVisible(p.stint_by != "fuel")
             self.n_stint.setSuffix(" min" if p.stint_by == "time" else " laps")

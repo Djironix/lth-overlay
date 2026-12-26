@@ -6,8 +6,9 @@ import math
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QPainter, QPen, QPolygonF
 
-from ..window import OverlayWidget
+from lth_timing.fmt import hour_minute
 
+from ..window import OverlayWidget
 
 RUBBER = {"clean": ("Clean", 0), "low usage": ("Low", 1), "moderately low usage": ("Moderately low", 2),
           "moderate usage": ("Moderate", 3), "moderately high usage": ("Moderately high", 4),
@@ -32,11 +33,6 @@ def track_usage_text(raw: str) -> str:
 def cardinal(rad: float) -> str:
     deg = math.degrees(rad) % 360
     return CARDINAL[int((deg + 22.5) // 45) % 8]
-
-
-def _clock(sec: float) -> str:
-    sec = int(sec) % 86400
-    return f"{sec // 3600:02d}:{(sec % 3600) // 60:02d}"
 
 
 class WeatherWidget(OverlayWidget):
@@ -140,7 +136,7 @@ class WeatherWidget(OverlayWidget):
         if f.get("fog"):
             items.append(("Fog", f"{w.fog * 100:.0f} %", "text"))
         if f.get("time"):
-            items.append(("Time", _clock(w.time_of_day), "text"))
+            items.append(("Time", hour_minute(w.time_of_day), "text"))
         self._items = items
         self._compass = (round(w.wind_speed * 3.6), round(math.degrees(w.wind_dir) / 5) * 5,
                          round(math.degrees(w.heading) / 5) * 5, self._wind_word(w)) if compass else None
