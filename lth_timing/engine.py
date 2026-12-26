@@ -908,31 +908,58 @@ class TimingEngine:
         cars = self._drivers(m)
         if not cars:
             return []
-        prog_est = self.est_progress(t)
-        stale = self.is_stale(t)
-        last = f.CarIdxLastLapTime
-        best = f.CarIdxBestLapTime
-        lap_done = f.CarIdxLapCompleted
-        ipos = f.CarIdxPosition
-        tires = f.CarIdxTireCompound
-        cflags = self.player.car_flags if self.player.car_flags is not None else f.CarIdxSessionFlags
-        declared = f.WeatherDeclaredWet
-        halted = self.known & self.in_world & ~self.on_pit & ~stale & (t - self.obs_t > STOPPED_S) & \
-            (state == STATE_RACING)
         rows = {c: self._make_row(c, m, me) for c in cars}
-        if cflags is not None:
-            rs = self.player._racing_since  # mėlyna nerodoma per pace / rolling start ir pirmas sekundes
-            no_blue = rs is None or t - rs < BLUE_GRACE_S
-            for c, r in rows.items():
-                if c < len(cflags):
-                    r.flag_bits = int(cflags[c]) & (~FLAG_BLUE if no_blue else -1)
-        results = {}
+        results = self._results(f, m)
+        self._fill_flags(rows, f, t)
+        self._fill_laps(rows, f, results)
+        self._fill_state(rows, f, m, t, state)
+        race = stype == "race"
+        if race:
+            order = self._race_order(cars, rows, f, m, results, state)
+        else:
+            order = sorted(cars, key=lambda c: (rows[c].best_lap <= 0, rows[c].best_lap or 1e9, rows[c].number))
+        class_count = {}  # pozicijos (bendra ir klasės)
+        for i, c in enumerate(order, 1):
+            r = rows[c]
+            r.pos = i
+            class_count[r.class_id] = r.class_pos = class_count.get(r.class_id, 0) + 1
+        if race:
+            self._fill_changes(order, rows, m, state)
+        self._mark_fastest(order, rows)
+        if race:
+            self._race_gaps(order, rows, t)
+        else:
+            self._best_gaps(order, rows)
+        return [rows[c] for c in order]
+
+    @staticmethod
+    def _results(f, m) -> dict:
+        """Sesijos rezultatai iš YAML: idx -> eilutė."""
+        out = {}
         if m and f.SessionNum in m.sessions:
             for res in m.sessions[f.SessionNum].results:
                 try:
-                    results[int(res.get("CarIdx"))] = res
+                    out[int(res.get("CarIdx"))] = res
                 except (TypeError, ValueError):
                     pass
+        return out
+
+    def _fill_flags(self, rows, f, t):
+        """Kiekvienos mašinos vėliavos (juoda, meatball, mėlyna)."""
+        cflags = self.player.car_flags if self.player.car_flags is not None else f.CarIdxSessionFlags
+        if cflags is None:
+            return
+        rs = self.player._racing_since  # mėlyna nerodoma per pace / rolling start ir pirmas sekundes
+        no_blue = rs is None or t - rs < BLUE_GRACE_S
+        for c, r in rows.items():
+            if c < len(cflags):
+                r.flag_bits = int(cflags[c]) & (~FLAG_BLUE if no_blue else -1)
+
+    def _fill_laps(self, rows, f, results):
+        """Paskutinis, geriausias ratas, ratų skaičius ir paskutinių ratų istorija."""
+        last = f.CarIdxLastLapTime
+        best = f.CarIdxBestLapTime
+        lap_done = f.CarIdxLapCompleted
         for c, r in rows.items():
             lv = float(last[c]) if last is not None and last[c] > 0 else 0.0
             bv = float(best[c]) if best is not None and best[c] > 0 else 0.0
@@ -946,29 +973,37 @@ class TimingEngine:
                     lp = max(lp, int(res.get("LapsComplete") or 0))
                 except (TypeError, ValueError):
                     pass
-            if c < len(self.best_seen):
-                if bv > 0 and (self.best_seen[c] <= 0 or bv < self.best_seen[c]):
-                    self.best_seen[c] = bv
-                bv = self.best_seen[c] if self.best_seen[c] > 0 else bv
-                if lv > 0:
-                    self.last_seen[c] = lv
-                lv = lv or float(self.last_seen[c])
-                self.laps_seen[c] = max(int(self.laps_seen[c]), lp)
-                lp = int(self.laps_seen[c])
+            if bv > 0 and (self.best_seen[c] <= 0 or bv < self.best_seen[c]):
+                self.best_seen[c] = bv
+            bv = self.best_seen[c] if self.best_seen[c] > 0 else bv
+            if lv > 0:
+                self.last_seen[c] = lv
+            lv = lv or float(self.last_seen[c])
+            self.laps_seen[c] = max(int(self.laps_seen[c]), lp)
+            lp = int(self.laps_seen[c])
             r.last_lap, r.best_lap, r.laps = lv, bv, lp
-            if c < len(self.on_pit):
+            if self.on_pit[c]:
+                self._lap_pit.add(c)
+            hist = self.lap_hist.setdefault(c, [])
+            # naujas ratas: ratų skaičius padidėjo IR atsinaujino paskutinio rato laikas
+            # (iRacing laiką kartais atnaujina kiek vėliau nei ratų skaičių)
+            if lv > 0 and lp > 0 and (not hist or (lp > hist[-1][0] and abs(lv - hist[-1][1]) > 1e-4)):
+                hist.append((lp, lv, c in self._lap_pit))
+                self._lap_pit.discard(c)
                 if self.on_pit[c]:
                     self._lap_pit.add(c)
-                hist = self.lap_hist.setdefault(c, [])
-                # naujas ratas: ratų skaičius padidėjo IR atsinaujino paskutinio rato laikas
-                # (iRacing laiką kartais atnaujina kiek vėliau nei ratų skaičių)
-                if lv > 0 and lp > 0 and (not hist or (lp > hist[-1][0] and abs(lv - hist[-1][1]) > 1e-4)):
-                    hist.append((lp, lv, c in self._lap_pit))
-                    self._lap_pit.discard(c)
-                    if self.on_pit[c]:
-                        self._lap_pit.add(c)
-                    del hist[:-LAP_HIST]
-                r.recent = tuple((t, pit) for _, t, pit in hist)
+                del hist[:-LAP_HIST]
+            r.recent = tuple((lap_t, pit) for _, lap_t, pit in hist)
+
+    def _fill_state(self, rows, f, m, t, state):
+        """Vieta trasoje, boksai, padangos ir būsena (garage / out / pit / off / track)."""
+        prog_est = self.est_progress(t)
+        stale = self.is_stale(t)
+        tires = f.CarIdxTireCompound
+        declared = f.WeatherDeclaredWet
+        halted = self.known & self.in_world & ~self.on_pit & ~stale & (t - self.obs_t > STOPPED_S) & \
+            (state == STATE_RACING)
+        for c, r in rows.items():
             r.progress = float(prog_est[c]) if np.isfinite(prog_est[c]) else -1.0
             r.in_pit = bool(self.on_pit[c])
             r.pit_stops = int(self.pit_stops[c])
@@ -991,57 +1026,51 @@ class TimingEngine:
                 r.status = "off"
             else:
                 r.status = "track"
-        # --- Tvarka ---
-        if stype == "race":
-            grid = m.grid if m else {}
 
-            def key(c):
-                r = rows[c]
-                if state < STATE_RACING and grid:  # rikiuojantis į gridą iRacing pozicijos dar netikros
-                    p = grid.get(c, 0)
-                    return (0, p, 0.0) if p > 0 else (1, 999, float(r.number or 0) if str(r.number).isdigit() else 0.0)
-                if state < STATE_RACING or state >= STATE_CHECKERED:
-                    p = int(ipos[c]) if ipos is not None and ipos[c] > 0 else 0
-                    if p == 0 and c in results:
-                        p = int(results[c].get("Position") or 0)
-                    if p > 0:
-                        return (0, p, 0.0)
-                # be oficialios pozicijos - po tų, kurie ją turi (kitaip nebaigęs atsidurtų P1)
-                if self.known[c] and r.progress >= 0:
-                    if self.fin_done[c]:
-                        return (1, -float(self.fin_lap[c]), float(np.nan_to_num(self.fin_t[c], nan=1e9)))
-                    return (1, -r.progress, 0.0)
-                p = int(results.get(c, {}).get("Position") or 999)
-                return (2, p, 0.0)
-            order = sorted(cars, key=key)
-        else:
-            order = sorted(cars, key=lambda c: (rows[c].best_lap <= 0, rows[c].best_lap or 1e9, rows[c].number))
+    def _race_order(self, cars, rows, f, m, results, state) -> list:
+        """Lenktynių tvarka: prieš startą - gridas, trasoje - pagal progresą, po finišo - iRacing pozicijos."""
+        ipos = f.CarIdxPosition
+        grid = m.grid if m else {}
 
-        # Pozicijos (bendra ir klasės)
-        class_count = {}
-        for i, c in enumerate(order, 1):
+        def key(c):
             r = rows[c]
-            r.pos = i
-            class_count[r.class_id] = class_count.get(r.class_id, 0) + 1
-            r.class_pos = class_count[r.class_id]
+            if state < STATE_RACING and grid:  # rikiuojantis į gridą iRacing pozicijos dar netikros
+                p = grid.get(c, 0)
+                return (0, p, 0.0) if p > 0 else (1, 999, float(r.number or 0) if str(r.number).isdigit() else 0.0)
+            if state < STATE_RACING or state >= STATE_CHECKERED:
+                p = int(ipos[c]) if ipos is not None and ipos[c] > 0 else 0
+                if p == 0 and c in results:
+                    p = int(results[c].get("Position") or 0)
+                if p > 0:
+                    return (0, p, 0.0)
+            # be oficialios pozicijos - po tų, kurie ją turi (kitaip nebaigęs atsidurtų P1)
+            if self.known[c] and r.progress >= 0:
+                if self.fin_done[c]:
+                    return (1, -float(self.fin_lap[c]), float(np.nan_to_num(self.fin_t[c], nan=1e9)))
+                return (1, -r.progress, 0.0)
+            p = int(results.get(c, {}).get("Position") or 999)
+            return (2, p, 0.0)
+        return sorted(cars, key=key)
 
-        # Starto pozicijos ir pokytis per ratą
-        if stype == "race":
-            if state >= STATE_RACING and not self._race_started and m:
-                self._race_started = True
-                self.start_class_pos = self._start_positions(order, rows, m.grid)
-            for c in order:
-                r = rows[c]
-                if c in self.start_class_pos:
-                    r.pos_change_start = self.start_class_pos[c] - r.class_pos
-                prev = self.lap_pos.get(c)
-                if prev is None or prev[0] != r.laps:
-                    if prev is not None:
-                        self.pos_change_lap[c] = prev[1] - r.class_pos
-                    self.lap_pos[c] = (r.laps, r.class_pos)
-                r.pos_change_lap = self.pos_change_lap.get(c, 0)
+    def _fill_changes(self, order, rows, m, state):
+        """Pozicijų pokytis nuo starto ir per ratą."""
+        if state >= STATE_RACING and not self._race_started and m:
+            self._race_started = True
+            self.start_class_pos = self._start_positions(order, rows, m.grid)
+        for c in order:
+            r = rows[c]
+            if c in self.start_class_pos:
+                r.pos_change_start = self.start_class_pos[c] - r.class_pos
+            prev = self.lap_pos.get(c)
+            if prev is None or prev[0] != r.laps:
+                if prev is not None:
+                    self.pos_change_lap[c] = prev[1] - r.class_pos
+                self.lap_pos[c] = (r.laps, r.class_pos)
+            r.pos_change_lap = self.pos_change_lap.get(c, 0)
 
-        # Greičiausi ratai klasėse
+    @staticmethod
+    def _mark_fastest(order, rows):
+        """Greičiausi ratai klasėse ir asmeniniai rekordai."""
         fastest = {}
         for c in order:
             r = rows[c]
@@ -1054,22 +1083,19 @@ class TimingEngine:
             r.last_is_pb = r.last_lap > 0 and abs(r.last_lap - r.best_lap) < 1e-4
             r.last_is_fastest = r.last_is_pb and r.best_is_fastest
 
-        # --- Gap'ai ---
-        if stype == "race":
-            self._race_gaps(order, rows, t)
-        else:
-            leader_best = {}
-            prev_best = {}
-            for c in order:
-                r = rows[c]
-                if r.best_lap <= 0:
-                    continue
-                lb = leader_best.setdefault(r.class_id, r.best_lap)
-                r.gap = r.best_lap - lb if r.best_lap != lb else None
-                pb = prev_best.get(r.class_id)
-                r.interval = (r.best_lap - pb) if pb else None
-                prev_best[r.class_id] = r.best_lap
-        return [rows[c] for c in order]
+    @staticmethod
+    def _best_gaps(order, rows):
+        """Ne lenktynės: skirtumas pagal geriausią ratą klasėje."""
+        leader, prev = {}, {}
+        for c in order:
+            r = rows[c]
+            if r.best_lap <= 0:
+                continue
+            lb = leader.setdefault(r.class_id, r.best_lap)
+            r.gap = r.best_lap - lb if r.best_lap != lb else None
+            pb = prev.get(r.class_id)
+            r.interval = (r.best_lap - pb) if pb else None
+            prev[r.class_id] = r.best_lap
 
     def _start_positions(self, order, rows, grid) -> dict:
         """Starto pozicijos klasėje: matėm startą - kaip rikiavosi; programa įjungta vėliau - pagal gridą."""
