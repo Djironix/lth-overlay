@@ -177,7 +177,7 @@ def test_driver_name_is_me_not_the_teammate_in_the_car():
     assert eng.snapshot().driver_name == own.name
 
 
-def test_team_page_lap_time_rounds_before_splitting():
+def test_short_lap_time_rounds_before_splitting():
     from lth_timing.fmt import hour_minute, lap_time
     assert lap_time(107.5, 1, minutes=False) == "1:47.5" and lap_time(119.96, 1, minutes=False) == "2:00.0"
     assert hour_minute(14 * 3600 + 5 * 60 + 59) == "14:05" and hour_minute(86400 + 60) == "00:01"
@@ -208,8 +208,7 @@ def test_old_units_stay_as_they_were(tmp_path):
     w = c.data["profiles"]["race"]["widgets"]
     assert (w["dash"]["unit"], w["dash__2"]["unit"], w["inputs"]["unit"]) == ("mph", "kmh", "kmh")
     assert w["fuel"]["unit"] == w["fuel_strategy"]["unit"] == "gal"
-    assert w["team_fuel"]["unit"] == "gal"  # naujas valdiklis ima bendrą
-    assert c.data["profiles"]["league"]["widgets"]["team_fuel"]["unit"] == "gal"
+    assert c.data["profiles"]["league"]["widgets"]["fuel_strategy"]["unit"] == "gal"  # naujas valdiklis ima bendrą
     c.save()
     again = Config(c.path)
     assert again.data == c.data

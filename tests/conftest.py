@@ -39,7 +39,6 @@ def make_app(qapp, cfg_dir):
     yield make
     for app in apps:
         app.phone.stop(wait_s=2.0)
-        app.team.stop()
         app.obs.stop()
         app.stream.stop()
         app.chat.stop()

@@ -139,6 +139,7 @@ def _upgrade(text: bytes) -> dict:
         if changed:
             notice("opacity", "Overlay backgrounds are darker now, so text is easier to read. "
                               "To change it: Widgets > Look > Background opacity.")
+    _drop_gone(raw)
     _upgrade_units(raw, ver)
     # v5: nauji valdikliai ir laukai ateina iš numatytų reikšmių (_merge)
     raw["version"] = CONFIG_VERSION
@@ -146,6 +147,35 @@ def _upgrade(text: bytes) -> dict:
     if not all(isinstance(p, dict) for p in data["profiles"].values()):
         raise ValueError("bad profiles")
     return data
+
+
+# v0.10.2: Team skirtukas ir jo valdikliai išimti
+GONE_WIDGETS = ("team_fuel", "stint_plan")
+
+
+def _drop_gone(raw: dict):
+    """Išimtų dalių likučiai: komandos kodas, valdiklių nustatymai, kopijos ir jų vietos Studio scenose."""
+    def gone(name) -> bool:
+        return isinstance(name, str) and name.split("__")[0] in GONE_WIDGETS
+    raw.pop("team", None)
+    raw.pop("seen_team", None)
+    if isinstance(raw.get("copies"), list):
+        raw["copies"] = [c for c in raw["copies"] if not (isinstance(c, dict) and gone(c.get("base")))]
+    else:
+        raw.pop("copies", None)  # netinkamas laukas neturi išmesti visų nustatymų
+    profiles = raw.get("profiles")
+    for prof in (profiles.values() if isinstance(profiles, dict) else ()):
+        ws = prof.get("widgets") if isinstance(prof, dict) else None
+        if isinstance(ws, dict):
+            for name in [n for n in ws if gone(n)]:
+                del ws[name]
+            if isinstance(ws.get("fuel"), dict):
+                ws["fuel"].pop("teammate", None)
+    pkg = raw.get("stream_pkg")
+    custom = pkg.get("custom") if isinstance(pkg, dict) else None
+    for scene, items in (list(custom.items()) if isinstance(custom, dict) else ()):
+        if isinstance(items, list):
+            custom[scene] = [i for i in items if not (isinstance(i, dict) and gone(i.get("w")))]
 
 
 def _upgrade_units(raw: dict, ver: int):

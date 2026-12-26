@@ -2,6 +2,10 @@
 
 Vartotojams skirtas tekstas - `packaging/README.txt`.
 
+## v0.10.2 — Team išimtas (2026-12-26)
+- Savininko sprendimu išimti Team skirtukas, Team fuel, Stint plan ir komandos ryšys (`team.py`, `teamlink.py`,
+  `stintplan.py`). Kodas lieka git istorijoje (`ea8b62d`). `config._drop_gone` išvalo likučius iš senų nustatymų.
+
 ## v0.10.1 — Studio eksportas ir importas (2026-12-26)
 - `studioshare.py`: `.lthstudio` (zip: studio.json, logotipas, medija). Svetimas failas perrenkamas iš žinomų laukų (`clean`),
   failų rūšis - pagal turinį, dydžiai skaičiuojami skaitant. Slapti laukai, eteris, kamera ir surinkta suma neeksportuojami.

@@ -20,10 +20,7 @@ class FuelWidget(PanelWidget):
     MIN_WIDTH = 190
 
     def content_key(self, snap):
-        p, self._who = snap.player, ""
-        if self.cfg.get("teammate"):
-            from ..team import teammate_player
-            p, self._who = teammate_player(self.ctx, snap) or (p, "")
+        p = snap.player
         if p is None or not p.valid or not math.isfinite(p.fuel_l):
             self._view = None
             return None
@@ -50,7 +47,7 @@ class FuelWidget(PanelWidget):
             lines.append(("Per lap", "measuring - drive a clean lap", "dim"))
         pct = p.fuel_pct if math.isfinite(p.fuel_pct) else (p.fuel_l / p.fuel_max_l if p.fuel_max_l else math.nan)
         self._view = (f"{p.fuel_l * k:.1f}{u}", round(pct, 3) if math.isfinite(pct) else None, tuple(lines))
-        return (self._view, self._who, self.width())
+        return (self._view, self.width())
 
     def desired_height(self) -> int:
         n = len(self._view[2]) if self._view else 1
@@ -62,7 +59,7 @@ class FuelWidget(PanelWidget):
                 self.card(p, "FUEL")
             return
         level, pct, lines = self._view
-        y = self.card(p, "FUEL", self.elide(self._who, self.width() * 0.6, "small"))
+        y = self.card(p, "FUEL")
         x0 = self.pad() * 1.4
         w = self.width() - 2 * x0
         lh = self.lh()

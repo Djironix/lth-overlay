@@ -25,22 +25,21 @@ from .pages import (AboutPage, AppearancePage, DiagnosticsPage, GeneralPage, Hot
 from .preview import PreviewRenderer
 from .drivers_page import DriversPage
 from .stream_page import StreamPage
-from .team_page import TeamPage
 from .history_page import HistoryPage
 from .telemetry_page import TelemetryPage
 from .style import T, icon, qcolor, qss, ui_font
 
 # Viršutinis meniu (GoFast stiliaus „piliulės“) ir nustatymų meniu (krumpliaratis)
 NAV_MAIN = (("overview", "Overview"), ("widgets", "Widgets"), ("layout", "Layout"), ("appearance", "Appearance"),
-            ("telemetry", "Telemetry"), ("history", "History"), ("team", "Team"), ("drivers", "Drivers"), ("stream", "Stream"))
+            ("telemetry", "Telemetry"), ("history", "History"), ("drivers", "Drivers"), ("stream", "Stream"))
 NAV_MORE = (("profiles", "Profiles", "layers"),
             ("hotkeys", "Hotkeys", "keyboard"), ("general", "General", "settings"),
             ("performance", "Performance", "activity"), ("diagnostics", "Diagnostics", "bug"), ("about", "About", "info"))
-HIGHLIGHT = "team"  # apvestas auksu, kol žmogus jo neatidarė - naujas skirtukas (0.10)
+HIGHLIGHT = "appearance"  # apvestas auksu, kol žmogus jo neatidarė - kad pastebėtų temas
 PAGES = {"overview": OverviewPage, "widgets": WidgetsPage, "layout": LayoutPage, "profiles": ProfilesPage,
          "appearance": AppearancePage, "hotkeys": HotkeysPage, "general": GeneralPage,
          "performance": PerformancePage, "diagnostics": DiagnosticsPage, "about": AboutPage,
-         "stream": StreamPage, "drivers": DriversPage, "team": TeamPage,
+         "stream": StreamPage, "drivers": DriversPage,
          "telemetry": TelemetryPage, "history": HistoryPage}
 
 

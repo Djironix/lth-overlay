@@ -1,13 +1,18 @@
-LTH Overlays 0.10.1
+LTH Overlays 0.10.2
 ===================
 
-In-house iRacing overlays for the LTH community. 38 widgets, all set up from one Control
+In-house iRacing overlays for the LTH community. 36 widgets, all set up from one Control
 Center window: Standings, Relative, Battle analysis, Lap history, Delta bar, Lap timer,
 Sectors, Session, Race engineer, Flags, Radar, Overtake alert, Rejoin indicator,
-Pit helper, Pit commands, Pit window, Incidents, Stint, Team fuel, Stint plan, Formation,
+Pit helper, Pit commands, Pit window, Incidents, Stint, Formation,
 Radio, Fuel, Fuel strategy, Dash, Inputs, G-force, Tyres, Car setting changes, Engine
 warnings, Track map, Flat track map, Weather, Rain Master, Garage cover, Stream chat,
 Connection and Performance.
+
+New in 0.10.2
+-------------
+- The Team tab is gone, with the Team fuel and Stint plan widgets. Your own Fuel, Fuel strategy and Stint
+  widgets work as before.
 
 New in 0.10.1
 -------------
@@ -20,11 +25,6 @@ Share your Studio
 
 New in 0.10.0
 -------------
-Team races
-- Team fuel: see your teammate's fuel, laps left and pit stops while you wait. One person makes a team
-  code in Control Center > Team, the others paste it.
-- Stint plan: who drives when, and how the plan compares with the race. Shared with the whole team.
-
 Second screen
 - Overlays on a phone or tablet: Control Center > General > Phone view. Scan the code. Both must be on the same Wi-Fi.
 

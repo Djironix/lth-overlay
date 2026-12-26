@@ -13,7 +13,6 @@ import socket
 import ssl
 import struct
 import threading
-import time
 from urllib.parse import urlparse
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -68,7 +67,7 @@ def _xor(data: bytes, key: bytes) -> bytes:
     return (int.from_bytes(data, "big") ^ int.from_bytes(k, "big")).to_bytes(len(data), "big")
 
 
-def parse_frame(buf: bytearray, limit: int = MAX_MESSAGE):
+def parse_frame(buf: bytearray):
     """-> (fin, opcode, payload, used) arba None, jei kadras dar nepilnas."""
     if len(buf) < 2:
         return None
@@ -85,7 +84,7 @@ def parse_frame(buf: bytearray, limit: int = MAX_MESSAGE):
             return None
         n = struct.unpack("!Q", bytes(buf[2:10]))[0]
         i = 10
-    if n > limit:
+    if n > MAX_MESSAGE:
         raise WsError("frame too large")
     key = None
     if b1 & 0x80:
@@ -103,8 +102,6 @@ def parse_frame(buf: bytearray, limit: int = MAX_MESSAGE):
 
 class WebSocket:
     """Vienas ryšys. send_* galima kviesti iš kelių gijų, recv - tik iš vienos."""
-
-    max_message = MAX_MESSAGE  # galima sumažinti konkrečiam ryšiui (teamlink)
 
     def __init__(self, url: str, timeout: float = 10.0, headers: dict | None = None):
         u = urlparse(url)
@@ -175,9 +172,6 @@ class WebSocket:
     def send_text(self, text: str):
         self._send(OP_TEXT, text.encode("utf-8"))
 
-    def send_binary(self, data: bytes):
-        self._send(OP_BINARY, data)
-
     def ping(self, data: bytes = b""):
         self._send(OP_PING, data)
 
@@ -190,7 +184,7 @@ class WebSocket:
         if timeout is not None:
             self.sock.settimeout(timeout)
         while True:
-            fr = parse_frame(self._buf, self.max_message)
+            fr = parse_frame(self._buf)
             if fr is None:
                 if self.closed:
                     raise WsClosed()
@@ -231,7 +225,7 @@ class WebSocket:
                 continue
             if op == OP_CONT:
                 self._frags.append(payload)
-                if sum(len(f) for f in self._frags) > self.max_message:
+                if sum(len(f) for f in self._frags) > MAX_MESSAGE:
                     raise WsError("message too large")
                 if fin:
                     data = b"".join(self._frags)
@@ -240,19 +234,10 @@ class WebSocket:
                 continue
             raise WsError(f"bad opcode {op}")
 
-    def close(self, code: int = 1000, linger: float = 0.0):
-        """linger - tiek s laukiama, kol serveris viską perskaitys ir pats užsidarys. Uždarius su neperskaitytais
-        duomenimis ryšys nutraukiamas (RST), o Windows tada išmeta ir tai, ką ką tik išsiuntėm."""
+    def close(self, code: int = 1000):
         if not self.closed:
             try:
                 self._send(OP_CLOSE, struct.pack("!H", code))
-                if linger > 0:
-                    self.sock.shutdown(socket.SHUT_WR)
-                    end = time.monotonic() + linger
-                    while (left := end - time.monotonic()) > 0:
-                        self.sock.settimeout(left)
-                        if not self.sock.recv(65536):
-                            break
             except OSError:
                 pass
         self.closed = True

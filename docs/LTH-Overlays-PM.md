@@ -1,6 +1,6 @@
 # LTH Overlays — dabartinė būklė ir taisyklės
 
-Atnaujinta: 2026-12-26 · Versija: **0.10.1**
+Atnaujinta: 2026-12-26 · Versija: **0.10.2**
 
 LTH bendruomenės iRacing overlay paketas (neparduodamas). Svarbiausia: tikslūs gap'ai, kurie nešokinėja, ir stream
 įrankiai vienoje programoje. Ką davė kiekviena versija - `docs/archive/versijos.md`; pradinis planas -
@@ -15,20 +15,19 @@ LTH bendruomenės iRacing overlay paketas (neparduodamas). Svarbiausia: tikslūs
 - Antivirusai: jokio PyInstaller one-file, UPX, klaviatūros kabliukų, admin teisių, `shell=True`. `.exe` ir ikonos nekeisti.
 - iRacing atmintis tik skaitoma. Žaidimui siunčiamos tik pit komandos, kurias žmogus paspaudė pats.
 - Studio veikia tik programos lange, ne naršyklėje.
-- Slapti dalykai (Streamlabs, OBS slaptažodis, komandos kodas) niekada nerodomi ekrane, žurnale ir scenų būsenoje.
+- Slapti dalykai (Streamlabs ir OBS slaptažodis) niekada nerodomi ekrane, žurnale ir scenų būsenoje.
 - Vartotojo nustatymai po atnaujinimo išlieka. Keičiant formatą - `CONFIG_VERSION` ir testas su sena konfigūracija.
 
 ## 2. Kodo žemėlapis
 
 | Kur | Kas |
 | --- | --- |
-| `lth_timing/` | Variklis be Qt: `engine.py` (gap'ai, standings, relative), `player.py` (mano mašina, kuras), `sessioninfo.py` (sesijos YAML), `irsdk.py` (atminties skaitymas), `stintplan.py`, `rain_tips.py`, `telemetry.py`, `sim.py` (simuliuotos lenktynės) |
+| `lth_timing/` | Variklis be Qt: `engine.py` (gap'ai, standings, relative), `player.py` (mano mašina, kuras), `sessioninfo.py` (sesijos YAML), `irsdk.py` (atminties skaitymas), `rain_tips.py`, `telemetry.py`, `sim.py` (simuliuotos lenktynės) |
 | `lth_overlays/app.py`, `window.py`, `widgets/` | Programa, bazinis langas, visi overlay'ai |
 | `lth_overlays/registry.py` | Visų overlay'ų sąrašas ir nustatymai. Formos sukuriamos iš jo |
 | `lth_overlays/theme.py` | Temos, šriftai, kontrastas, spalvos daltonikams |
 | `lth_overlays/control/` | Control Center puslapiai |
 | `lth_overlays/obs.py`, `streampkg.py`, `studioshare.py`, `obsws.py`, `chat.py`, `data/stream/` | OBS serveris, stream scenos, OBS valdymas, chatas, Studio |
-| `team.py`, `teamlink.py`, `control/team_page.py` | Komandos kuras ir stintų planas (šifruota, per viešą arba savo MQTT serverį) |
 | `phone.py`, `phone_page.py`, `lan.py`, `qr.py` | Vaizdas telefone ar planšetėje tame pačiame tinkle |
 | `guard.py`, `lth_boot.py`, `updater.py` | Ribos, saugus režimas, atnaujinimai ir grįžimas prie senos versijos |
 | `config.py`, `pb.py`, `fuelmem.py`, `sessions.py`, `files.py` | Kas saugoma `%APPDATA%\LTH Overlays` |
@@ -59,7 +58,6 @@ LTH bendruomenės iRacing overlay paketas (neparduodamas). Svarbiausia: tikslūs
 - [ ] Pit komandos, mėlyna vėliava, padangų mišiniai, rodmenys po finišo
 - [ ] iRacing FPS su overlay'ais ir tikra vaizdo plokšte
 - [ ] Kelių valandų stream'as su OBS, kamera ir Streamlabs
-- [ ] Komandos kuras per tikrą komandinę lenktynę (du kompiuteriai, skirtingi tinklai)
 - [ ] Telefonas: iPhone Safari ir Android Chrome tame pačiame Wi-Fi
 - [ ] Trys monitoriai, 49 colių ekranas
 
