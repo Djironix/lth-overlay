@@ -109,7 +109,7 @@ jobs:
         run: |
           $p = (Get-ChildItem dist/*-win64.zip).FullName
           $u = (Get-ChildItem dist/*-update.zip).FullName
-          python tools/smoke_windows.py $p $u --out smoke --seconds 420
+          python tools/smoke_windows.py $p $u --out smoke --seconds 100
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

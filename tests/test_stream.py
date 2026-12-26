@@ -649,7 +649,7 @@ def test_obs_wide_game_fit_and_order(qapp):
             t = _last(fake, "SetSceneItemTransform", 4, n2)["sceneItemTransform"]
             assert _box(t) == (0.0, 0.0, 1920.0, 1080.0)
             assert (t["boundsType"], t["alignment"], t["boundsAlignment"]) == ("OBS_BOUNDS_SCALE_INNER", 5, 0)
-            assert ws.game_fit == (*size, 1920, 1080)
+            assert _wait(lambda: ws.game_fit == (*size, 1920, 1080), qapp=qapp)  # įrašo kita gija, jau išsiuntusi
             # nesikeičia - nebesiunčiama
             n3 = len(fake.requests)
             c1 = ws.check_count
