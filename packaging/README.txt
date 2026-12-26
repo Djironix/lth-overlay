@@ -1,4 +1,4 @@
-LTH Overlays 0.9.2
+LTH Overlays 0.9.3
 ==================
 
 In-house iRacing overlays for the LTH community. 35 widgets, all set up from one Control
@@ -7,6 +7,37 @@ Sectors, Session, Race engineer, Flags, Radar, Overtake alert, Rejoin indicator,
 Pit helper, Pit commands, Pit window, Incidents, Stint, Formation, Radio, Fuel, Dash,
 Inputs, G-force, Tyres, Car setting changes, Engine warnings, Track map, Flat track map,
 Weather, Rain Master, Garage cover, Stream chat, Connection and Performance.
+
+New in 0.9.3
+------------
+Racing
+- Relative: time spent in the pits or stopped no longer counts as gap. A car right behind you after a
+  pit stop shows its real distance, and a crashed car ahead no longer shows +48 s.
+- "Slow car ahead" also warns about a car standing on the track.
+- Laps left and fuel to finish are right on the last lap, after the flag, and in races limited by both
+  laps and time.
+- Dash: the shift light uses the car's own shift point.
+- Wet or dry tyres are read from the car, so dry compounds no longer show W or "try dry tyres".
+- Pit stops, fuel average and stint time survive a game freeze.
+- Positions gained count from the grid when the app starts mid-race.
+- iRacing's blue flag shows during the race. It stays off while you're in the pits.
+- Team races: the incident warning uses the team's count.
+- After the finish, gaps stay as they were on the line.
+- Pit commands only flash when the command was really sent.
+- Overlays go away when iRacing crashes.
+
+Safety
+- The app watches its own memory, CPU and disk use and closes itself long before it could bother your PC.
+- If it freezes, it closes instead of staying on top of the game.
+- After several failed starts it opens in safe mode. An update that keeps crashing is rolled back.
+- Settings survive a locked or damaged file: the last good copy is used.
+- Laps of old sessions are kept up to 1 GB. Saved and best laps are never removed.
+
+Stream
+- Other web pages can't reach the overlay server.
+- Streamlabs links are hidden and are no longer sent to the stream pages.
+- Studio Undo and Stream Control no longer overwrite each other's changes.
+- Inputs works in OBS even when it's hidden on your screen.
 
 New in 0.9.2
 ------------

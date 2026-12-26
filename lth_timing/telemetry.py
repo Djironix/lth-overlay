@@ -132,7 +132,12 @@ class LapRecorder:
             return
         if on_pit:
             self._pit = True
-        self._buf.append((t, pct) + self._chan(v) if self.enabled else (t, pct))
+        row = (t, pct) + self._chan(v) if self.enabled else (t, pct)
+        buf = self._buf
+        if len(buf) > 1 and abs(buf[-1][1] - pct) < 1e-6 and abs(buf[-2][1] - pct) < 1e-6:
+            buf[-1] = row  # stovi vietoje (boksai, garažas): anksčiau ~65 MB per valandą
+        else:
+            buf.append(row)
 
     @staticmethod
     def _chan(v) -> tuple:

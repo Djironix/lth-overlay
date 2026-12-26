@@ -53,3 +53,33 @@ def test_page_version_is_remembered(qapp, tmp_path, monkeypatch):
     assert a.stream.obs.old_page
     a.stream._page_refreshed()
     assert a.config.data["stream_ui"]["page"] == VERSION
+
+
+def test_waiting_in_the_car_does_not_fill_the_memory():
+    """Iki 0.9.3 stovint boksuose telemetrija kaupėsi be ribos (~65 MB per valandą)."""
+    from lth_timing.sim import SimRace
+    from lth_timing.telemetry import LapRecorder
+    sim = SimRace(n_cars=2, record=False)
+    f = sim.step()
+    rec = LapRecorder()
+    rec.enabled = True
+    n = 0
+
+    def go(pct):
+        nonlocal n
+        n += 1
+        f.values["SessionTime"] = 100.0 + n / 60
+        f.values["LapDistPct"] = pct
+        rec.sample(f, True)
+    for pct in (0.999, 0.0005):  # linija: ratas pradedamas
+        go(pct)
+    for i in range(300):
+        go(0.001 + i * 0.0005)
+    moving = len(rec._buf)
+    assert moving >= 300
+    for _ in range(6000):
+        go(0.1505)
+    assert len(rec._buf) <= moving + 3
+    for i in range(300):  # pajudėjus vėl rašoma viskas
+        go(0.151 + i * 0.0005)
+    assert len(rec._buf) >= moving + 300

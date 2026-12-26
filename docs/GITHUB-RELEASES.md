@@ -26,6 +26,7 @@ persikrauna. Nustatymai (`%APPDATA%\LTH Overlays`) lieka.
 ## 2. Kiekvienas naujas išleidimas
 
 1. `lth_timing/__init__.py` - padidink `VERSION` (pvz. `0.7.1`).
+   Tos pačios versijos antrą kartą išleisti negalima: jau atsinaujinę žmonės pakeistų failų negautų.
 2. `packaging/README.txt` - parašyk skyrių `New in 0.7.1` (jis tampa Release aprašymu).
 3. Commit ir push, tada vienas iš dviejų:
    - `git tag v0.7.1 && git push --tags`, arba

@@ -1,6 +1,6 @@
 # LTH Overlays — produkto ir darbų planas (handoff)
 
-Atnaujinta: 2026-12-26 · Dabartinė versija: **v0.9.2** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
+Atnaujinta: 2026-12-26 · Dabartinė versija: **v0.9.3** · Toliau: Windows patikra (pit komandos, OBS, chat, telemetrija gyvai), E2 atnaujinimų pranešimas, E3 balsas
 
 ---
 
@@ -27,6 +27,22 @@ Atnaujinta: 2026-12-26 · Dabartinė versija: **v0.9.2** · Toliau: Windows pati
    - Antivirusams draugiškai: jokio PyInstaller one-file, UPX, klaviatūros hook'ų, admin teisių ar kodo atsisiuntimo.
 
 ---
+
+## v0.9.3 — audito klaidos, saugumas, apsauga, testai Windows'e (2026-12-26)
+- Relative: `engine._excess / lost / hist_l` - sustojus ar šliaužiant sugaištas laikas atimamas iš gap'o; įprastame
+  važiavime rezultatas tas pats. Finišas: `_finish_update`, `fin_lap / fin_t`. Laikas: `_race_time`, `_timed_laps_left`.
+- Telemetrijos trūkis > 5 s: `_resume` - valoma tik gap'ų istorija. `irsdk.STALE_S`: 15 s be naujo kadro - atsijungiam.
+- Padangos: `SessionModel.tire_types`, `tire_wet()`; sūkiai: `shift_rpm / blink_rpm / redline_rpm`.
+- `lth_overlays/guard.py`: ribos (LIMITS), užstrigusi UI gija, saugus režimas (run.json), disko valymas, Job Object 3 GB.
+  Naujos versijos bandomasis laikotarpis - `updates/trial.json` (lth_boot).
+- `config.py`: `config.json.bak`, užrakintas failas neperrašomas. `log.py` (ui.log su riba), `files.py` (atominis rašymas).
+- `obs.py`: Sec-Fetch-Site, <= 8 pločiai valdikliui, <= 2 nauji valdikliai per tiką, <= 96 ryšiai, raktas POST'ui.
+  `state.json` - tik `alert_set / chat_set`. Studio siunčia pakeitimus (merge patch), taisyklės - `data/stream/logic.js`.
+- Po atnaujinimo OBS „LTH Graphics“ puslapis perkraunamas vieną kartą (`ObsWs.old_page`).
+- CI: `.github/workflows/ci.yml` - testai Linux ir Windows, supakuotos programos bandymas (`tools/smoke_windows.py`).
+  Leidimas publikuoja būtent patikrintą paketą; tos pačios versijos antrą kartą išleisti negalima.
+- Priklausomybės su SHA-256 (`packaging/requirements-*.txt`, `tools/update_lock.py`).
+- Nepatikrinta: tikras iRacing, tikra vaizdo plokštė.
 
 ## v0.9.2 — logotipai, Inputs slinkimas, LT raidės (2026-12-26)
 - Logotipai iš github.com/filippofilip95/car-logos-dataset per `tools/build_logos.py` (ženklas be užrašo, tamsūs - šviesūs).
