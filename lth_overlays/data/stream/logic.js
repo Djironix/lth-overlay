@@ -8,7 +8,9 @@
 })(function () {
   "use strict";
   const W = 1920, H = 1080;
-  const SCENES = ["intro", "starting", "live", "brb", "outro"];
+  // the app's list: obs.py STREAM_SCENES, STREAM_TITLES
+  const SCENE_TITLES = {intro: "Intro", starting: "Not in game", live: "Live", brb: "BRB", outro: "Outro"};
+  const SCENES = Object.keys(SCENE_TITLES);
   const BAR_ITEMS = ["viewers", "last_donation", "top_donor", "last_follow", "last_sub"];
   const LAYOUT = {
     camera: {s: [384, 216], m: [480, 270], l: [640, 360], margin: 40},
@@ -182,6 +184,6 @@
   }
   function linkOk(url, kind) { return SL_RE[kind].test(cleanLink(url)); }
 
-  return {W, H, SCENES, BAR_ITEMS, LAYOUT, DEFAULT_STATE, clone, isEmpty, esc, same, diff, patch, rebase, studioState,
+  return {W, H, SCENES, SCENE_TITLES, BAR_ITEMS, LAYOUT, DEFAULT_STATE, clone, isEmpty, esc, same, diff, patch, rebase, studioState,
           camRect, gameRect, overlayBox, scaleRect, sideRect, cleanLink, linkOk};
 });

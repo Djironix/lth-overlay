@@ -26,6 +26,8 @@ from PySide6.QtCore import QObject, Qt, Signal
 from lth_timing import VERSION
 
 from . import wsclient
+from .log import log_exc
+from .obs import STREAM_SCENES as SCENES
 from .obsws import ObsWs
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "stream")
@@ -33,7 +35,6 @@ FONTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "fo
 DEFAULT_LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "brand", "lth-logo.png")
 PLACEHOLDER_LOGO = os.path.join(DATA_DIR, "placeholder-logo.png")
 
-SCENES = ("intro", "starting", "live", "brb", "outro")
 OBS_KEYS = ("scene", "camera", "layout", "streamlabs", "game_frame")  # būsenos laukai, keičiantys OBS šaltinius
 GAME_FRAMES = ("ui", "screen")
 QUALITIES = ("full", "light", "still")  # stream puslapio fonas: 30 k/s, 15 k/s, nejudantis
@@ -53,7 +54,7 @@ MEDIA_DEFAULTS = {"fit": "cover", "loop": True, "sound": True, "volume": 1.0, "g
 MEDIA_TYPES = {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif", "webp": "image/webp",
                "mp4": "video/mp4", "mov": "video/quicktime", "webm": "video/webm", "mkv": "video/webm"}
 _LOGO_RE = re.compile(r"stream_logo(?:-\d+)?\.(?:png|jpg|gif|webp)")
-_MEDIA_RE = re.compile(r"stream_media_(intro|starting|live|brb|outro)(?:-\d+)?\.(png|jpg|gif|webp|mp4|mov|webm|mkv)")
+_MEDIA_RE = re.compile(rf"stream_media_({'|'.join(SCENES)})(?:-\d+)?\.({'|'.join(MEDIA_TYPES)})")
 
 DEFAULT_LAYOUT = {
     "canvas": [1920, 1080],
@@ -157,6 +158,20 @@ def widget_problem(url: str, kind: str) -> str:
     return f"Not a {what} link. In Streamlabs open {what} and press Click to copy Widget URL."
 
 
+def chat_source(config_data: dict) -> tuple:
+    """(twitch, youtube) iš Stream chat valdiklio nustatymų - kaip valdiklis pats konfigūruoja chat centrą.
+    Dabartinio profilio valdiklis (jei nustatytas kanalas arba jis rodomas); kitaip - pirmas profilis su kanalu."""
+    profs = config_data.get("profiles") or {}
+    cur = ((profs.get(config_data.get("profile", "race")) or {}).get("widgets") or {}).get("chat") or {}
+    if cur.get("twitch") or cur.get("youtube") or cur.get("visible"):
+        return str(cur.get("twitch") or ""), str(cur.get("youtube") or "")
+    for p in profs.values():
+        c = ((p or {}).get("widgets") or {}).get("chat") or {}
+        if c.get("twitch") or c.get("youtube"):
+            return str(c.get("twitch") or ""), str(c.get("youtube") or "")
+    return "", ""
+
+
 # ---------------------------------------------------------------- failai
 def load_layout(path: str | None = None) -> dict:
     path = path or os.path.join(DATA_DIR, "layout.json")
@@ -165,6 +180,7 @@ def load_layout(path: str | None = None) -> dict:
         with open(path, encoding="utf-8") as fh:
             raw = json.load(fh)
     except (OSError, ValueError):
+        log_exc("stream_layout", "stream layout.json could not be read")
         return lay
     if isinstance(raw, dict):
         for k in ("canvas", "camera"):
@@ -238,6 +254,7 @@ def load_themes(path: str | None = None) -> list:
         with open(path, encoding="utf-8") as fh:
             return parse_themes(fh.read())
     except (OSError, ValueError):
+        log_exc("stream_themes", "stream themes could not be read")
         return []
 
 
@@ -312,11 +329,104 @@ def _check_rect(v, what):
     _need(isinstance(v, list) and len(v) == 4 and all(_num_ok(x) for x in v) and v[2] > 0 and v[3] > 0, what)
 
 
-STUDIO_KEYS = ("theme", "scene", "game_frame", "quality", "goal", "brand", "texts", "camera", "countdown", "bar", "layout",
-               "style", "custom", "media", "streamlabs")
 _STR_FIELDS = {"brand": ("title", "subtitle", "logo", "accent", "accent2"),
                "camera": ("name", "corner", "size", "source", "device", "device_name"), "bar": ("pos",)}
 _BOOL_FIELDS = {"camera": ("show", "mirror"), "bar": ("show",)}
+
+
+def _strings(v) -> bool:
+    return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+
+# Skyrių tikrinimai: blogas - ValueError, grąžina tai, kas įrašoma (perteklius išmetamas).
+def _check_brand(v: dict) -> dict:
+    _need(_strings(v.get("socials", [])), "brand.socials")
+    pal = v.get("palette", {})
+    _need(isinstance(pal, dict) and all(isinstance(x, str) for x in pal.values()), "brand.palette")
+    return v
+
+
+def _check_camera(v: dict) -> dict:
+    _need(v.get("source", "lth") in ("lth", "obs"), "camera.source")
+    return v
+
+
+def _check_goal(v: dict) -> dict:
+    for f, n in (("title", 80), ("currency", 8)):
+        _need(isinstance(v.get(f, ""), str) and len(v.get(f, "")) <= n, "goal")
+    for f in ("target", "raised", "raised_edit"):
+        _need(_num_ok(v.get(f, 0)) and 0 <= v.get(f, 0) <= 1e13, "goal")
+    return {f: v[f] for f in ("title", "currency", "target", "raised", "raised_edit") if f in v}
+
+
+def _check_texts(v: dict) -> dict:
+    _need(all(isinstance(x, str) for x in v.values()), "texts")
+    return v
+
+
+def _check_countdown(v: dict) -> dict:
+    _need(_num_ok(v.get("end_ms", 0)), "countdown.end_ms")
+    return v
+
+
+def _check_bar(v: dict) -> dict:
+    _need(_strings(v.get("items", [])), "bar.items")
+    return dict(v, items=[x for x in v["items"] if x in BAR_ITEMS]) if "items" in v else v
+
+
+def _check_streamlabs(v: dict) -> dict:
+    v = {f: v[f] for f in ("alert_url", "chat_url") if f in v}
+    _need(all(isinstance(x, str) and len(x) <= 2000 for x in v.values()), "streamlabs")
+    return v
+
+
+def _check_layout(v: dict) -> dict:
+    for els in v.values():
+        _need(isinstance(els, dict), "layout")
+        for el in els.values():
+            _need(isinstance(el, dict), "layout")
+            _need(all(el.get(f) is None or _num_ok(el[f]) for f in ("x", "y", "s")), "layout")
+            _need(el.get("hidden") is None or isinstance(el["hidden"], bool), "layout")
+            if el.get("rect") is not None:
+                _check_rect(el["rect"], "layout rect")
+    return v
+
+
+def _check_style(v: dict) -> dict:
+    for el in v.values():
+        _need(isinstance(el, dict) and all(_scalar_ok(x) for x in el.values()), "style")
+    return v
+
+
+def _check_custom(v: dict) -> dict:
+    """Laisvi tekstai {id, text} ir LTH overlay'ai {id, w, name, nw, nh, lw}."""
+    for items in v.values():
+        _need(isinstance(items, list), "custom")
+        for it in items:
+            _need(isinstance(it, dict) and isinstance(it.get("id"), str) and it["id"]
+                  and isinstance(it.get("text", ""), str), "custom")
+            if "w" in it:  # LTH overlay'us (Relative, Standings...); ištrinta kopija - tiesiog tuščias langelis
+                _need(isinstance(it["w"], str) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", it["w"]) is not None
+                      and isinstance(it.get("name", ""), str)
+                      and all(_num_ok(it.get(f, 1)) and 0 < it.get(f, 1) < 10000 for f in ("nw", "nh", "lw")), "custom")
+    return v
+
+
+def _check_media(v: dict) -> dict:
+    for sc, m in v.items():
+        _need(sc in SCENES and isinstance(m, dict), "media")
+        _need(m.get("fit", "cover") in ("cover", "contain"), "media.fit")
+        for f in ("loop", "sound", "graphics"):
+            _need(isinstance(m.get(f, True), bool), f"media.{f}")
+        _need(_num_ok(m.get("volume", 1.0)) and 0 <= m.get("volume", 1.0) <= 1, "media.volume")
+    return v
+
+
+_WORDS = {"theme": None, "scene": SCENES, "game_frame": GAME_FRAMES, "quality": QUALITIES}  # None - bet koks
+_SECTIONS = {"goal": _check_goal, "brand": _check_brand, "texts": _check_texts, "camera": _check_camera,
+             "countdown": _check_countdown, "bar": _check_bar, "layout": _check_layout, "style": _check_style,
+             "custom": _check_custom, "media": _check_media, "streamlabs": _check_streamlabs}
+STUDIO_KEYS = (*_WORDS, *_SECTIONS)
 
 
 def check_studio_state(data) -> dict:
@@ -327,11 +437,8 @@ def check_studio_state(data) -> dict:
         if k not in data:
             continue
         v = data[k]
-        if k in ("theme", "scene", "game_frame", "quality"):
-            _need(isinstance(v, str) and len(v) <= 100, k)
-            _need(k != "scene" or v in SCENES, k)
-            _need(k != "game_frame" or v in GAME_FRAMES, k)
-            _need(k != "quality" or v in QUALITIES, k)
+        if k in _WORDS:
+            _need(isinstance(v, str) and len(v) <= 100 and (_WORDS[k] is None or v in _WORDS[k]), k)
             out[k] = v
             continue
         _need(isinstance(v, dict), k)
@@ -339,61 +446,7 @@ def check_studio_state(data) -> dict:
             _need(isinstance(v.get(f, ""), str), f"{k}.{f}")
         for f in _BOOL_FIELDS.get(k, ()):
             _need(isinstance(v.get(f, False), bool), f"{k}.{f}")
-        if k == "brand":
-            _need(isinstance(v.get("socials", []), list) and all(isinstance(x, str) for x in v.get("socials", [])),
-                  "brand.socials")
-            pal = v.get("palette", {})
-            _need(isinstance(pal, dict) and all(isinstance(x, str) for x in pal.values()), "brand.palette")
-        elif k == "camera":
-            _need(v.get("source", "lth") in ("lth", "obs"), "camera.source")
-        elif k == "goal":
-            _need(all(isinstance(v.get(f, ""), str) and len(v.get(f, "")) <= n for f, n in (("title", 80), ("currency", 8)))
-                  and all(_num_ok(v.get(f, 0)) and 0 <= v.get(f, 0) <= 1e13
-                          for f in ("target", "raised", "raised_edit")), "goal")
-            v = {f: v[f] for f in ("title", "currency", "target", "raised", "raised_edit") if f in v}
-        elif k == "texts":
-            _need(all(isinstance(x, str) for x in v.values()), "texts")
-        elif k == "countdown":
-            _need(_num_ok(v.get("end_ms", 0)), "countdown.end_ms")
-        elif k == "bar":
-            items = v.get("items", [])
-            _need(isinstance(items, list) and all(isinstance(x, str) for x in items), "bar.items")
-            if "items" in v:
-                v = dict(v, items=[x for x in items if x in BAR_ITEMS])
-        elif k == "streamlabs":
-            v = {f: v[f] for f in ("alert_url", "chat_url") if f in v}
-            _need(all(isinstance(x, str) and len(x) <= 2000 for x in v.values()), "streamlabs")
-        elif k == "layout":
-            for sc, els in v.items():
-                _need(isinstance(els, dict), "layout")
-                for el in els.values():
-                    _need(isinstance(el, dict), "layout")
-                    for f in ("x", "y", "s"):
-                        _need(el.get(f) is None or _num_ok(el.get(f)), "layout")
-                    _need(el.get("hidden") is None or isinstance(el.get("hidden"), bool), "layout")
-                    if el.get("rect") is not None:
-                        _check_rect(el["rect"], "layout rect")
-        elif k == "style":
-            for el in v.values():
-                _need(isinstance(el, dict) and all(_scalar_ok(x) for x in el.values()), "style")
-        elif k == "custom":
-            for items in v.values():
-                _need(isinstance(items, list), "custom")
-                for it in items:
-                    _need(isinstance(it, dict) and isinstance(it.get("id"), str) and it["id"]
-                          and isinstance(it.get("text", ""), str), "custom")
-                    if "w" in it:  # LTH overlay'us (Relative, Standings...); ištrinta kopija - tiesiog tuščias langelis
-                        _need(isinstance(it["w"], str) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", it["w"]) is not None
-                              and isinstance(it.get("name", ""), str)
-                              and all(_num_ok(it.get(f, 1)) and 0 < it.get(f, 1) < 10000 for f in ("nw", "nh", "lw")), "custom")
-        elif k == "media":
-            for sc, m in v.items():
-                _need(sc in SCENES and isinstance(m, dict), "media")
-                _need(m.get("fit", "cover") in ("cover", "contain"), "media.fit")
-                for f in ("loop", "sound", "graphics"):
-                    _need(isinstance(m.get(f, True), bool), f"media.{f}")
-                _need(_num_ok(m.get("volume", 1.0)) and 0 <= m.get("volume", 1.0) <= 1, "media.volume")
-        out[k] = v
+        out[k] = _SECTIONS[k](v)
     return out
 
 
@@ -714,14 +767,21 @@ class StreamPackage(QObject):
         if d.get(keys[-1]) == value and keys[-1] in d:
             return False
         d[keys[-1]] = copy.deepcopy(value)
-        self.state["version"] = self.version + 1
-        self._rebuild()
-        save = getattr(self.ctx, "save_config_soon", None)
-        if save is not None:
-            save()
+        self._commit()
         self._side_effects(path, value)
         self.changed.emit(path)
         return True
+
+    def _save(self):
+        save = getattr(self.ctx, "save_config_soon", None)
+        if save is not None:
+            save()
+
+    def _commit(self):
+        """Būsena pakeista: nauja versija puslapiams ir įrašas į diską."""
+        self.state["version"] = self.version + 1
+        self._rebuild()
+        self._save()
 
     def reset(self):
         """„Reset all settings“: nustatymai jau numatytieji - puslapiai, OBS ir Streamlabs turi tai pamatyti."""
@@ -804,11 +864,7 @@ class StreamPackage(QObject):
                 changed.append(k)
         if not changed:
             return self.version
-        st["version"] = self.version + 1
-        self._rebuild()
-        save = getattr(self.ctx, "save_config_soon", None)
-        if save is not None:
-            save()
+        self._commit()
         if any(k in changed for k in OBS_KEYS):
             self.sync_obs()
         for k in changed:
@@ -964,6 +1020,7 @@ class StreamPackage(QObject):
             except UploadError as e:
                 err = str(e)
             except Exception as e:  # noqa: BLE001
+                log_exc("stream_media", "stream media not saved")
                 err = str(e) or "Could not save the file"
             self.media_saved.emit(scene, err)
         threading.Thread(target=run, name="lth-stream-media", daemon=True).start()
@@ -1028,7 +1085,7 @@ class StreamPackage(QObject):
 
     def _page_refreshed(self):
         self.ctx.config.data.setdefault("stream_ui", {})["page"] = VERSION
-        self.ctx.save_config_soon()
+        self._save()
 
     def _game_fitted(self, fit):
         """Žaidimo vaizdas OBS'e pritaikytas šiam dydžiui - kitą kartą (ir kitą dieną) nebeliečiam."""
@@ -1064,9 +1121,7 @@ class StreamPackage(QObject):
 
     def _keep_live(self):
         self.ctx.config.data["stream_live"] = self.live.saved()
-        save = getattr(self.ctx, "save_config_soon", None)
-        if save is not None:
-            save()
+        self._save()
 
     def clear_live(self):
         """Naujas startas: paskutinė auka, top, sekėjas, prenumerata ir surinkta tikslo suma - iš naujo."""
@@ -1081,18 +1136,22 @@ class StreamPackage(QObject):
             c = ((prof or {}).get("widgets") or {}).get("chat")
             if isinstance(c, dict):
                 c["twitch"], c["youtube"] = twitch.strip(), youtube.strip()
-        save = getattr(self.ctx, "save_config_soon", None)
-        if save is not None:
-            save()
+        self._save()
         self.status_changed.emit()
 
-    def _poke_youtube(self):
-        from .control.stream_control import chat_source
+    def chat_hub(self):
+        """Chat centras, nustatytas pagal Stream chat valdiklį (UI gija); None - kanalo nėra."""
         hub = getattr(self.ctx, "chat", None)
         tw, yt = chat_source(self.ctx.config.data)
-        if hub is not None and yt.strip():
-            hub.configure(tw, yt)
-            hub.touch()
+        if hub is None or not (tw.strip() or yt.strip()):
+            return None
+        hub.configure(tw, yt)  # tas pats nustatymas - nieko nedaro (antro ryšio nėra)
+        hub.touch()
+        return hub
+
+    def _poke_youtube(self):
+        if chat_source(self.ctx.config.data)[1].strip():
+            self.chat_hub()
 
     def touch_live(self):
         now = time.monotonic()
@@ -1115,6 +1174,7 @@ class StreamPackage(QObject):
             chat_live = bool(chat.stream_live()) if chat is not None else False
             yt = chat.yt_viewers() if chat is not None else None
         except Exception:  # noqa: BLE001
+            log_exc("stream_live", "YouTube viewers not known")
             chat_live = False
         tw = out["viewers"]
         out["viewers_by"] = {"twitch": tw, "youtube": yt}
@@ -1168,17 +1228,10 @@ class StreamPackage(QObject):
 
     def feed(self) -> dict:
         """Studio (Live): chat, įvykiai, skaičiai. UI gijoje (chat centro konfigūravimas)."""
-        from .control.stream_control import chat_source
         out = self.live_info()
-        hub = getattr(self.ctx, "chat", None)
-        tw, yt = chat_source(self.ctx.config.data)
-        configured = bool(tw.strip() or yt.strip()) and hub is not None
-        msgs, status = [], {}
-        if configured:
-            hub.configure(tw, yt)
-            hub.touch()
-            _seq, msgs, status = hub.snapshot(150)
-        out["chat"] = {"configured": configured, "status": {k: str(v) for k, v in (status or {}).items()},
+        hub = self.chat_hub()
+        _seq, msgs, status = hub.snapshot(150) if hub is not None else (None, [], {})
+        out["chat"] = {"configured": hub is not None, "status": {k: str(v) for k, v in (status or {}).items()},
                        "messages": [{"id": str(m.mid), "t": m.ts, "p": m.platform, "a": m.author, "c": m.color,
                                      "x": m.text, "k": m.kind} for m in msgs]}
         out["events"] = self.recent_events()[:40]
@@ -1232,8 +1285,10 @@ class StreamPackage(QObject):
                                              headers={"User-Agent": UA})
                 with urllib.request.urlopen(req, timeout=10) as r:
                     self.live.set_viewers(parse_viewers(r.read(200).decode("utf-8", "replace")))
-            except Exception:  # noqa: BLE001 - nežinom: senstanti reikšmė pati taps null
+            except OSError:  # nėra tinklo ar decapi.me neatsako: senstanti reikšmė pati taps null
                 pass
+            except Exception:  # noqa: BLE001
+                log_exc("stream_viewers", "Twitch viewers not read")
             stop.wait(VIEWERS_EVERY_S)
 
     # ---- Streamlabs ----
@@ -1276,8 +1331,11 @@ class StreamPackage(QObject):
                 try:
                     if self._sl_session(ws, stop):
                         delay = 2.0
-                except (OSError, wsclient.WsError, TimeoutError):
-                    pass
+                except (OSError, wsclient.WsError):
+                    pass  # ryšys nutrūko - jungiamės iš naujo
+                except Exception:
+                    log_exc("streamlabs", "Streamlabs connection stopped")
+                    raise
                 finally:
                     ws.close()
                 if self.sl_status[1] != "bad":
