@@ -414,6 +414,7 @@ def test_new_control_center_pages(oapp, qapp, engine):
 
 
 def test_top_navigation_shell(oapp, qapp):
+    from lth_overlays.control.center import HIGHLIGHT
     """GoFast stiliaus apvalkalas: piliulės, nustatymų meniu, Overlays jungiklis, glaudinimas siauram langui."""
     from lth_overlays.control.center import NAV_MAIN, NAV_MORE
     oapp.config.data["onboarding_done"] = True
@@ -424,10 +425,10 @@ def test_top_navigation_shell(oapp, qapp):
     assert len(acts) == len(NAV_MORE) + 1 and acts[-1].startswith("Quit")
     assert "Setups" not in acts and "Stream" not in acts and "stream" in cc._nav and "appearance" in cc._nav
     # Appearance apvestas, kol neatidarytas
-    oapp.config.data.pop("seen_appearance", None)
-    cc._nav["appearance"].setProperty("hl", True)
-    cc.go("appearance")
-    assert not cc._nav["appearance"].property("hl") and oapp.config.data["seen_appearance"]
+    oapp.config.data.pop("seen_" + HIGHLIGHT, None)
+    cc._nav[HIGHLIGHT].setProperty("hl", True)
+    cc.go(HIGHLIGHT)
+    assert not cc._nav[HIGHLIGHT].property("hl") and oapp.config.data["seen_" + HIGHLIGHT]
     cc.go("general")
     qapp.processEvents()
     assert not any(b.isChecked() for b in cc._nav.values())

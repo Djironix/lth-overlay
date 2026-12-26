@@ -27,6 +27,18 @@ Colours
 - Colour vision: red-green and blue-yellow. Faster, slower and best get colours you can tell apart.
   Control Center > Appearance > Readability.
 
+Settings
+- Widget pages are shorter: the settings you rarely touch are under Advanced. Nothing you changed is lost.
+- Speed and fuel units for all widgets in one place: Control Center > General > Units.
+
+Speed
+- Less stutter when iRacing sends new session data, and OBS overlays use less CPU.
+
+Fixed
+- Your name stays yours when a teammate drives the car.
+- If OBS refuses Alerts, Chat or Screen, the app says so and tells you what to press.
+- A track map, wheel image or setting that can't be saved now shows a message.
+
 New in 0.9.3
 ------------
 Easier to read
