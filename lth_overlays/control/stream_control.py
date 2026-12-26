@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QAbstractButton, QFrame, QGridLayout, QHBoxLayout
 
 from .. import obslaunch, webview
 from ..obs import STREAM_SCENES, STREAM_TITLES
+from ..streampkg import chat_source  # noqa: F401 - pasiekiama ir iš čia
 from .components import Badge, Pill, Segmented, Toggle, button, label
 from .style import T, icon_pixmap, qcolor, qss, ui_font
 
@@ -97,20 +98,6 @@ def obs_status(ws) -> tuple:
     if ws.connected:
         return "OBS connected", "good"
     return (_named("OBS", ws.state[0]), ws.state[1]) if ws.active() else ("OBS off", "faint")
-
-
-def chat_source(config_data: dict) -> tuple:
-    """(twitch, youtube) iš Stream chat valdiklio nustatymų - kaip valdiklis pats konfigūruoja chat centrą.
-    Dabartinio profilio valdiklis (jei nustatytas kanalas arba jis rodomas); kitaip - pirmas profilis su kanalu."""
-    profs = config_data.get("profiles") or {}
-    cur = ((profs.get(config_data.get("profile", "race")) or {}).get("widgets") or {}).get("chat") or {}
-    if cur.get("twitch") or cur.get("youtube") or cur.get("visible"):
-        return str(cur.get("twitch") or ""), str(cur.get("youtube") or "")
-    for p in profs.values():
-        c = ((p or {}).get("widgets") or {}).get("chat") or {}
-        if c.get("twitch") or c.get("youtube"):
-            return str(c.get("twitch") or ""), str(c.get("youtube") or "")
-    return "", ""
 
 
 # ---------------------------------------------------------------- persidengiantis išdėstymas
@@ -1108,19 +1095,9 @@ class StreamControl(QWidget):
         self.events.set_events(self.pkg.recent_events(), token)
 
     def _sync_chat(self):
-        hub = getattr(self.ctx, "chat", None)
-        tw, yt = chat_source(self.ctx.config.data)
-        configured = bool(tw.strip() or yt.strip())
-        if hub is None:
-            self.chat.set_state(False, [], {}, None)
-            return
-        if configured:
-            hub.configure(tw, yt)  # tas pats nustatymas - nieko nedaro (antro ryšio nėra)
-            hub.touch()
-            seq, msgs, status = hub.snapshot(CHAT_MAX)
-        else:
-            seq, msgs, status = ("none", [], {})
-        self.chat.set_state(configured, msgs, status, seq)
+        hub = self.pkg.chat_hub()
+        seq, msgs, status = hub.snapshot(CHAT_MAX) if hub is not None else ("none", [], {})
+        self.chat.set_state(hub is not None, msgs, status, seq)
 
     def _tick(self):
         self._collect_obs()

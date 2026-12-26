@@ -157,6 +157,20 @@ def widget_problem(url: str, kind: str) -> str:
     return f"Not a {what} link. In Streamlabs open {what} and press Click to copy Widget URL."
 
 
+def chat_source(config_data: dict) -> tuple:
+    """(twitch, youtube) iš Stream chat valdiklio nustatymų - kaip valdiklis pats konfigūruoja chat centrą.
+    Dabartinio profilio valdiklis (jei nustatytas kanalas arba jis rodomas); kitaip - pirmas profilis su kanalu."""
+    profs = config_data.get("profiles") or {}
+    cur = ((profs.get(config_data.get("profile", "race")) or {}).get("widgets") or {}).get("chat") or {}
+    if cur.get("twitch") or cur.get("youtube") or cur.get("visible"):
+        return str(cur.get("twitch") or ""), str(cur.get("youtube") or "")
+    for p in profs.values():
+        c = ((p or {}).get("widgets") or {}).get("chat") or {}
+        if c.get("twitch") or c.get("youtube"):
+            return str(c.get("twitch") or ""), str(c.get("youtube") or "")
+    return "", ""
+
+
 # ---------------------------------------------------------------- failai
 def load_layout(path: str | None = None) -> dict:
     path = path or os.path.join(DATA_DIR, "layout.json")
@@ -750,14 +764,21 @@ class StreamPackage(QObject):
         if d.get(keys[-1]) == value and keys[-1] in d:
             return False
         d[keys[-1]] = copy.deepcopy(value)
-        self.state["version"] = self.version + 1
-        self._rebuild()
-        save = getattr(self.ctx, "save_config_soon", None)
-        if save is not None:
-            save()
+        self._commit()
         self._side_effects(path, value)
         self.changed.emit(path)
         return True
+
+    def _save(self):
+        save = getattr(self.ctx, "save_config_soon", None)
+        if save is not None:
+            save()
+
+    def _commit(self):
+        """Būsena pakeista: nauja versija puslapiams ir įrašas į diską."""
+        self.state["version"] = self.version + 1
+        self._rebuild()
+        self._save()
 
     def reset(self):
         """„Reset all settings“: nustatymai jau numatytieji - puslapiai, OBS ir Streamlabs turi tai pamatyti."""
@@ -840,11 +861,7 @@ class StreamPackage(QObject):
                 changed.append(k)
         if not changed:
             return self.version
-        st["version"] = self.version + 1
-        self._rebuild()
-        save = getattr(self.ctx, "save_config_soon", None)
-        if save is not None:
-            save()
+        self._commit()
         if any(k in changed for k in OBS_KEYS):
             self.sync_obs()
         for k in changed:
@@ -1064,7 +1081,7 @@ class StreamPackage(QObject):
 
     def _page_refreshed(self):
         self.ctx.config.data.setdefault("stream_ui", {})["page"] = VERSION
-        self.ctx.save_config_soon()
+        self._save()
 
     def _game_fitted(self, fit):
         """Žaidimo vaizdas OBS'e pritaikytas šiam dydžiui - kitą kartą (ir kitą dieną) nebeliečiam."""
@@ -1100,9 +1117,7 @@ class StreamPackage(QObject):
 
     def _keep_live(self):
         self.ctx.config.data["stream_live"] = self.live.saved()
-        save = getattr(self.ctx, "save_config_soon", None)
-        if save is not None:
-            save()
+        self._save()
 
     def clear_live(self):
         """Naujas startas: paskutinė auka, top, sekėjas, prenumerata ir surinkta tikslo suma - iš naujo."""
@@ -1117,18 +1132,22 @@ class StreamPackage(QObject):
             c = ((prof or {}).get("widgets") or {}).get("chat")
             if isinstance(c, dict):
                 c["twitch"], c["youtube"] = twitch.strip(), youtube.strip()
-        save = getattr(self.ctx, "save_config_soon", None)
-        if save is not None:
-            save()
+        self._save()
         self.status_changed.emit()
 
-    def _poke_youtube(self):
-        from .control.stream_control import chat_source
+    def chat_hub(self):
+        """Chat centras, nustatytas pagal Stream chat valdiklį (UI gija); None - kanalo nėra."""
         hub = getattr(self.ctx, "chat", None)
         tw, yt = chat_source(self.ctx.config.data)
-        if hub is not None and yt.strip():
-            hub.configure(tw, yt)
-            hub.touch()
+        if hub is None or not (tw.strip() or yt.strip()):
+            return None
+        hub.configure(tw, yt)  # tas pats nustatymas - nieko nedaro (antro ryšio nėra)
+        hub.touch()
+        return hub
+
+    def _poke_youtube(self):
+        if chat_source(self.ctx.config.data)[1].strip():
+            self.chat_hub()
 
     def touch_live(self):
         now = time.monotonic()
@@ -1204,17 +1223,10 @@ class StreamPackage(QObject):
 
     def feed(self) -> dict:
         """Studio (Live): chat, įvykiai, skaičiai. UI gijoje (chat centro konfigūravimas)."""
-        from .control.stream_control import chat_source
         out = self.live_info()
-        hub = getattr(self.ctx, "chat", None)
-        tw, yt = chat_source(self.ctx.config.data)
-        configured = bool(tw.strip() or yt.strip()) and hub is not None
-        msgs, status = [], {}
-        if configured:
-            hub.configure(tw, yt)
-            hub.touch()
-            _seq, msgs, status = hub.snapshot(150)
-        out["chat"] = {"configured": configured, "status": {k: str(v) for k, v in (status or {}).items()},
+        hub = self.chat_hub()
+        _seq, msgs, status = hub.snapshot(150) if hub is not None else (None, [], {})
+        out["chat"] = {"configured": hub is not None, "status": {k: str(v) for k, v in (status or {}).items()},
                        "messages": [{"id": str(m.mid), "t": m.ts, "p": m.platform, "a": m.author, "c": m.color,
                                      "x": m.text, "k": m.kind} for m in msgs]}
         out["events"] = self.recent_events()[:40]
