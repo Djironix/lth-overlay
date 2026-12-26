@@ -19,7 +19,7 @@ def test_global_flag_for_flair_without_country():
 
 
 def test_global_flag_pixmap(qapp):
-    from PySide6.QtGui import QImage, QPainter, QColor
+    from PySide6.QtGui import QImage, QPainter
     from PySide6.QtCore import QRectF
     from lth_overlays.flags import draw_flag_styled, flag_pixmap
     pm = flag_pixmap("global")

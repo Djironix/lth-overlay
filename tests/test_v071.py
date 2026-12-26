@@ -1,7 +1,6 @@
 """v0.7.1 testai: lietuviškos raidės (UTF-8 sesijos info), Relative daugiau mašinų, delta kartą per ratą,
 Rejoin laikas, pastovus Standings eilučių skaičius, komandos pavadinimas, track map be zigzagų,
 minimalus režimas, temų kontrastas, tekstas nukirstų kampų temose."""
-import math
 import os
 
 import numpy as np
@@ -454,7 +453,6 @@ def test_rejoin_triggers_on_grass_not_in_slow_corners(oapp, race):
     eng, snaps = race
     w = oapp.widgets["rejoin"]
     s0 = snaps[-1]
-    me = next(r for r in s0.cars if r.is_me)
 
     def snap_with(speed, surface, pct):
         s = copy.copy(s0)

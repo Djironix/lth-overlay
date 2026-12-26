@@ -649,7 +649,7 @@ def test_obs_wide_game_fit_and_order(qapp):
             t = _last(fake, "SetSceneItemTransform", 4, n2)["sceneItemTransform"]
             assert _box(t) == (0.0, 0.0, 1920.0, 1080.0)
             assert (t["boundsType"], t["alignment"], t["boundsAlignment"]) == ("OBS_BOUNDS_SCALE_INNER", 5, 0)
-            assert ws.game_fit == (*size, 1920, 1080)
+            assert _wait(lambda: ws.game_fit == (*size, 1920, 1080), qapp=qapp)  # įrašo kita gija, jau išsiuntusi
             # nesikeičia - nebesiunčiama
             n3 = len(fake.requests)
             c1 = ws.check_count
@@ -1850,11 +1850,13 @@ def test_stream_tab_is_top_level(oapp, qapp):
     qapp.processEvents()
     cc._compact = -1
     cc._fit_topnav()
-    assert cc._compact == 0  # numatytame dydyje viskas telpa su profilio užrašu
+    if cc.width() >= 1400:  # Windows neleidžia lango, platesnio už ekraną (CI ekranas 1024 px)
+        assert cc._compact == 0  # numatytame dydyje viskas telpa su profilio užrašu
     cc.resize(cc.minimumWidth(), 760)
     qapp.processEvents()
     cc._fit_topnav()
-    assert cc._compact <= 2 and cc._topbar_w.layout().sizeHint().width() <= cc.width() - 44
+    tight = 2 if cc.width() >= cc.minimumWidth() else 3
+    assert cc._compact <= tight and cc._topbar_w.layout().sizeHint().width() <= cc.width() - 44, cc.width()
     cc.go("stream")
     assert cc._nav["stream"].isChecked()
 

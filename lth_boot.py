@@ -4,6 +4,8 @@ LTH Overlays.exe paleidžia python\\pythonw.exe app\\run.py. run.py pirmiausia i
 jei Control Center'yje buvo paspausta „Update & restart“, %APPDATA%\\LTH Overlays\\updates\\pending.json
 nurodo parsiųstą ir patikrintą (SHA-256) zip. Jo turinys pakeičia programos aplanką (lth_overlays,
 lth_timing ...), sena versija lieka app\\_prev. Jei nauja versija nepasileidžia - rollback() grąžina seną.
+Naujos versijos bandomasis laikotarpis: updates\\trial.json. Jei ji du kartus iš eilės dingsta nesulaukusi pirmos
+minutės (guard.py tada failą ištrina), trečią kartą paleidžiant grąžinama ankstesnė versija.
 Tik standartinė biblioteka: šis failas turi veikti net jei kita programos dalis sugadinta.
 """
 from __future__ import annotations
@@ -13,6 +15,7 @@ import json
 import os
 import shutil
 import sys
+import time
 import zipfile
 
 APP = os.path.dirname(os.path.abspath(__file__))
@@ -54,6 +57,22 @@ def _rm(path):
             pass
 
 
+def _replace(src: str, dst: str):
+    """os.replace, bet palaukiam: ką tik užsidaranti sena kopija ar antivirusas failus dar gali laikyti atvertus."""
+    for left in range(12, -1, -1):
+        try:
+            return os.replace(src, dst)
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(0.25)
+
+
+def _bad_name(name: str) -> bool:
+    """Kelias už aplanko ribų, kitas diskas arba NTFS srautas (failas:srautas)."""
+    return ".." in name.split("/") or ":" in name or "\0" in name
+
+
 ADDON_PREFIX = "python/Lib/site-packages/PySide6/"
 
 
@@ -77,7 +96,7 @@ def apply_addon(zpath: str, sha: str, app: str = APP) -> bool:
         with zipfile.ZipFile(zpath) as z:
             for m in z.infolist():
                 name = m.filename.replace("\\", "/")
-                if not name.startswith(ADDON_PREFIX) or name.endswith("/") or ".." in name.split("/"):
+                if not name.startswith(ADDON_PREFIX) or name.endswith("/") or _bad_name(name):
                     continue
                 rel = name[len(ADDON_PREFIX):]
                 dst = os.path.join(stage, *rel.split("/"))
@@ -92,7 +111,7 @@ def apply_addon(zpath: str, sha: str, app: str = APP) -> bool:
         for rel in sorted(names, key=lambda n: n in last):
             dst = os.path.join(site, *rel.split("/"))
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            os.replace(os.path.join(stage, *rel.split("/")), dst)
+            _replace(os.path.join(stage, *rel.split("/")), dst)
         _log(f"studio engine installed ({len(names)} files)")
         return True
     except Exception as e:  # noqa: BLE001
@@ -107,6 +126,7 @@ def apply_pending(app: str = APP) -> str | None:
     """Pritaiko laukiantį atnaujinimą (ir/ar Studio variklį). Grąžina naują versiją arba None."""
     pend = os.path.join(data_dir(), "updates", "pending.json")
     if not os.path.isfile(pend):
+        _check_trial(app)
         return None
     try:
         with open(pend, encoding="utf-8") as fh:
@@ -134,7 +154,7 @@ def apply_pending(app: str = APP) -> str | None:
         with zipfile.ZipFile(zpath) as z:
             for m in z.infolist():
                 name = m.filename.replace("\\", "/")
-                if not name.startswith("app/") or ".." in name.split("/"):
+                if not name.startswith("app/") or _bad_name(name):
                     continue  # tik app/ aplankas, jokių kelių už jo ribų
                 rel = name[4:]
                 if not rel or name.endswith("/"):
@@ -155,17 +175,18 @@ def apply_pending(app: str = APP) -> str | None:
                 if item == "lth_boot.py":
                     shutil.copy2(cur, os.path.join(prev, item))
                 else:
-                    os.replace(cur, os.path.join(prev, item))
+                    _replace(cur, os.path.join(prev, item))
         for item in os.listdir(new):
             if item == "run.py":
                 continue  # run.py vykdomas dabar - jo nekeičiam (jis paprastas ir stabilus)
             dst = os.path.join(app, item)
             if os.path.isdir(dst):
                 _rm(dst)
-            os.replace(os.path.join(new, item), dst)
+            _replace(os.path.join(new, item), dst)
         _rm(new)
         _rm(zpath)
         _log(f"updated to {ver}")
+        _write_trial(ver, [os.getpid()])
         return ver
     except Exception as e:  # noqa: BLE001
         _log(f"update {ver} failed: {e!r}" + (" - restoring" if swapped else ""))
@@ -180,9 +201,69 @@ def rollback(app: str = APP) -> bool:
     prev = os.path.join(app, "_prev")
     if not os.path.isdir(prev) or not os.listdir(prev):
         return False
+    ok = True
     for item in os.listdir(prev):
         dst = os.path.join(app, item)
-        _rm(dst)
-        os.replace(os.path.join(prev, item), dst)
+        try:
+            _rm(dst)
+            _replace(os.path.join(prev, item), dst)
+        except OSError as e:  # kitus vis tiek grąžinam
+            ok = False
+            _log(f"could not restore {item}: {e!r}")
+    _rm(os.path.join(data_dir(), "updates", "trial.json"))
     _log("rolled back to the previous version")
+    return ok
+
+
+# ---- naujos versijos bandomasis laikotarpis ----
+def _write_trial(ver: str, pids: list):
+    try:
+        with open(os.path.join(data_dir(), "updates", "trial.json"), "w", encoding="utf-8") as fh:
+            json.dump({"version": ver, "pids": pids}, fh)
+    except OSError:
+        pass
+
+
+def _alive(pid: int) -> bool:
+    try:
+        if sys.platform != "win32":
+            os.kill(pid, 0)
+            return True
+        import ctypes
+        k32 = ctypes.WinDLL("kernel32")
+        k32.OpenProcess.restype = ctypes.c_void_p
+        h = k32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        if not h:
+            return False
+        h = ctypes.c_void_p(h)
+        running = k32.WaitForSingleObject(h, 0) == 0x102  # WAIT_TIMEOUT - procesas dar veikia
+        k32.CloseHandle(h)
+        return running
+    except (OSError, AttributeError, ValueError, OverflowError):
+        return False
+
+
+def _check_trial(app: str) -> bool:
+    """Nauja versija du kartus nesulaukė pirmos minutės - grąžinam ankstesnę. True - grąžinta."""
+    path = os.path.join(data_dir(), "updates", "trial.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            info = json.load(fh)
+        ver, pids = str(info["version"]), [int(x) for x in info["pids"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if any(_alive(p) for p in pids):  # programa veikia, čia tik antras paspaudimas ant ikonos
+        return False
+    if len(pids) < 2:
+        _write_trial(ver, pids + [os.getpid()])
+        return False
+    _log(f"version {ver} closed {len(pids)} times in its first minute")
+    if not rollback(app):
+        _rm(path)  # nėra ko grąžinti - nebebandom
+        return False
+    try:
+        with open(os.path.join(data_dir(), "updates", "rolled_back.json"), "w", encoding="utf-8") as fh:
+            json.dump({"version": ver}, fh)
+    except OSError:
+        pass
     return True
