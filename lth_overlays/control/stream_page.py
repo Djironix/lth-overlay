@@ -24,6 +24,7 @@ from ..streampkg import (_LOGO_RE, BAR_ITEMS, LOGO_MAX, MEDIA_DEFAULTS, MEDIA_MA
 from .components import (Card, ColorButton, Combo, FlowGrid, NumberField, Pill, Segmented, SettingRow, SliderField,
                          Toggle, button, clear_layout, divider, hbox, label, vbox)
 from .pages import Page
+from .studio_share import ShareMenu
 from .stream_common import (FRAME_NAMES, SceneButtonBase, countdown_buttons, countdown_text, ensure_server,
                             obs_status, paint_on_air, start_countdown, tag_font, tag_width)
 from .style import T, icon, icon_pixmap, qcolor, ui_font
@@ -1207,7 +1208,9 @@ class StreamPage(QWidget):
         self._sync_obs()
         self.b_control = button("Stream Control", "primary", "broadcast", "Chat, events and screens in their own window")
         self.b_control.clicked.connect(self._open_control)
-        for w in (self.obs_pill, self.settings.b_start, self.b_control):
+        self.b_share = button("Share", None, "upload", "Export or import the whole Studio")
+        self.b_share.setMenu(ShareMenu(self.center, self.b_share))
+        for w in (self.obs_pill, self.settings.b_start, self.b_share, self.b_control):
             row.addWidget(w, 0, Qt.AlignmentFlag.AlignVCenter)
         hv.addLayout(row)
         self.note = label(NOTE_STUDIO if webview.available() else NOTE_ENGINE, "faint")

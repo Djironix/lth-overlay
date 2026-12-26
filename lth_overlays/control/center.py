@@ -677,7 +677,7 @@ class ControlCenter(QMainWindow):
     def sizeHint(self):
         return QSize(1400, 880)
 
-    # ---- .lthlayout failo nutempimas ant lango ----
+    # ---- .lthlayout ar .lthstudio failo nutempimas ant lango ----
     def dragEnterEvent(self, e):
         if e.mimeData().hasUrls() or (e.mimeData().hasText() and "LTH1:" in e.mimeData().text()):
             e.acceptProposedAction()
@@ -686,6 +686,9 @@ class ControlCenter(QMainWindow):
         from .. import share
         from .dialogs import ImportDialog
         data = None
+        if e.mimeData().hasUrls() and e.mimeData().urls()[0].toLocalFile().lower().endswith(".lthstudio"):
+            from .studio_share import StudioImportDialog
+            return StudioImportDialog(self, e.mimeData().urls()[0].toLocalFile()).exec()
         try:
             if e.mimeData().hasUrls():
                 data = share.read_file(e.mimeData().urls()[0].toLocalFile())

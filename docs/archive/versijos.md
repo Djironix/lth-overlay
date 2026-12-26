@@ -2,6 +2,11 @@
 
 Vartotojams skirtas tekstas - `packaging/README.txt`.
 
+## v0.10.1 — Studio eksportas ir importas (2026-12-26)
+- `studioshare.py`: `.lthstudio` (zip: studio.json, logotipas, medija). Svetimas failas perrenkamas iš žinomų laukų (`clean`),
+  failų rūšis - pagal turinį, dydžiai skaičiuojami skaitant. Slapti laukai, eteris, kamera ir surinkta suma neeksportuojami.
+- Prieš importą - `studio_undo.lthstudio` programos aplanke („Undo last import“). Langai - `control/studio_share.py`.
+
 ## v0.10.0 — komandos kuras, stintų planas, telefonas, kuro atmintis, spalvos (2026-12)
 - `team.py / teamlink.py`: kuras ir stintų planas komandai, šifruota (HMAC-SHA256 srautas ir parašas) per MQTT (WSS), raktas - iš komandos kodo.
 - `phone.py`: atskiras serveris vietiniam tinklui, įjungiamas ranka, telefonas prijungiamas QR kodu.

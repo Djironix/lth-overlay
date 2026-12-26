@@ -876,6 +876,15 @@ class StreamPackage(QObject):
             self.changed.emit(k)
         return self.version
 
+    def replace(self, sections: dict):
+        """Keli skyriai iškart, vienu pakeitimu (importuota Studio). Tikrina kviečiantysis."""
+        for k, v in sections.items():
+            self.state[k] = copy.deepcopy(v)
+        self._commit()
+        self.sync_obs()
+        for k in sections:
+            self.changed.emit(k)
+
     def _merge_media(self, posted: dict) -> dict:
         """Failai (file, kind) - tik iš serverio; iš studijos - tik parinktys."""
         out = {}

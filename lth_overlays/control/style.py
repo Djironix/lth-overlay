@@ -117,6 +117,7 @@ QPushButton:disabled {{ color: {T['faint']}; }}
 QPushButton[variant="primary"] {{ background: {T['accent']}; color: {T['accent_text']}; border: 1px solid {T['accent']};
                                   font-weight: 700; }}
 QPushButton[variant="primary"]:hover {{ background: {T['accent_hover']}; }}
+QPushButton[variant="primary"]:disabled {{ background: {T['surface3']}; color: {T['faint']}; border-color: {T['border2']}; }}
 QPushButton[variant="ghost"] {{ background: transparent; border: 1px solid transparent; color: {T['muted']}; }}
 QPushButton[variant="ghost"]:hover {{ background: {T['surface2']}; color: {T['text']}; }}
 QPushButton[variant="danger"] {{ background: transparent; border: 1px solid {T['border2']}; color: {T['bad']}; }}

@@ -1,6 +1,6 @@
 # LTH Overlays — dabartinė būklė ir taisyklės
 
-Atnaujinta: 2026-12-26 · Versija: **0.10.0**
+Atnaujinta: 2026-12-26 · Versija: **0.10.1**
 
 LTH bendruomenės iRacing overlay paketas (neparduodamas). Svarbiausia: tikslūs gap'ai, kurie nešokinėja, ir stream
 įrankiai vienoje programoje. Ką davė kiekviena versija - `docs/archive/versijos.md`; pradinis planas -
@@ -27,7 +27,7 @@ LTH bendruomenės iRacing overlay paketas (neparduodamas). Svarbiausia: tikslūs
 | `lth_overlays/registry.py` | Visų overlay'ų sąrašas ir nustatymai. Formos sukuriamos iš jo |
 | `lth_overlays/theme.py` | Temos, šriftai, kontrastas, spalvos daltonikams |
 | `lth_overlays/control/` | Control Center puslapiai |
-| `lth_overlays/obs.py`, `streampkg.py`, `obsws.py`, `chat.py`, `data/stream/` | OBS serveris, stream scenos, OBS valdymas, chatas, Studio |
+| `lth_overlays/obs.py`, `streampkg.py`, `studioshare.py`, `obsws.py`, `chat.py`, `data/stream/` | OBS serveris, stream scenos, OBS valdymas, chatas, Studio |
 | `team.py`, `teamlink.py`, `control/team_page.py` | Komandos kuras ir stintų planas (šifruota, per viešą arba savo MQTT serverį) |
 | `phone.py`, `phone_page.py`, `lan.py`, `qr.py` | Vaizdas telefone ar planšetėje tame pačiame tinkle |
 | `guard.py`, `lth_boot.py`, `updater.py` | Ribos, saugus režimas, atnaujinimai ir grįžimas prie senos versijos |

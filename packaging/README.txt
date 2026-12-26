@@ -1,4 +1,4 @@
-LTH Overlays 0.10.0
+LTH Overlays 0.10.1
 ===================
 
 In-house iRacing overlays for the LTH community. 38 widgets, all set up from one Control
@@ -8,6 +8,15 @@ Pit helper, Pit commands, Pit window, Incidents, Stint, Team fuel, Stint plan, F
 Radio, Fuel, Fuel strategy, Dash, Inputs, G-force, Tyres, Car setting changes, Engine
 warnings, Track map, Flat track map, Weather, Rain Master, Garage cover, Stream chat,
 Connection and Performance.
+
+New in 0.10.1
+-------------
+Share your Studio
+- Stream > Share > Export Studio saves the whole look in one file: theme, colours, texts, positions, overlays,
+  logo, images and videos. Streamlabs links, the OBS password and your camera are never in it.
+- Import Studio puts it on another PC. You choose whether to take the channel name, logo, links and goal too.
+  You can also drop the file on the Control Center.
+- Undo last import brings your own Studio back.
 
 New in 0.10.0
 -------------
