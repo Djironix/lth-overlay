@@ -14,7 +14,6 @@ UI_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "ui")
 
 T = {
     "bg": "#08090B",
-    "sidebar": "#0E0F12",
     "surface": "#111215",
     "surface2": "#17181C",
     "surface3": "#202127",
@@ -78,7 +77,6 @@ QLabel[role="mono"] {{ font-family: "Cascadia Mono", "Consolas", monospace; font
 
 QFrame#Card {{ background: {T['surface']}; border: 1px solid {T['border']}; border-radius: 20px; }}
 QFrame#CardHover:hover {{ border-color: {T['border2']}; }}
-QFrame#Sidebar {{ background: {T['sidebar']}; border-right: 1px solid {T['border']}; }}
 QFrame#TopBar {{ background: {T['surface']}; border: 1px solid {T['border']}; border-radius: 22px; }}
 QFrame#StatusBar {{ background: {T['surface']}; border: 1px solid {T['border']}; border-radius: 18px; }}
 QPushButton#NavPill {{ background: transparent; border: none; border-radius: 12px; padding: 9px 16px;
@@ -196,7 +194,6 @@ _ICONS = {
     "record": '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.5"/>',
     "power": _P.format("M12 3v8M6.3 6.3a8 8 0 1 0 11.4 0"),
     "image": '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m4 18 5-5 4 4 3-3 4 4"/>',
-    "magnet": _P.format("M5 4h4v8a3 3 0 0 0 6 0V4h4v8a7 7 0 0 1-14 0zM5 8h4M15 8h4"),
     "align_center": _P.format("M12 3v18M7 7h10v4H7zM5 14h14v4H5z"),
     "star": _P.format("m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"),
     # valdikliai

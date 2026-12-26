@@ -1,13 +1,12 @@
 """Laiko valdikliai: Delta bar, Lap history, Session, Battle analysis."""
 from __future__ import annotations
 
-
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter
 
-from .panel import PanelWidget, fmt_clock, fmt_signed, fmt_time
+from lth_timing.fmt import hour_minute
 
-SESSION_NAMES = {"race": "RACE", "qualify": "QUALIFYING", "practice": "PRACTICE", "warmup": "WARMUP"}
+from .panel import SESSION_NAMES, PanelWidget, fmt_clock, fmt_signed, fmt_time
 
 
 class DeltaBarWidget(PanelWidget):
@@ -178,8 +177,7 @@ class SessionWidget(PanelWidget):
                 lines.append(("Strength of field", f"{sof:,}".replace(",", " "), "text"))
         w = snap.weather
         if c.get("show_clock", True) and w is not None and w.valid:
-            sec = int(w.time_of_day) % 86400
-            lines.append(("Time of day", f"{sec // 3600:02d}:{(sec % 3600) // 60:02d}", "text"))
+            lines.append(("Time of day", hour_minute(w.time_of_day), "text"))
         self._view = (SESSION_NAMES.get(snap.session_type, "SESSION"), tuple(lines))
         return (self._view, self.width())
 

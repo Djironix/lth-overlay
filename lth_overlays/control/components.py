@@ -1,11 +1,14 @@
 """Control Center komponentai: jungiklis, kortelės, segmentai, slankikliai, spalvos, stulpelių sąrašas..."""
 from __future__ import annotations
 
+import atexit
+
 from PySide6.QtCore import (Property, QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRectF, QSize, Qt,
                             Signal)
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QAbstractButton, QColorDialog, QComboBox, QDoubleSpinBox, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QPushButton, QSizePolicy, QSlider, QVBoxLayout, QWidget)
+from shiboken6 import isValid
 
 from .style import T, icon, icon_pixmap, qcolor, ui_font
 
@@ -766,3 +769,11 @@ class WheelGuard:
 
         cls._filter = _F(app)
         app.installEventFilter(cls._filter)
+        # Baigiantis Python procesui filtras kviestų pats save, kol baigtųsi atmintis - nuimamas anksčiau už Qt
+        atexit.register(cls._remove, app)
+
+    @classmethod
+    def _remove(cls, app):
+        f, cls._filter = cls._filter, None
+        if f is not None and isValid(app):
+            app.removeEventFilter(f)

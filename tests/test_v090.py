@@ -12,27 +12,6 @@ from lth_timing.player import PenaltyFilter, PlayerState  # noqa: E402
 BLACK = 0x00010000
 
 
-@pytest.fixture(scope="module")
-def qapp():
-    from PySide6.QtWidgets import QApplication
-    return QApplication.instance() or QApplication([])
-
-
-@pytest.fixture()
-def oapp(qapp, tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    monkeypatch.setenv("APPDATA", str(tmp_path))
-    from PySide6.QtCore import QRect
-    from lth_overlays.app import OverlayApp
-    from lth_overlays.config import Config
-    from lth_overlays.sources import DemoSource
-    app = OverlayApp(qapp, DemoSource, Config(str(tmp_path / "config.json")),
-                     virtual_screen=QRect(0, 0, 1920, 1080))
-    yield app
-    for w in app.widgets.values():
-        w.close()
-
-
 def _flags_widget(oapp):
     from lth_overlays.widgets.race import FlagsWidget
     w = FlagsWidget(oapp)

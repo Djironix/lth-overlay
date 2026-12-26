@@ -205,29 +205,6 @@ def test_formatters_and_key():
 
 
 # ---------------------------------------------------------------- Qt
-@pytest.fixture(scope="module")
-def qapp():
-    from PySide6.QtWidgets import QApplication
-    return QApplication.instance() or QApplication([])
-
-
-@pytest.fixture()
-def oapp(qapp, tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    monkeypatch.setenv("APPDATA", str(tmp_path))
-    from PySide6.QtCore import QRect
-    from lth_overlays.app import OverlayApp
-    from lth_overlays.config import Config
-    from lth_overlays.sources import DemoSource
-    cfg = Config(str(tmp_path / "config.json"))
-    app = OverlayApp(qapp, DemoSource, cfg, virtual_screen=QRect(0, 0, 1920, 1080))
-    yield app
-    for w in app.widgets.values():
-        w.close()
-    if app.control is not None:
-        app.control.deleteLater()
-
-
 def synthetic(n=60, now=None, seed=3):
     """~4 mėnesiai sesijų, iRating 1800 -> ~2350 su kilimais ir kritimais; pirmos 6 - senu formatu."""
     rnd = random.Random(seed)

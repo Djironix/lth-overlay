@@ -16,12 +16,6 @@ from lth_timing.sim import SimRace  # noqa: E402
 
 # ---------------------------------------------------------------- pagalbininkai
 @pytest.fixture(scope="module")
-def qapp():
-    from PySide6.QtWidgets import QApplication
-    return QApplication.instance() or QApplication([])
-
-
-@pytest.fixture(scope="module")
 def race_snap():
     sim = SimRace(n_cars=28, multiclass=True, max_cars=12, rain=True, events=True, record=False)
     eng = TimingEngine()
@@ -30,23 +24,6 @@ def race_snap():
     for _ in range(60 * 240):
         eng.update(sim.step())
     return eng.snapshot()
-
-
-@pytest.fixture()
-def oapp(qapp, tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    monkeypatch.setenv("APPDATA", str(tmp_path))
-    from PySide6.QtCore import QRect
-    from lth_overlays.app import OverlayApp
-    from lth_overlays.config import Config
-    from lth_overlays.sources import DemoSource
-    cfg = Config(str(tmp_path / "config.json"))
-    app = OverlayApp(qapp, DemoSource, cfg, virtual_screen=QRect(0, 0, 1920, 1080))
-    yield app
-    for w in app.widgets.values():
-        w.close()
-    if app.control is not None:
-        app.control.deleteLater()
 
 
 # ---------------------------------------------------------------- registras / config
@@ -337,19 +314,9 @@ def test_palette_custom_colors():
 
 # ---------------------------------------------------------------- v0.5: keli monitoriai
 @pytest.fixture()
-def oapp3(qapp, tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    monkeypatch.setenv("APPDATA", str(tmp_path))
+def oapp3(make_app):
     from PySide6.QtCore import QRect
-    from lth_overlays.app import OverlayApp
-    from lth_overlays.config import Config
-    from lth_overlays.sources import DemoSource
-    cfg = Config(str(tmp_path / "config.json"))
-    screens = [QRect(0, 0, 1920, 1080), QRect(-1920, 0, 1920, 1080), QRect(1920, 0, 2560, 1440)]
-    app = OverlayApp(qapp, DemoSource, cfg, virtual_screen=screens)
-    yield app
-    for w in app.widgets.values():
-        w.close()
+    return make_app([QRect(0, 0, 1920, 1080), QRect(-1920, 0, 1920, 1080), QRect(1920, 0, 2560, 1440)])
 
 
 def test_widget_stays_on_left_monitor(oapp3):

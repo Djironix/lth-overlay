@@ -8,7 +8,6 @@ duomenys - žinomi valdikliai ir laukai, to paties tipo kaip numatytieji.
 from __future__ import annotations
 
 import base64
-import copy
 import json
 import re
 import zlib
@@ -206,7 +205,7 @@ def import_layout(ctx, data: dict, name: str | None = None) -> str:
     ks = max(0.5, min(3.0, ky))
     room = ctx.desktop_rect() if hasattr(ctx, "desktop_rect") else scr
     mine = cfg.widget("chat")
-    widgets = copy.deepcopy(DEFAULT_WIDGETS)
+    widgets = cfg.new_widgets()
     for n in widgets:
         widgets[n]["visible"] = False
     widgets["chat"].update({k: mine[k] for k in _CHAT if k in mine})  # gavėjo kanalas lieka jo

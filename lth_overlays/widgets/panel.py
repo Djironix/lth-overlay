@@ -10,26 +10,20 @@ import math
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter
 
-from ..theme import split_time
+from lth_timing.fmt import lap_time
+
+from .. import theme
 from ..window import OverlayWidget
+
+SESSION_NAMES = {"race": "RACE", "qualify": "QUALIFYING", "practice": "PRACTICE", "warmup": "WARMUP"}
 
 
 def fmt_time(s, digits=3) -> str:
-    if s is None or not math.isfinite(s) or s <= 0:
-        return "–"
-    m, sec = split_time(s, digits)
-    if m:
-        return f"{m}:{sec:0{3 + digits}.{digits}f}"
-    return f"{sec:.{digits}f}"
+    return lap_time(s, digits, minutes=False) or "–"
 
 
 def fmt_clock(s) -> str:
-    if s is None or not math.isfinite(s) or s < 0 or s > 1e6:
-        return "–"
-    s = int(s)
-    h, r = divmod(s, 3600)
-    m, sec = divmod(r, 60)
-    return f"{h}:{m:02d}:{sec:02d}" if h else f"{m}:{sec:02d}"
+    return (theme.fmt_clock(s) if s is not None and math.isfinite(s) else "") or "–"
 
 
 def fmt_signed(v, digits=2) -> str:

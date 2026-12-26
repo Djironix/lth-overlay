@@ -127,7 +127,7 @@ class Engineer:
             if self._my_last >= 0 and me_row.last_lap > 0 and me_row.last_is_pb:
                 diff = me_row.last_lap - self._best if self._best > 0 else 0.0
                 tail = f" ({diff:+.3f})" if diff else ""
-                self._push("best_lap", f"Personal best {fmt_lap(me_row.last_lap)}{tail}", 0, t)
+                self._push("best_lap", f"Personal best {lap_time(me_row.last_lap)}{tail}", 0, t)
             self._my_last = me_row.last_lap
             if me_row.best_lap > 0:
                 self._best = me_row.best_lap
@@ -183,7 +183,3 @@ def on_straight(frame) -> bool:
     if thr is None or steer is None:
         return True
     return thr > 0.95 and abs(steer) < 0.15
-
-
-def fmt_lap(s: float) -> str:
-    return lap_time(s) or "-"

@@ -13,12 +13,6 @@ import pytest
 REAL_OPEN = builtins.open
 
 
-@pytest.fixture(scope="module")
-def qapp():
-    from PySide6.QtWidgets import QApplication
-    return QApplication.instance() or QApplication([])
-
-
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch):
     """Savas programos aplankas ir „naujas paleidimas" žurnalui."""

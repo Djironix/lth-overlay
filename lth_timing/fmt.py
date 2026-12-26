@@ -1,4 +1,4 @@
-"""Rato laiko formatas - vienas visai programai."""
+"""Laikų formatai - vieni visai programai."""
 from __future__ import annotations
 
 import math
@@ -21,3 +21,9 @@ def lap_time(t, digits: int = 3, *, minutes: bool = True) -> str:
     if m >= 60:
         return f"{m // 60}:{m % 60:02d}:{s:02d}{frac}"
     return f"{m}:{s:02d}{frac}" if m or minutes else f"{s}{frac}"
+
+
+def hour_minute(sec: float) -> str:
+    """Paros laikas sekundėmis -> „14:05“."""
+    sec = int(sec) % 86400
+    return f"{sec // 3600:02d}:{sec % 3600 // 60:02d}"

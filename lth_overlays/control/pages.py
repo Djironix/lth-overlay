@@ -13,14 +13,12 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QInputDialog, Q
 from lth_timing import VERSION
 
 from ..config import app_dir
-from ..registry import BY_NAME, CATEGORIES, WIDGETS
+from ..registry import BY_NAME, CATEGORIES, UNITS, WIDGETS
 from ..theme import FONT_CHOICES, THEMES, VISION, Fonts
 from .components import (Badge, Card, ColorButton, Combo, FlowGrid, IconTile, KpiTile, LineChart, Segmented, SettingRow, Toggle, button, clear_layout, divider, hbox, label, vbox)
 from .forms import WidgetForm
 from .phone_card import PhoneCard
 from .style import T, icon, icon_pixmap, qcolor, ui_font
-
-SESSION_NAMES = {"race": "Race", "qualify": "Qualifying", "practice": "Practice", "warmup": "Warmup"}
 
 
 def open_folder(path: str):
@@ -1234,6 +1232,14 @@ class GeneralPage(Page):
         e.add(SettingRow("Snap while dragging", t_snap, "Edges, widgets, 8 px grid"))
         self.content.addWidget(e)
 
+        un = Card("Units")
+        self.units = {}
+        for kind, (title, options) in UNITS.items():
+            u = self.units[kind] = Segmented(options, self.ctx.config.units()[kind])
+            u.changed.connect(lambda v, k=kind: self._set_unit(k, v))
+            un.add(SettingRow(title, u))
+        self.content.addWidget(un)
+
         up = Card("Updates")
         t_up = Toggle(bool((d.get("updates") or {}).get("auto", True)))
         t_up.toggled.connect(lambda v: (self.ctx.config.data.setdefault("updates", {}).__setitem__("auto", bool(v)),
@@ -1273,6 +1279,8 @@ class GeneralPage(Page):
 
     def on_show(self):
         self.phone.on_show()
+        for kind, u in self.units.items():
+            u.set_value(self.ctx.config.units()[kind])
         self.t_auto.set_silent(self.ctx.autostart_enabled())
         self._up_refresh()
         self._up_timer.start()
@@ -1326,6 +1334,12 @@ class GeneralPage(Page):
 
     def _set(self, k, v):
         self.ctx.config.data[k] = v
+        self.ctx.save_config_soon()
+
+    def _set_unit(self, kind, value):
+        self.ctx.config.set_unit(kind, value)
+        self.ctx.all_widgets_changed()
+        self.center.profile_changed()  # valdiklių puslapiai kuriami iš naujo
         self.ctx.save_config_soon()
 
     def _autostart(self, on):
@@ -1384,7 +1398,7 @@ class PerformancePage(Page):
         row.addWidget(c2)
         self.content.addLayout(row)
         eco = Card("Eco mode")
-        seg = Segmented({"0": "Off", "30": "30 fps", "20": "20 fps"},
+        seg = Segmented({"0": "Off", "60": "60 fps", "30": "30 fps", "20": "20 fps"},
                         str(int(self.ctx.config.data.get("fps_cap", 0) or 0)))
         seg.changed.connect(self._fps_cap)
         eco.add(SettingRow("Smooth widgets max", seg, "12 fps when stationary"))

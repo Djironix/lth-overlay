@@ -62,8 +62,14 @@ class TrackMap:
                 if pts.shape == (BINS, 2):
                     self.points = pts
                     self.laps_used = int(data.get("laps", 1))
-            except (OSError, ValueError, KeyError):
+            except (OSError, ValueError, KeyError, TypeError) as e:  # įrašys iš naujo
                 self.points = None
+                self._report("trackmap_read", f"track map {key} could not be read: {e!r}")
+
+    @staticmethod
+    def _report(key: str, text: str):
+        if on_error is not None:
+            on_error(key, text)
 
     def forget(self):
         """Ištrina žemėlapį (įrašys iš naujo)."""
@@ -71,8 +77,8 @@ class TrackMap:
         if p and os.path.exists(p):
             try:
                 os.remove(p)
-            except OSError:
-                pass
+            except OSError as e:
+                self._report("trackmap_forget", f"old track map {self.key} not deleted: {e}")
         self.points = None
         self.laps_used = 0
         self._laps = []
@@ -206,11 +212,11 @@ class TrackMap:
         if p:
             try:
                 os.makedirs(os.path.dirname(p), exist_ok=True)
-                with open(p, "w", encoding="utf-8") as fh:
+                with open(p + ".tmp", "w", encoding="utf-8") as fh:
                     json.dump({"key": self.key, "bins": BINS, "laps": n, "pts": np.round(pts, 5).tolist()}, fh)
+                os.replace(p + ".tmp", p)  # pusiau įrašyto žemėlapio nelieka
             except OSError as e:
-                if on_error is not None:
-                    on_error("trackmap_save", f"track map {self.key} not saved: {e}")
+                self._report("trackmap_save", f"track map {self.key} not saved: {e}")
 
     def position(self, pct: float):
         """Taškas žemėlapyje pagal rato dalį (0..1)."""

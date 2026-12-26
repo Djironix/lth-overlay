@@ -158,6 +158,13 @@ def _ui_log(text: str):
     log_once(text, text)
 
 
+def _map_error(key: str, text: str):
+    """Trasos žemėlapio klaida (variklio gija)."""
+    log_once(key, text)
+    if key == "trackmap_save":
+        notice(key, "Track map could not be saved. Check disk space.")
+
+
 def _install_excepthook():
     import traceback
 
@@ -254,7 +261,7 @@ class OverlayApp(QObject):
         for spec in WIDGETS:
             self.widgets[spec.name] = spec.load()(self)
         self.engine = EngineThread(make_source, config)
-        trackmap.on_error = log_once
+        trackmap.on_error = _map_error
         self._install_gc()
         from .chat import ChatHub
         from .obs import ObsServer

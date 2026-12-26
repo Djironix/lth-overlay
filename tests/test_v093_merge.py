@@ -9,12 +9,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pytest
 
 
-@pytest.fixture(scope="module")
-def qapp():
-    from PySide6.QtWidgets import QApplication
-    return QApplication.instance() or QApplication([])
-
-
 @pytest.mark.parametrize("old", (True, False))
 def test_old_obs_page_is_refreshed_once(qapp, old):
     from test_stream import FakeObs

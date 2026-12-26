@@ -5,6 +5,7 @@ from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout, QWidget
 
+from ..log import log_exc
 from .components import Segmented, Toggle, button, label
 from .dialogs import PresetPicker
 from .style import T, icon_pixmap, qcolor, ui_font
@@ -249,7 +250,7 @@ class Onboarding(QWidget):
             try:
                 self.ctx.set_autostart(bool(self.t_autostart.isChecked()))
             except Exception:  # noqa: BLE001
-                pass
+                log_exc("autostart", "autostart not changed")
         self.ctx.config.data["onboarding_done"] = True
         self.ctx.save_config()
         self.hide()

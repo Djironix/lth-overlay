@@ -926,32 +926,12 @@ def test_live_fuzz():
 
 
 # ====================================================================== programa: valdikliai ir puslapis
-@pytest.fixture(scope="module")
-def qapp():
-    from PySide6.QtWidgets import QApplication
-    return QApplication.instance() or QApplication([])
-
-
 @pytest.fixture()
-def oapp(qapp, tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    monkeypatch.setenv("APPDATA", str(tmp_path))
-    monkeypatch.setattr(tl, "BROKERS", ())  # testai į tinklą neina
+def oapp(make_app, monkeypatch):
     from lth_overlays import team
+    monkeypatch.setattr(tl, "BROKERS", ())  # testai į tinklą neina
     monkeypatch.setattr(team, "BROKERS", ())
-    from PySide6.QtCore import QRect
-    from lth_overlays.app import OverlayApp
-    from lth_overlays.config import Config
-    from lth_overlays.sources import DemoSource
-    cfg = Config(str(tmp_path / "config.json"))
-    cfg.data["onboarding_done"] = True
-    app = OverlayApp(qapp, DemoSource, cfg, virtual_screen=QRect(0, 0, 1920, 1080))
-    yield app
-    app.team.stop()
-    app.obs.stop()
-    app.chat.stop()
-    for w in app.widgets.values():
-        w.close()
+    return make_app(onboarded=True)
 
 
 def _engine(oapp, state=4, session="race", remain=None, on_track=True, me_idx=None):

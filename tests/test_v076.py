@@ -1,15 +1,8 @@
 """0.7.6: packet loss smoothing, grid order before the start, minimal look background, wheel fit."""
 import numpy as np
-import pytest
 
 from lth_timing.engine import TimingEngine
 from lth_timing.sim import SimRace
-
-
-@pytest.fixture(scope="module")
-def qapp():
-    from PySide6.QtWidgets import QApplication
-    return QApplication.instance() or QApplication([])
 
 
 def _laggy(sim, eng, secs, car, seed=3):

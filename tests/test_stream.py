@@ -236,12 +236,6 @@ def _wait(cond, timeout=5.0, qapp=None):
     return False
 
 
-@pytest.fixture(scope="module")
-def qapp():
-    from PySide6.QtWidgets import QApplication
-    return QApplication.instance() or QApplication([])
-
-
 # ====================================================================== wsclient
 def test_ws_frames_roundtrip():
     for n in (0, 5, 125, 126, 70000):
@@ -1314,23 +1308,8 @@ def test_load_layout_fallback(tmp_path):
 
 # ====================================================================== HTTP maršrutai (tikra programa)
 @pytest.fixture()
-def oapp(qapp, tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    monkeypatch.setenv("APPDATA", str(tmp_path))
-    from PySide6.QtCore import QRect
-    from lth_overlays.app import OverlayApp
-    from lth_overlays.config import Config
-    from lth_overlays.sources import DemoSource
-    cfg = Config(str(tmp_path / "config.json"))
-    cfg.data["onboarding_done"] = True
-    app = OverlayApp(qapp, DemoSource, cfg, virtual_screen=QRect(0, 0, 1920, 1080))
-    yield app
-    app.obs.stop()
-    app.stream.stop()
-    for w in app.widgets.values():
-        w.close()
-    if app.control is not None:
-        app.control.deleteLater()
+def oapp(make_app):
+    return make_app(onboarded=True)
 
 
 def _free_port():

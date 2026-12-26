@@ -10,12 +10,6 @@ from lth_timing.countries import GLOBAL
 DATA = os.path.join(os.path.dirname(__file__), "..", "lth_overlays", "data", "flags")
 
 
-@pytest.fixture(scope="module")
-def qapp():
-    from PySide6.QtWidgets import QApplication
-    return QApplication.instance() or QApplication([])
-
-
 def _index():
     with open(os.path.join(DATA, "flags.json"), encoding="utf-8") as fh:
         return json.load(fh)

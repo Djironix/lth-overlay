@@ -53,32 +53,10 @@ QR_SHA = {
 }
 
 
-@pytest.fixture(scope="module")
-def qapp():
-    from PySide6.QtWidgets import QApplication
-    return QApplication.instance() or QApplication([])
-
-
 @pytest.fixture()
-def oapp(qapp, tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    monkeypatch.setenv("APPDATA", str(tmp_path))
+def oapp(make_app, monkeypatch):
     monkeypatch.setattr(lan, "adapters", lambda: [lan.Adapter("192.168.1.52", "Wi-Fi", False, True)])
-    from PySide6.QtCore import QRect
-    from lth_overlays.app import OverlayApp
-    from lth_overlays.config import Config
-    from lth_overlays.sources import DemoSource
-    cfg = Config(str(tmp_path / "config.json"))
-    cfg.data["onboarding_done"] = True
-    app = OverlayApp(qapp, DemoSource, cfg, virtual_screen=QRect(0, 0, 1920, 1080))
-    yield app
-    app.phone.stop(wait_s=2.0)
-    app.obs.stop()
-    app.stream.stop()
-    for w in app.widgets.values():
-        w.close()
-    if app.control is not None:
-        app.control.deleteLater()
+    return make_app(onboarded=True)
 
 
 def _free_port():
