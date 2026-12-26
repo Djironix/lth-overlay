@@ -79,10 +79,10 @@ QFrame#Card {{ background: {T['surface']}; border: 1px solid {T['border']}; bord
 QFrame#CardHover:hover {{ border-color: {T['border2']}; }}
 QFrame#TopBar {{ background: {T['surface']}; border: 1px solid {T['border']}; border-radius: 22px; }}
 QFrame#StatusBar {{ background: {T['surface']}; border: 1px solid {T['border']}; border-radius: 18px; }}
-QPushButton#NavPill {{ background: transparent; border: none; border-radius: 12px; padding: 9px 16px;
+QPushButton#NavPill {{ background: transparent; border: none; border-radius: 12px; padding: 9px 15px;
                        color: {T['muted']}; font-size: 14px; font-weight: 500; }}
 QPushButton#NavPill:hover {{ color: {T['text']}; background: transparent; }}
-QPushButton#NavPill[hl="true"] {{ border: 2px solid {T['accent']}; color: {T['accent']}; padding: 7px 14px; }}
+QPushButton#NavPill[hl="true"] {{ border: 2px solid {T['accent']}; color: {T['accent']}; padding: 7px 13px; }}
 QPushButton#NavPill:checked {{ background: {T['accent']}; color: {T['accent_text']}; font-weight: 700; border: none; }}
 QPushButton#IconBtn {{ background: {T['surface2']}; border: 1px solid {T['border2']}; border-radius: 12px; padding: 0; }}
 QPushButton#IconBtn:hover {{ background: {T['surface3']}; }}

@@ -1028,9 +1028,9 @@ class ObsWs(QObject):
                         fut.set_exception(e)
             except (OSError, wsclient.WsError):
                 pass  # OBS uždarytas ar ryšys nutrūko - bandom iš naujo
-            except Exception:
+            except Exception:  # noqa: BLE001 - netikėta klaida: jungiamasi iš naujo, o ne amžinai rodoma „Connected“
                 log_exc("obs_thread", "OBS connection stopped")
-                raise
+                delay = 10.0
             finally:
                 if stop is self._stop:
                     self.connected = False

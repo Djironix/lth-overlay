@@ -36,7 +36,7 @@ NAV_MAIN = (("overview", "Overview"), ("widgets", "Widgets"), ("layout", "Layout
 NAV_MORE = (("profiles", "Profiles", "layers"),
             ("hotkeys", "Hotkeys", "keyboard"), ("general", "General", "settings"),
             ("performance", "Performance", "activity"), ("diagnostics", "Diagnostics", "bug"), ("about", "About", "info"))
-HIGHLIGHT = "appearance"  # apvestas auksu, kol žmogus jo neatidarė - kad pastebėtų temas
+HIGHLIGHT = "team"  # apvestas auksu, kol žmogus jo neatidarė - naujas skirtukas (0.10)
 PAGES = {"overview": OverviewPage, "widgets": WidgetsPage, "layout": LayoutPage, "profiles": ProfilesPage,
          "appearance": AppearancePage, "hotkeys": HotkeysPage, "general": GeneralPage,
          "performance": PerformancePage, "diagnostics": DiagnosticsPage, "about": AboutPage,
@@ -486,7 +486,7 @@ class ControlCenter(QMainWindow):
         -> ar kas nors pasikeitė."""
         from PySide6.QtGui import QFontMetrics
         bold = QFontMetrics(ui_font(14, QFont.Weight.Bold))
-        side = 11 if getattr(self, "_compact", 0) >= 3 else 16
+        side = 11 if getattr(self, "_compact", 0) >= 3 else 15
         changed = False
         for b in self._nav.values():
             # + 10 %: pusjuodis kintamo storio šriftas piešiamas platesnis, nei sako QFontMetrics

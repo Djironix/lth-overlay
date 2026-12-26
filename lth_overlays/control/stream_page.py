@@ -19,7 +19,7 @@ from .. import obslaunch, webview
 from ..log import log_exc
 from ..obs import STREAM_SCENES, STREAM_TITLES
 from ..registry import WIDGETS
-from ..streampkg import (_LOGO_RE, BAR_ITEMS, LOGO_MAX, MEDIA_DEFAULTS, MEDIA_MAX, UploadError, chat_source, default_logo,
+from ..streampkg import (_LOGO_RE, BAR_ITEMS, LOGO_MAX, MEDIA_DEFAULTS, MEDIA_MAX, UploadError, chat_source, default_logo, file_error,
                          load_themes, thumb_path, widget_problem)
 from .components import (Card, ColorButton, Combo, FlowGrid, NumberField, Pill, Segmented, SettingRow, SliderField,
                          Toggle, button, clear_layout, divider, hbox, label, vbox)
@@ -630,7 +630,7 @@ class StreamSettings(Page):
         except UploadError as e:
             self.center.toast(str(e))
         except OSError as e:
-            self.center.toast(f"Can't read the file ({e.strerror or e})")
+            self.center.toast(file_error(e))
 
     def _camera_device(self, dev):
         if not self._syncing:
@@ -1114,6 +1114,7 @@ class StreamSettings(Page):
 
     def _sync_status(self):
         obs = self.ctx.obs
+        self.t_srv.set_silent(bool(obs.cfg.get("enabled")))  # serverį gali įjungti ir Stream Control
         if obs.running():
             self.srv_pill.set(f"Port {obs.port()}", "good")
         elif obs.error and obs.cfg.get("enabled"):

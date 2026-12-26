@@ -910,7 +910,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
   const LINKS = [{id: "alert", kind: "alert-box", what: "Alert Box", title: "Alert box URL"},
                  {id: "chat", kind: "chat-box", what: "Chat Box", title: "Chat box URL"}];
   const linkOpen = {};  // the field to paste a new link is open
-  const badLink = (l) => `Not a ${l.what} link. In Streamlabs open ${l.what} and press Click to copy Widget URL.`;
+  const badLink = (l) => `That's not the ${l.what} link. In Streamlabs open ${l.what} and press Click to copy Widget URL.`;
   function linkRow(l) {
     const sl = S.streamlabs || {}, bad = sl[l.id + "_bad"], set = sl[l.id + "_set"] || bad, id = "c-" + l.id;
     const row = set && !linkOpen[l.id]

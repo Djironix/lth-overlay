@@ -150,9 +150,3 @@ def test_widgets_say_the_number_is_saved(qapp):
         cls.content_key(w, snap_)
         assert "saved" in str(w._view), name
         assert "measuring" not in str(w._view).lower()
-
-
-@pytest.fixture(scope="module")
-def qapp():
-    from PySide6.QtWidgets import QApplication
-    return QApplication.instance() or QApplication([])

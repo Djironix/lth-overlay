@@ -2636,7 +2636,7 @@ def test_streamlabs_widget_links():
                     (f"https://streamlabs.com/widgets/chat-box/v1/{tok}", "alert-box"),
                     (f"https://streamlabs.com/alert-box/v3/{tok}", "chat-box"),
                     (f"https://evil.example/alert-box/v3/{tok}", "alert-box")):
-        assert widget_problem(u, kind).startswith("Not a"), u
+        assert widget_problem(u, kind).startswith("That's not the"), u
     assert clean_widget_url(f" 'http://streamlabs.com/alert-box/v3/{tok}?A=1' ") == \
         f"https://streamlabs.com/alert-box/v3/{tok}?A=1"  # žetono / užklausos raidės nekeičiamos
 

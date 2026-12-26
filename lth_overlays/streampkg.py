@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import collections
 import copy
+import errno
 import json
 import math
 import os
@@ -149,13 +150,17 @@ def clean_widget_url(url: str) -> str:
     return re.sub(r"^https://(www\.)?twitchalerts\.com/", "https://streamlabs.com/", u, flags=re.I)
 
 
+def file_error(e: OSError) -> str:
+    return "The disk is full" if e.errno == errno.ENOSPC else f"Can't read the file ({e.strerror or e})"
+
+
 def widget_problem(url: str, kind: str) -> str:
     """Streamlabs valdiklio nuoroda (kaip logic.js linkOk). "" - tinka arba tuščia; kitaip - ką pasakyti."""
     url = clean_widget_url(url)
     if not url or re.match(_SL_RE[kind], url, re.I):
         return ""
     what = "Alert Box" if kind == "alert-box" else "Chat Box"
-    return f"Not a {what} link. In Streamlabs open {what} and press Click to copy Widget URL."
+    return f"That's not the {what} link. In Streamlabs open {what} and press Click to copy Widget URL."
 
 
 def chat_source(config_data: dict) -> tuple:
@@ -1009,7 +1014,7 @@ class StreamPackage(QObject):
             with open(path, "rb") as fh:
                 return self.store_media(scene, fh.read, size)
         except OSError as e:
-            raise UploadError(f"Can't read the file ({e.strerror or e})", 400) from None
+            raise UploadError(file_error(e), 400) from None
 
     def set_media_file_async(self, scene: str, path: str):
         """Failo kopijavimas fone; pabaiga - media_saved(scene, klaida)."""

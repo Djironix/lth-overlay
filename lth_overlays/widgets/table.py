@@ -472,7 +472,8 @@ class TableWidget(OverlayWidget):
                 lim = int(self.ctx.config.widget("incidents").get("limit", 0) or 0) or snap.incident_limit
                 v = f"{p.inc_my}x" + (f"/{lim}" if lim else "")
             elif k == "fuel" and p is not None and math.isfinite(p.fuel_l):
-                label, v = "Fuel", f"{p.fuel_l:.1f} l" + (f" · {p.fuel_laps_left:.1f} laps" if p.fuel_laps_left else "")
+                mul, u = (0.264172, "gal") if self.ctx.config.units()["fuel"] == "gal" else (1.0, "l")
+                label, v = "Fuel", f"{p.fuel_l * mul:.1f} {u}" + (f" · {p.fuel_laps_left:.1f} laps" if p.fuel_laps_left else "")
             elif k == "bias" and p is not None and p.brake_bias is not None:
                 label, v = "BB", f"{p.brake_bias:.1f}"
             elif k == "last" and p is not None and p.last_lap > 0:

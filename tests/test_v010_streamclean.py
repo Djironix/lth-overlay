@@ -8,7 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 
-from test_v093_stream import _js, _node, need_node, oapp, qapp  # noqa: F401
+from test_v093_stream import _js, _node, need_node, oapp  # noqa: F401
 from lth_overlays import log, obsws, streampkg
 from lth_overlays import obs as obsmod
 
@@ -211,3 +211,40 @@ def test_opening_the_page_writes_nothing(oapp, qapp):  # noqa: F811
     page.hide()
     assert pkg.version == v and json.dumps(pkg.state) == before
     assert [k for k, c in page.chips.items() if c.isChecked()] == ["last_sub"] and page.s_quality.value == "still"
+
+
+def test_unexpected_error_in_the_obs_thread_reconnects(monkeypatch, logged):
+    """Iki 0.10 gija žūdavo, o būsena likdavo „Connected“."""
+    made = []
+
+    class Conn:
+        def __init__(self, *a, **k):
+            made.append(self)
+
+        def idle(self, s):
+            raise RuntimeError("odd")
+
+        def close(self):
+            pass
+    monkeypatch.setattr(obsws, "ObsConnection", Conn)
+    ws = obsws.ObsWs()
+    ws.check_s = 1e9
+    states = []
+    ws._set_status = lambda text, color: states.append(text)
+    import threading
+    ws._stop = threading.Event()
+    th = threading.Thread(target=ws._run, args=(("127.0.0.1", 1, ""), ws._stop, ws._q), daemon=True)
+    th.start()
+    end = __import__("time").monotonic() + 5
+    while "OBS closed" not in states and __import__("time").monotonic() < end:
+        __import__("time").sleep(0.02)
+    assert th.is_alive() and states[-1] == "OBS closed" and not ws.connected
+    ws._stop.set()
+    th.join(3)
+    assert not th.is_alive() and any("odd" in str(x) for x in logged["log"])
+
+
+def test_full_disk_is_named():
+    import errno
+    assert streampkg.file_error(OSError(errno.ENOSPC, "No space left")) == "The disk is full"
+    assert "Can't read the file" in streampkg.file_error(OSError(errno.EACCES, "Permission denied"))

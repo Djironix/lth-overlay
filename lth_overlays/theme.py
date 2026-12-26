@@ -9,6 +9,8 @@ import math
 
 from PySide6.QtGui import QColor, QFont, QFontMetricsF
 
+from lth_timing.fmt import lap_time
+
 THEMES = {
     # LTH: logotipo auksas ant beveik juodo fono
     "lth": {
@@ -475,10 +477,7 @@ def split_time(s: float, digits: int) -> tuple:
 
 
 def fmt_lap(s: float) -> str:
-    if not s or s <= 0 or not math.isfinite(s):
-        return "–"
-    m, sec = split_time(s, 3)
-    return f"{m}:{sec:06.3f}"
+    return lap_time(s) or "–"
 
 
 def fmt_gap(s, laps: int = 0, approx: bool = False) -> str:
