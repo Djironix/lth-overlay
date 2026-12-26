@@ -162,7 +162,7 @@ class Smoke:
         mem = gdi.CreateCompatibleDC(P(scr))
         bmp = gdi.CreateCompatibleBitmap(P(scr), w, h)
         old = gdi.SelectObject(P(mem), P(bmp))
-        gdi.BitBlt(P(mem), 0, 0, w, h, P(scr), 0, 0, 0x00CC0020 | 0x40000000)  # SRCCOPY | CAPTUREBLT
+        ok = gdi.BitBlt(P(mem), 0, 0, w, h, P(scr), 0, 0, 0x00CC0020 | 0x40000000)  # SRCCOPY | CAPTUREBLT
         gdi.SelectObject(P(mem), P(old))
         head = struct.pack("<IiiHHIIiiII", 40, w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
         info, buf = ctypes.create_string_buffer(head + b"\0" * 16), ctypes.create_string_buffer(w * h * 4)
@@ -171,6 +171,7 @@ class Smoke:
         gdi.DeleteDC(P(mem))
         u32.ReleaseDC(None, P(scr))
         raw = buf.raw
+        print(f"screenshot {name}: {w}x{h}, BitBlt {ok}, {len(set(zip(raw[0::64], raw[1::64], raw[2::64])))} colours")
         rgb = bytearray(w * h * 3)
         rgb[0::3], rgb[1::3], rgb[2::3] = raw[2::4], raw[1::4], raw[0::4]
 
@@ -214,7 +215,7 @@ class Smoke:
             threading.Thread(target=one, args=(n,), daemon=True).start()
 
     def run_normal(self):
-        before = self.screenshot("before")
+        before = self.before = self.screenshot("before")
         t0 = time.monotonic()
         pid = self.launch("--demo", "--autostart")  # be Control Center: ekrane tik overlay'ai
         if not self.check("starts from a path with spaces and non-ASCII letters", pid, pid):
@@ -280,7 +281,8 @@ class Smoke:
         ren = self.wait(lambda: self.web_pids(True), 60, 2)
         if self.check("Studio opens", ren, ren):
             time.sleep(15)
-            self.screenshot("studio")
+            part = sum(abs(a - b) > 24 for a, b in zip(self.before[1::16], self.screenshot("studio")[1::16]))
+            print(f"studio: {part * 1600 / len(self.before):.0f}% of the screen changed")
             total = sum(win32._private_mb(h) for h in
                         [win32._kx.OpenProcess(0x1000, False, x) for x in self.web_pids()] if h)
             self.report["studio_processes_mb"] = round(total)
