@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
 
 from lth_timing.player import PIT_SV
 
@@ -286,6 +286,7 @@ class RadarWidget(PanelWidget):
         self._me = -1
         self._L = 0.0
         self._sm = {}  # idx -> (išlygintas atstumas m, laikas)
+        self._base = None  # (raktas, fonas su atstumo linijomis)
         super().__init__(ctx)
 
     def _live(self, pct, now: float) -> list:
@@ -379,23 +380,14 @@ class RadarWidget(PanelWidget):
         cars, left, right, rng = view
         r = QRectF(self.rect())
         pal = self.pal
-        p.setPen(Qt.PenStyle.NoPen)
-        bg = QColor(pal.bg)
-        p.setBrush(bg)
-        p.drawRoundedRect(r, pal.radius * 2, pal.radius * 2)
+        self._draw_base(p, r, rng)
+        p.setPen(QPen(pal.row_alt, 1, Qt.PenStyle.DotLine))  # kai aplink tuščia, juo apvedama ir mano mašina
         self._drew_bg = pal.radius * 2
         cx, cy = r.center().x(), r.center().y()
         k = (r.height() / 2 - 6) / (rng + CAR_LEN_M / 2)  # px per metrą
         cw = max(8.0, min(r.width() * 0.16, 2.0 * k))
         ch = max(14.0, CAR_LEN_M * k)
         lane = cw * 1.5
-        # atstumo linijos
-        p.setPen(QPen(pal.row_alt, 1, Qt.PenStyle.DotLine))
-        for m in (5, 10, 20, 40):
-            if m <= rng:
-                for s in (-1, 1):
-                    y = cy - s * m * k
-                    p.drawLine(QPointF(r.left() + 6, y), QPointF(r.right() - 6, y))
         # šonų įspėjimai: mašina šone pastumta tiek, kiek ji išlindusi į priekį / atsilikusi (kaip spotteris)
         near = min(cars, key=abs) if cars else 0.0
         if abs(near) > CAR_LEN_M * 1.3:
@@ -435,6 +427,37 @@ class RadarWidget(PanelWidget):
                 self.draw_text(p, QRectF(4, r.height() - self.lh(), r.width() - 8, self.lh()),
                                f"{abs(closest):.0f} m {'ahead' if closest > 0 else 'behind'}", "tiny", "c")
 
+
+    def _draw_base(self, p: QPainter, r: QRectF, rng: float):
+        """Fonas ir atstumo linijos: taškinės linijos brangios, o nesikeičia - paruošiamos vieną kartą."""
+        pal, dpr = self.pal, self.devicePixelRatioF()
+        shape = getattr(pal, "shape", "round")
+        key = (self.width(), self.height(), dpr, rng, self.style_rev, pal.bg.rgba(), pal.row_alt.rgba(), pal.radius, shape)
+        if self._base is None or self._base[0] != key:
+            pm = QPixmap(max(1, math.ceil(self.width() * dpr)), max(1, math.ceil(self.height() * dpr)))
+            pm.setDevicePixelRatio(dpr)
+            pm.fill(Qt.GlobalColor.transparent)
+            q = QPainter(pm)
+            q.setRenderHint(QPainter.RenderHint.Antialiasing)
+            if shape != "round":
+                q.setClipPath(self.shape_path(r))
+            q.setPen(Qt.PenStyle.NoPen)
+            q.setBrush(pal.bg)
+            q.drawRoundedRect(r, pal.radius * 2, pal.radius * 2)
+            cy, k = r.center().y(), (r.height() / 2 - 6) / (rng + CAR_LEN_M / 2)
+            q.setPen(QPen(pal.row_alt, 1, Qt.PenStyle.DotLine))
+            for m in (5, 10, 20, 40):
+                if m <= rng:
+                    for s in (-1, 1):
+                        y = cy - s * m * k
+                        q.drawLine(QPointF(r.left() + 6, y), QPointF(r.right() - 6, y))
+            q.end()
+            self._base = (key, pm)
+        if shape != "round":  # paveikslėlis jau nukirptas pagal formą - antrą kartą kirpti nereikia
+            p.setClipping(False)
+        p.drawPixmap(0, 0, self._base[1])
+        if shape != "round":
+            p.setClipping(True)
 
     def _paint_led_tiles(self, p: QPainter, view):
         """Kaip trasos LED skydas: kvadratinė plytelė kiekvienam šonui, šviečiantis blokas, kai mašina šone
