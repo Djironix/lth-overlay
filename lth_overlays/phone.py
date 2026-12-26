@@ -114,6 +114,11 @@ class _Tiles:
                 for a, t, c, d in out]
 
 
+def pack(lw: int, cap: int = 0) -> int:
+    """Plotis ir aukščio riba (lentelėms, 0 - be ribos) viename kadro rakto skaičiuje."""
+    return lw | cap << 12
+
+
 class _Pixels:
     __slots__ = ("px",)
 
@@ -129,8 +134,8 @@ _DROP = ("license", "flag", "tire", "irchange", "carname", "team", "pitstops", "
 class _Settings:
     """config vienai telefono valdiklio kopijai: tie patys nustatymai, tik plotis ir dydis pagal telefoną."""
 
-    def __init__(self, config, name, lw):
-        self._config, self._name, self._lw = config, name, lw
+    def __init__(self, config, name, lw, cap):
+        self._config, self._name, self._lw, self._cap = config, name, lw, cap
         self.refresh()
 
     def __getattr__(self, k):
@@ -139,8 +144,11 @@ class _Settings:
     def refresh(self):
         c = copy.deepcopy(self._config.widget(self._name))
         k = self._lw / max(1.0, float(c.get("width") or 300) or 300)
-        if getattr(BY_NAME[self._name].load(), "HEIGHT_MODE", "auto") == "free" and c.get("height"):
+        mode = BY_NAME[self._name].load().HEIGHT_MODE
+        if mode == "free" and c.get("height"):
             c["height"] = round(float(c["height"]) * k)  # grafikos proporcijos išlieka
+        elif mode == "rows" and self._cap:
+            c["height"] = min(float(c.get("height") or 1e4), self._cap)  # tiek eilučių, kiek telpa ekrane
         c.update(width=self._lw, scale=1.0, opacity=1.0, visible=True)
         self._own = c
         self.fitted = False
@@ -150,9 +158,9 @@ class _Settings:
 
 
 class _Ctx:
-    def __init__(self, app, name, lw):
+    def __init__(self, app, name, lw, cap):
         self._app = app
-        self.config = _Settings(app.config, name, lw)
+        self.config = _Settings(app.config, name, lw, cap)
 
     def __getattr__(self, k):
         return getattr(self._app, k)
@@ -229,7 +237,8 @@ class Frames(ObsServer):
         fresh = key not in self._inst
         w = super()._widget(key)
         if fresh:
-            w.ctx = _Ctx(self.ctx, key[0], key[2])
+            w.obs_width = key[2] & 0xfff
+            w.ctx = _Ctx(self.ctx, key[0], w.obs_width, key[2] >> 12)
             w.apply_settings()
         return w
 
@@ -304,9 +313,9 @@ class Frames(ObsServer):
         return out
 
     def patches(self, key, have: int, zoom):
-        """None - nieko naujo; kitaip (seq, plotis, aukštis, zoom, loginis plotis, [(x, y, png)])."""
-        name, demo, lw = key
-        seq, img, z = self.want(name, demo, zoom, lw)
+        """None - nieko naujo; kitaip (seq, plotis, aukštis, zoom, [(x, y, png)]). key - (name, demo, pack())."""
+        name, demo, size = key
+        seq, img, z = self.want(name, demo, zoom, size)
         if not isinstance(img, _Pixels):
             return None
         with self._enc:
@@ -319,7 +328,7 @@ class Frames(ObsServer):
         if not rects:
             return None
         h, w = px.shape
-        return seq, w, h, z, round(w / z), [(x, y, png(px[y:y + b, x:x + a])) for x, y, a, b in rects]
+        return seq, w, h, z, [(x, y, png(px[y:y + b, x:x + a])) for x, y, a, b in rects]
 
 
 # ---------------------------------------------------------------- HTTP
@@ -753,8 +762,10 @@ class PhoneServer(QObject):
         want = []
         for part in (q.get("w") or [""])[0].split(";")[:MAX_WIDGETS]:
             f = part.split(",")
-            if len(f) == 4 and f[1].isdecimal() and f[2].isdecimal():
-                want.append((f[0], int(f[1][:18]) if same_run else 0, max(120, min(2000, int(f[2][:6]))), f[3][:6]))
+            if len(f) == 5 and all(x.isascii() and x.isdecimal() and len(x) < 18 for x in f[1:4]):
+                have, lw, cap = map(int, f[1:4])
+                size = pack(max(120, min(2000, lw)), max(100, min(4000, cap)) if cap else 0)
+                want.append((f[0], have if same_run else 0, size, f[4][:6]))
         end = time.monotonic() + HOLD_S
         while True:
             gen = self.frames.gen
@@ -764,11 +775,12 @@ class PhoneServer(QObject):
             now_ver = f"{self._epoch}.{self._rev}.{int(on)}"
             allowed = {n for n, _ in names}
             head, blobs = [], []
-            for name, have, lw, zoom in want:
-                got = self.frames.patches((name, demo, lw), have, zoom) if name in allowed else None
+            for name, have, size, zoom in want:
+                got = self.frames.patches((name, demo, size), have, zoom) if name in allowed else None
                 if got is not None:
-                    seq, w, h, z, uw, parts = got
-                    head.append({"n": name, "s": seq, "w": w, "h": h, "z": z, "u": uw, "l": lw,
+                    seq, w, h, z, parts = got
+                    head.append({"n": name, "s": seq, "w": w, "h": h, "z": z, "l": size & 0xfff, "c": size >> 12,
+                                 "t": int(BY_NAME[name].load().HEIGHT_MODE == "rows"),
                                  "p": [[x, y, len(b)] for x, y, b in parts]})
                     blobs += [b for _, _, b in parts]
             now = time.monotonic()

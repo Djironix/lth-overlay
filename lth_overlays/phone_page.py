@@ -22,6 +22,7 @@ text-align:center;background:#0b0c0f}
 #s p{margin:0;color:#a3a9b5;max-width:420px}
 button{min-height:56px;min-width:64px;padding:0 20px;border:1px solid #343a46;border-radius:14px;background:#1b1f27;color:#eef0f3;
 font:600 17px system-ui,-apple-system,Roboto,sans-serif;touch-action:manipulation}
+#b button{white-space:nowrap}
 button:active{background:#2b313d}
 #s button{margin-top:12px}
 #l{position:absolute;left:50%;top:max(12px,env(safe-area-inset-top));transform:translateX(-50%);display:none;padding:10px 18px;border-radius:12px;
@@ -68,11 +69,11 @@ function layout(){
   const n=innerWidth>innerHeight?Math.max(1,Math.min(names.length,3,Math.max(2,Math.floor(W/400)))):1;
   const cw=Math.floor((W-8*(n-1))/n);
   for(const [k] of names){
-    const w=ws[k]||(ws[k]={have:0,h:0,u:0,el:document.createElement('canvas')});
+    const w=ws[k]||(ws[k]={have:0,h:0,cap:0,el:document.createElement('canvas')});
     if(!w.cx){ w.cx=w.el.getContext('2d',{alpha:false}); w.el.width=w.el.height=1; }
     // mastelis - ketvirčiais, plotis - pagal jį: vienas vaizdo taškas = vienas ekrano taškas (ryškus tekstas)
     const z=Math.max(1,Math.min(4,Math.round(text*dpr*4)/4)), lw=Math.max(120,Math.floor(cw*dpr/z));
-    if(w.lw!==lw||w.z!==z){ w.lw=lw; w.z=z; w.have=0; }
+    if(w.lw!==lw||w.z!==z||w.cap){ w.lw=lw; w.z=z; w.cap=w.h=w.have=0; }
     w.cw=cw; size(w);
   }
   for(const k of Object.keys(ws)) if(!names.some(x=>x[0]===k)){ ws[k].el.remove(); delete ws[k]; }
@@ -80,8 +81,9 @@ function layout(){
 }
 function size(w){
   const css=w.el.width/(window.devicePixelRatio||1);
-  w.el.style.width=(w.lw===w.got&&css<=w.cw+1?css:w.cw)+'px';
+  w.el.style.width=(w.got===w.z&&w.gl===w.lw&&css<=w.cw+1?css:w.cw)+'px';
 }
+const tall=w=>w.h?w.h/w.el.width*w.cw:200;
 function place(n){  // į žemiausią stulpelį; po pirmų kadrų - dar kartą, kai aukščiai žinomi
   colsNow=n; placed=true;
   const cols=[], hs=[];
@@ -91,9 +93,19 @@ function place(n){  // į žemiausią stulpelį; po pirmų kadrų - dar kartą, 
     for(let j=1;j<n;j++) if(hs[j]<hs[i]) i=j;
     cols[i].append(w.el);
     if(!w.h) placed=false;
-    hs[i]+=(w.h?w.h/w.el.width*w.cw:200)+8;
+    w.i=i; hs[i]+=tall(w)+8;
   }
   m.replaceChildren(...cols);
+}
+function fit(){  // stulpelis netelpa į ekraną: ilgiausia lentelė rodo mažiau eilučių
+  const st=getComputedStyle(m), H=m.clientHeight-parseFloat(st.paddingTop)-parseFloat(st.paddingBottom);
+  for(let i=0;i<colsNow;i++){
+    const all=names.map(([k])=>ws[k]).filter(w=>w.i===i), sum=all.reduce((s,w)=>s+tall(w)+8,-8);
+    const t=all.filter(w=>w.rows).sort((a,b)=>tall(b)-tall(a))[0];
+    if(sum<=H+2||!t||!t.have) continue;
+    const cap=Math.floor(Math.max(200,H-(sum-tall(t)))/t.cw*t.lw);
+    if(!t.cap||cap<t.cap-2){ t.cap=cap; t.have=0; }
+  }
 }
 async function picture(blob){
   if(window.createImageBitmap) return createImageBitmap(blob);
@@ -104,13 +116,13 @@ async function picture(blob){
 async function draw(f,buf,at){
   const w=ws[f.n], parts=[];
   for(const [x,y,len] of f.p){ parts.push([x,y,await picture(new Blob([new Uint8Array(buf,at,len)],{type:'image/png'}))]); at+=len; }
-  if(w&&f.l===w.lw){
+  if(w&&f.l===w.lw&&f.c===w.cap){
     if(w.el.width!==f.w||w.el.height!==f.h){
       w.el.width=f.w; w.el.height=f.h;
       if(f.w>f.p.length&&(f.p.length!==1||parts[0][2].width!==f.w||parts[0][2].height!==f.h)){ w.have=0; return at; }
     }
     for(const [x,y,i] of parts) w.cx.drawImage(i,x,y);
-    w.have=f.s; w.h=f.h; w.got=f.l; size(w);
+    w.have=f.s; w.h=f.h; w.rows=f.t; w.got=f.z; w.gl=f.l; size(w);
   }
   for(const p of parts) if(p[2].close) p[2].close();
   return at;
@@ -122,7 +134,7 @@ function lost(yes){
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function loop(id){
   while(id===run&&!document.hidden){
-    const q=names.map(([n])=>[n,ws[n].have,ws[n].lw,ws[n].z].join()).join(';');
+    const q=names.map(([n])=>[n,ws[n].have,ws[n].lw,ws[n].cap,ws[n].z].join()).join(';');
     ctl=new AbortController(); const t=setTimeout((c=>()=>c.abort())(ctl),9000);
     try{
       const r=await fetch('/frames?v='+encodeURIComponent(ver)+'&d='+(demo?1:0)+'&w='+encodeURIComponent(q),
@@ -136,13 +148,14 @@ async function loop(id){
       if(fails){ fails=0; lost(false); }
       if(j.v!==ver){
         if(j.v.split('.')[0]!==ver.split('.')[0]) fresh();
-        ver=j.v; on=j.on; if(on) demo=false;
+        ver=j.v; if(on!==j.on){ on=j.on; if(on) demo=false; placed=false; layout(); }
         if(j.w&&JSON.stringify(j.w)!==JSON.stringify(names)){ names=j.w; placed=false; layout(); }
         show();
       }
       let at=4+n;
       for(const f of j.f) at=await draw(f,buf,at);
       if(!placed&&j.f.length) place(colsNow);
+      if(placed&&j.f.length) fit();
     }catch(e){
       if(id!==run||document.hidden) return;
       fails++;

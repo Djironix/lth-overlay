@@ -17,6 +17,7 @@ from ..registry import BY_NAME, CATEGORIES, WIDGETS
 from ..theme import FONT_CHOICES, THEMES, Fonts
 from .components import (Badge, Card, ColorButton, Combo, FlowGrid, IconTile, KpiTile, LineChart, Segmented, SettingRow, Toggle, button, clear_layout, divider, hbox, label, vbox)
 from .forms import WidgetForm
+from .phone_card import PhoneCard
 from .style import T, icon, icon_pixmap, qcolor, ui_font
 
 SESSION_NAMES = {"race": "Race", "qualify": "Qualifying", "practice": "Practice", "warmup": "Warmup"}
@@ -1216,6 +1217,9 @@ class GeneralPage(Page):
         s.add(SettingRow("Open Control Center on manual start", t_cc))
         self.content.addWidget(s)
 
+        self.phone = PhoneCard(self.ctx)
+        self.content.addWidget(self.phone)
+
         e = Card("Timing engine")
         seg = Segmented({"10": "10 Hz", "20": "20 Hz", "30": "30 Hz"}, str(int(d.get("engine_hz", 20))))
         seg.changed.connect(lambda v: self._set("engine_hz", int(v)))
@@ -1263,6 +1267,7 @@ class GeneralPage(Page):
         self.content.addStretch(1)
 
     def on_show(self):
+        self.phone.on_show()
         self.t_auto.set_silent(self.ctx.autostart_enabled())
         self._up_refresh()
         self._up_timer.start()
@@ -1341,6 +1346,7 @@ class GeneralPage(Page):
         self.ctx.all_widgets_changed()
         self.ctx.stream.reset()
         self.ctx.obs.apply()
+        self.ctx.phone.apply()
         self.ctx.save_config()
         self.center.profile_changed()
 
