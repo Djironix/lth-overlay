@@ -38,6 +38,7 @@ from concurrent.futures import Future
 from PySide6.QtCore import QObject, Signal
 
 from . import wsclient
+from .log import log_exc, notice
 from .obs import STREAM_SCENES as SCENES
 
 DEFAULT_PORT = 4455
@@ -105,6 +106,12 @@ def auth_string(password: str, salt: str, challenge: str) -> str:
 
 class ObsError(Exception):
     pass
+
+
+def not_added(name: str):
+    """OBS atsisakė įdėti šaltinį (kviesti iš except): žiūrovai jo nemato, o žmogus kitaip nesužinotų."""
+    log_exc(f"obs_add:{name}", f"{name} not added to OBS")
+    notice(f"obs_add:{name}", f'"{name}" could not be added to OBS. Press Set up in OBS in Stream > Settings.')
 
 
 # ---------------------------------------------------------------- išdėstymas (gryni skaičiavimai)
@@ -537,6 +544,7 @@ class ObsConnection:
                 self.fix_order(STREAM_SCENE, self.scene_items())
             except ObsError:
                 self.alerts_failed = url
+                not_added(ALERTS)
                 return 0
             return 1
         n = 0
@@ -571,6 +579,7 @@ class ObsConnection:
                 self.fix_order(STREAM_SCENE, self.scene_items())
             except ObsError:
                 self.chat_failed = url
+                not_added(CHAT)
                 return 0
             return 1
         n = 0
@@ -599,6 +608,7 @@ class ObsConnection:
             return True
         except ObsError:  # pvz. ne Windows
             self.screen_failed = True
+            not_added(SCREEN)
             return False
 
     def sync_sources(self, layout: dict, state: dict) -> int:
@@ -908,7 +918,7 @@ class ObsWs(QObject):
             self._keep_fit(conn)
             self.sync_count += 1
         except ObsError:
-            pass
+            log_exc("obs_sync", "OBS sources not updated")
 
     def _maybe_check(self, conn, due: float) -> float:
         """Periodinis patikrinimas (žaidimo vaizdo dydis, sluoksnių tvarka). -> kito patikrinimo laikas."""
@@ -923,7 +933,7 @@ class ObsWs(QObject):
                 self._keep_fit(conn)
                 self.check_count += 1
             except ObsError:
-                pass
+                log_exc("obs_check", "OBS sources not checked")
             if conn.game_fit is None and data[1].get("scene") == "live":
                 return now + min(self.check_s, FIRST_FIT_S)
         return now + self.check_s
@@ -1017,7 +1027,10 @@ class ObsWs(QObject):
                     except Exception as e:  # noqa: BLE001 - OBS atsakė klaida: ryšys lieka
                         fut.set_exception(e)
             except (OSError, wsclient.WsError):
-                pass
+                pass  # OBS uždarytas ar ryšys nutrūko - bandom iš naujo
+            except Exception:
+                log_exc("obs_thread", "OBS connection stopped")
+                raise
             finally:
                 if stop is self._stop:
                     self.connected = False

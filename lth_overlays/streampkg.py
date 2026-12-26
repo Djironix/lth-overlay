@@ -26,6 +26,7 @@ from PySide6.QtCore import QObject, Qt, Signal
 from lth_timing import VERSION
 
 from . import wsclient
+from .log import log_exc
 from .obs import STREAM_SCENES as SCENES
 from .obsws import ObsWs
 
@@ -179,6 +180,7 @@ def load_layout(path: str | None = None) -> dict:
         with open(path, encoding="utf-8") as fh:
             raw = json.load(fh)
     except (OSError, ValueError):
+        log_exc("stream_layout", "stream layout.json could not be read")
         return lay
     if isinstance(raw, dict):
         for k in ("canvas", "camera"):
@@ -252,6 +254,7 @@ def load_themes(path: str | None = None) -> list:
         with open(path, encoding="utf-8") as fh:
             return parse_themes(fh.read())
     except (OSError, ValueError):
+        log_exc("stream_themes", "stream themes could not be read")
         return []
 
 
@@ -1017,6 +1020,7 @@ class StreamPackage(QObject):
             except UploadError as e:
                 err = str(e)
             except Exception as e:  # noqa: BLE001
+                log_exc("stream_media", "stream media not saved")
                 err = str(e) or "Could not save the file"
             self.media_saved.emit(scene, err)
         threading.Thread(target=run, name="lth-stream-media", daemon=True).start()
@@ -1170,6 +1174,7 @@ class StreamPackage(QObject):
             chat_live = bool(chat.stream_live()) if chat is not None else False
             yt = chat.yt_viewers() if chat is not None else None
         except Exception:  # noqa: BLE001
+            log_exc("stream_live", "YouTube viewers not known")
             chat_live = False
         tw = out["viewers"]
         out["viewers_by"] = {"twitch": tw, "youtube": yt}
@@ -1280,8 +1285,10 @@ class StreamPackage(QObject):
                                              headers={"User-Agent": UA})
                 with urllib.request.urlopen(req, timeout=10) as r:
                     self.live.set_viewers(parse_viewers(r.read(200).decode("utf-8", "replace")))
-            except Exception:  # noqa: BLE001 - nežinom: senstanti reikšmė pati taps null
+            except OSError:  # nėra tinklo ar decapi.me neatsako: senstanti reikšmė pati taps null
                 pass
+            except Exception:  # noqa: BLE001
+                log_exc("stream_viewers", "Twitch viewers not read")
             stop.wait(VIEWERS_EVERY_S)
 
     # ---- Streamlabs ----
@@ -1324,8 +1331,11 @@ class StreamPackage(QObject):
                 try:
                     if self._sl_session(ws, stop):
                         delay = 2.0
-                except (OSError, wsclient.WsError, TimeoutError):
-                    pass
+                except (OSError, wsclient.WsError):
+                    pass  # ryšys nutrūko - jungiamės iš naujo
+                except Exception:
+                    log_exc("streamlabs", "Streamlabs connection stopped")
+                    raise
                 finally:
                     ws.close()
                 if self.sl_status[1] != "bad":

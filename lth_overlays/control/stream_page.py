@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (QFileDialog, QGridLayout, QHBoxLayout, QLabel, QL
                                QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import obslaunch, webview
+from ..log import log_exc
 from ..obs import STREAM_SCENES, STREAM_TITLES
 from ..registry import WIDGETS
 from ..streampkg import (_LOGO_RE, BAR_ITEMS, LOGO_MAX, MEDIA_DEFAULTS, MEDIA_MAX, UploadError, chat_source, default_logo,
@@ -680,6 +681,7 @@ class StreamSettings(Page):
         try:
             obslaunch.start_obs(exe)
         except OSError as e:
+            log_exc("obs_start", "OBS not started")
             self.center.toast(f"Could not start OBS ({e.strerror or e})")
             return
         self.pkg.obs_camera_error = ""  # naujas OBS praneš pats

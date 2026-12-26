@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout
                                QSizePolicy, QSplitter, QStackedLayout, QTextBrowser, QVBoxLayout, QWidget)
 
 from .. import obslaunch, webview
+from ..log import log_exc
 from ..obs import STREAM_SCENES, STREAM_TITLES
 from ..streampkg import chat_source  # noqa: F401 - pasiekiama ir iš čia
 from .components import Badge, Pill, Segmented, Toggle, button, hbox, label
@@ -651,7 +652,7 @@ class StreamControl(QWidget):
             from ..app import make_icon
             self.setWindowIcon(make_icon())
         except Exception:  # noqa: BLE001
-            pass
+            log_exc("stream_icon", "Stream Control icon not made")
         self.setStyleSheet(qss())
         self.setObjectName("Root")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -964,7 +965,7 @@ class StreamControl(QWidget):
                 self.pkg.obs_camera_error = ""
                 return
         except OSError:
-            pass
+            log_exc("obs_start", "OBS not started")
         opener = getattr(self.ctx, "open_control_center", None)
         if opener is not None:
             opener("stream")
@@ -1053,6 +1054,7 @@ class StreamControl(QWidget):
             self.pkg.touch_live()  # žiūrovų skaičius tikrinamas tik kol kas nors klausia
             v = self.pkg.live_info().get("viewers")
         except Exception:  # noqa: BLE001
+            log_exc("stream_viewers_ui", "viewers not shown")
             v = None
         self.p_view.set(f"Viewers {v}" if v is not None else "Viewers -", "info" if v is not None else "faint")
 
