@@ -52,6 +52,7 @@ def look(view):  # kas dabar Studio puslapyje
         os.replace(sys.argv[2] + ".tmp", sys.argv[2])
     view.page().runJavaScript("JSON.stringify([document.readyState, document.querySelectorAll('*').length, "
                               "!!document.getElementById('pv'), (document.body||{}).innerText||''])", 0, save)
+    view.page().runJavaScript("(()=>{const R=(w)=>w.performance.getEntriesByType('resource').map(e=>[e.name.split('/').pop().slice(0,30),e.responseStatus,Math.round(e.startTime),Math.round(e.duration),e.transferSize]);const f=document.getElementById('sc');let d={now:performance.now(),logic:typeof LTH_LOGIC,main:R(window),gl:0};try{d.fr=[f.src,f.contentDocument.readyState,typeof f.contentWindow.LTH_STREAM,typeof f.contentWindow.LTH_LOGIC,R(f.contentWindow)]}catch(e){d.fr=String(e)};try{new Function(document.scripts[1].textContent)}catch(e){d.err=String(e)};d.len=document.scripts.length+':'+(document.scripts[1]||{textContent:''}).textContent.length;d.saved=(document.getElementById('saved')||{}).textContent;return JSON.stringify(d)})()", 0, lambda x: print("DBG", x, flush=True))
 def patched(self, *a, **k):
     start(self, *a, **k)
     def studio():
@@ -318,7 +319,7 @@ class Smoke:
             except (OSError, ValueError, KeyError, TypeError) as e:
                 page, state, nodes, pv, text = repr(e), "", 0, False, ""
             with open(log.name, encoding="utf-8", errors="replace") as fh:
-                out = fh.read()[-3000:]
+                out = fh.read()[-9000:]
             self.check("the Studio page is loaded", state == "complete" and nodes > 200 and pv and "BRB" in text,
                        (page, out))
             self.crash_renderers()
