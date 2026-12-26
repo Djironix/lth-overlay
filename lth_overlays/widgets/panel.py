@@ -10,15 +10,16 @@ import math
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter
 
+from ..theme import split_time
 from ..window import OverlayWidget
 
 
 def fmt_time(s, digits=3) -> str:
     if s is None or not math.isfinite(s) or s <= 0:
         return "–"
-    m, sec = divmod(s, 60.0)
-    if m >= 1:
-        return f"{int(m)}:{sec:0{3 + digits}.{digits}f}"
+    m, sec = split_time(s, digits)
+    if m:
+        return f"{m}:{sec:0{3 + digits}.{digits}f}"
     return f"{sec:.{digits}f}"
 
 

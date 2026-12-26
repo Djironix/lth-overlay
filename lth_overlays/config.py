@@ -11,6 +11,9 @@ import json
 import os
 import sys
 
+from .files import read_retry, set_aside, write_atomic
+from .log import log_exc, notice
+
 APP_DIR_NAME = "LTH Overlays"
 
 # Valdiklių aprašai ir numatyti nustatymai - registry.py (vienas tiesos šaltinis)
@@ -26,7 +29,6 @@ DEFAULT_CONFIG = {
     "theme": "lth",
     "theme_font": True,  # pasirinkus temą pritaikyti ir jos šriftą
     "font": "montserrat",
-    "hotkey": "Ctrl+Shift+E",
     "engine_hz": 20,
     "auto_profile": True,
     "profile": "race",
@@ -70,6 +72,102 @@ def _merge(defaults, data):
     return out
 
 
+def _upgrade(text: bytes) -> dict:
+    """Failo turinys -> dabartinės versijos nustatymai. Sugadintas turinys - klaida."""
+    from lth_timing.irsdk import repair
+    raw = repair(json.loads(text.decode("utf-8")))  # 0.7.0 išsaugoti vardai su sugadintomis LT raidėmis
+    if not isinstance(raw, dict):
+        raise ValueError("not a settings file")
+    ver = int(raw.get("version", 1))
+    if ver < 2:  # 0.1.x išdėstymai slėpė kitus automobilius
+        raw = {k: v for k, v in raw.items() if k in ("theme", "font", "series_themes")}
+    if ver < 3:  # naujas numatytasis stilius (Montserrat + modernus); išdėstymas paliekamas
+        raw.pop("theme", None)
+        raw.pop("font", None)
+    if ver < 4:  # "width" dabar saugomas be mastelio (plotis = width × scale): matomas plotis nesikeičia
+        for prof in (raw.get("profiles") or {}).values():
+            for wc in ((prof or {}).get("widgets") or {}).values():
+                try:
+                    s = float(wc.get("scale", 1.0) or 1.0)
+                    if "width" in wc and s > 0:
+                        wc["width"] = int(round(float(wc["width"]) / s))
+                except (TypeError, ValueError, AttributeError):
+                    pass
+    # v6: pašalinti lygos narių filtrai (programa skirta visai LTH bendruomenei)
+    raw.pop("lth_member_ids", None)
+    raw.pop("hotkey", None)  # senas laukas, klavišai dabar - "hotkeys"
+    for prof in (raw.get("profiles") or {}).values():
+        for wc in ((prof or {}).get("widgets") or {}).values():
+            if isinstance(wc, dict):
+                wc.pop("lth_only", None)
+                if wc.pop("race_only", False) and "sessions" not in wc:  # v7: matomumas pagal sesiją
+                    wc["sessions"] = {"practice": False, "qualify": False, "warmup": False, "race": True}
+    for prof in (raw.get("profiles") or {}).values():
+        ws = (prof or {}).get("widgets") or {}
+        if ver < 8:  # v0.6.1: mažiau CPU - nauji numatyti greito kelio dažniai (jei vartotojas nekeitė)
+            for name, old_hz, new_hz in (("lap_timer", 30, 10), ("track_map", 60, 30), ("flat_map", 60, 30)):
+                wc = ws.get(name)
+                if isinstance(wc, dict) and wc.get("smooth_hz") == old_hz:
+                    wc["smooth_hz"] = new_hz
+            for name in ("standings", "relative"):  # stulpelių pavadinimai dabar įjungti numatytai
+                wc = ws.get(name)
+                if isinstance(wc, dict) and wc.get("column_header") is False:
+                    wc["column_header"] = True
+        if ver < 9:  # v0.6.2: drėgmė rodoma numatytai
+            wf = (ws.get("weather") or {}).get("fields")
+            if isinstance(wf, dict) and wf.get("humidity") is False:
+                wf["humidity"] = True
+    if ver < 10:  # v0.7: Inputs dalys (tvarka + įjungimas) vietoj atskirų jungiklių
+        for prof in (raw.get("profiles") or {}).values():
+            wi = (prof.get("widgets") or {}).get("inputs")
+            if isinstance(wi, dict) and any(k in wi for k in ("show_bars", "show_wheel", "show_abs")):
+                parts = dict(wi.get("parts") or {})
+                parts.setdefault("bars", bool(wi.get("show_bars", True)))
+                parts.setdefault("wheel", bool(wi.get("show_wheel", True)))
+                parts.setdefault("abs", bool(wi.get("show_abs", False)))
+                wi["parts"] = parts
+    # v5: nauji valdikliai ir laukai ateina iš numatytų reikšmių (_merge)
+    raw["version"] = CONFIG_VERSION
+    data = _merge(DEFAULT_CONFIG, raw)
+    if not all(isinstance(p, dict) for p in data["profiles"].values()):
+        raise ValueError("bad profiles")
+    return data
+
+
+def _register(data: dict):
+    """Užregistruoja valdiklių kopijas ir užpildo trūkstamus valdiklių laukus (data keičiamas vietoje)."""
+    from .registry import BY_NAME, add_copy
+    good = []
+    for c in data.get("copies") or []:  # valdiklių kopijos (Duplicate)
+        if isinstance(c, dict) and c.get("base") in BY_NAME and c.get("name"):
+            add_copy(c["base"], c["name"])
+            good.append({"name": c["name"], "base": c["base"]})
+    data["copies"] = good
+    for p in data["profiles"].values():
+        p["widgets"] = _merge(DEFAULT_WIDGETS, p.get("widgets", {}))
+        if not isinstance(p["widgets"], dict):
+            raise ValueError("bad widgets")
+    if data.get("profile") not in data["profiles"]:
+        data["profile"] = "race"
+
+
+def _with_changes(base, cur, orig):
+    """orig + tai, kas cur pakeista, palyginti su base."""
+    if not (isinstance(base, dict) and isinstance(cur, dict) and isinstance(orig, dict)):
+        return orig if cur == base else cur
+    out = dict(orig)
+    for k in base:
+        if k not in cur:
+            out.pop(k, None)
+    for k, v in cur.items():
+        if k not in base or k not in orig:
+            if k not in base or v != base[k]:
+                out[k] = v
+        elif v != base[k]:
+            out[k] = _with_changes(base[k], v, orig[k])
+    return out
+
+
 class Config:
     def __init__(self, path: str | None = None):
         self.path = path or os.path.join(app_dir(), "config.json")
@@ -77,89 +175,93 @@ class Config:
         self.load()
 
     def load(self):
-        self.fresh = not os.path.exists(self.path)  # pirmas paleidimas (tutorialui)
+        """config.json -> data. Sugadintas arba neperskaitomas failas - imama paskutinė gera kopija (config.json.bak).
+        Neperskaitytas (užrakintas) failas neperrašomas: žr. save()."""
+        self.fresh = False  # pirmas paleidimas (tutorialui)
+        self.locked = False  # failas yra, bet neperskaitytas
+        self._base = self._orig = None
+        data, damaged = None, False
         try:
-            with open(self.path, encoding="utf-8") as f:
-                from lth_timing.irsdk import repair
-                raw = repair(json.load(f))  # 0.7.0 išsaugoti vardai su sugadintomis LT raidėmis
-            if not isinstance(raw, dict):
-                raise ValueError("not a settings file")
-            ver = int(raw.get("version", 1))
-            if ver < 2:  # 0.1.x išdėstymai slėpė kitus automobilius
-                raw = {k: v for k, v in raw.items() if k in ("theme", "font", "hotkey", "series_themes")}
-            if ver < 3:  # naujas numatytasis stilius (Montserrat + modernus); išdėstymas paliekamas
-                raw.pop("theme", None)
-                raw.pop("font", None)
-            if ver < 4:  # "width" dabar saugomas be mastelio (plotis = width × scale): matomas plotis nesikeičia
-                for prof in (raw.get("profiles") or {}).values():
-                    for wc in ((prof or {}).get("widgets") or {}).values():
-                        try:
-                            s = float(wc.get("scale", 1.0) or 1.0)
-                            if "width" in wc and s > 0:
-                                wc["width"] = int(round(float(wc["width"]) / s))
-                        except (TypeError, ValueError, AttributeError):
-                            pass
-            # v6: pašalinti lygos narių filtrai (programa skirta visai LTH bendruomenei)
-            raw.pop("lth_member_ids", None)
-            for prof in (raw.get("profiles") or {}).values():
-                for wc in ((prof or {}).get("widgets") or {}).values():
-                    if isinstance(wc, dict):
-                        wc.pop("lth_only", None)
-                        if wc.pop("race_only", False) and "sessions" not in wc:  # v7: matomumas pagal sesiją
-                            wc["sessions"] = {"practice": False, "qualify": False, "warmup": False, "race": True}
-            for prof in (raw.get("profiles") or {}).values():
-                ws = (prof or {}).get("widgets") or {}
-                if ver < 8:  # v0.6.1: mažiau CPU - nauji numatyti greito kelio dažniai (jei vartotojas nekeitė)
-                    for name, old_hz, new_hz in (("lap_timer", 30, 10), ("track_map", 60, 30), ("flat_map", 60, 30)):
-                        wc = ws.get(name)
-                        if isinstance(wc, dict) and wc.get("smooth_hz") == old_hz:
-                            wc["smooth_hz"] = new_hz
-                    for name in ("standings", "relative"):  # stulpelių pavadinimai dabar įjungti numatytai
-                        wc = ws.get(name)
-                        if isinstance(wc, dict) and wc.get("column_header") is False:
-                            wc["column_header"] = True
-                if ver < 9:  # v0.6.2: drėgmė rodoma numatytai
-                    wf = (ws.get("weather") or {}).get("fields")
-                    if isinstance(wf, dict) and wf.get("humidity") is False:
-                        wf["humidity"] = True
-            if ver < 10:  # v0.7: Inputs dalys (tvarka + įjungimas) vietoj atskirų jungiklių
-                for prof in (raw.get("profiles") or {}).values():
-                    wi = (prof.get("widgets") or {}).get("inputs")
-                    if isinstance(wi, dict) and any(k in wi for k in ("show_bars", "show_wheel", "show_abs")):
-                        parts = dict(wi.get("parts") or {})
-                        parts.setdefault("bars", bool(wi.get("show_bars", True)))
-                        parts.setdefault("wheel", bool(wi.get("show_wheel", True)))
-                        parts.setdefault("abs", bool(wi.get("show_abs", False)))
-                        wi["parts"] = parts
-            # v5: nauji valdikliai ir laukai ateina iš numatytų reikšmių (_merge)
-            raw["version"] = CONFIG_VERSION
-            self.data = _merge(DEFAULT_CONFIG, raw)
-            if not all(isinstance(p, dict) for p in self.data["profiles"].values()):
-                raise ValueError("bad profiles")
-        except (OSError, ValueError, AttributeError, TypeError) as e:
-            if not isinstance(e, OSError):  # sugadintas failas: paliekam kopiją, kad nustatymai nedingtų be pėdsako
-                try:
-                    os.replace(self.path, self.path + ".bad")
-                except OSError:
-                    pass
-            self.data = copy.deepcopy(DEFAULT_CONFIG)
-        from .registry import BY_NAME, add_copy
-        good = []
-        for c in self.data.get("copies") or []:  # valdiklių kopijos (Duplicate)
-            if isinstance(c, dict) and c.get("base") in BY_NAME and c.get("name"):
-                add_copy(c["base"], c["name"])
-                good.append({"name": c["name"], "base": c["base"]})
-        self.data["copies"] = good
-        for p in self.data["profiles"].values():
-            p["widgets"] = _merge(DEFAULT_WIDGETS, p.get("widgets", {}))
+            text = read_retry(self.path)
+        except FileNotFoundError:
+            self.fresh = True
+        except OSError:
+            self.locked = True
+            log_exc("config_read", "settings file could not be read")
+        else:
+            data = self._parse(text, "settings file is damaged")
+            damaged = data is None
+            if damaged:
+                set_aside(self.path)
+            else:
+                self._write_backup(text)
+        restored = False
+        if data is None and not self.fresh:
+            try:
+                data = self._parse(read_retry(self.path + ".bak", (0.1, 0.2)), "settings backup is damaged")
+            except OSError:
+                pass
+            restored = data is not None
+        if data is None:
+            data = copy.deepcopy(DEFAULT_CONFIG)
+            _register(data)
+        self.data = data
+        if self.locked:
+            if restored:
+                self._base = copy.deepcopy(data)
+                notice("config", "Settings file is in use by another program. Using the last backup.")
+            else:
+                notice("config", "Settings file is in use by another program. Changes won't be saved. Restart the app.")
+        elif restored:
+            notice("config", "Settings file was damaged. The last backup was restored.")
+            try:
+                self.save()  # kitaip kitas paleidimas būtų „pirmas"
+            except OSError:
+                log_exc("config_restore", "restored settings not saved")
+        elif damaged:
+            notice("config", "Settings file was damaged. Settings were reset, the old file is config.json.bad.")
 
-    def save(self):
-        tmp = self.path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(self.data, f, ensure_ascii=False, indent=1)
-            f.flush()
-            os.fsync(f.fileno())  # dingus elektrai neliks tuščio (nuliais užpildyto) failo
-        os.replace(tmp, self.path)  # atominis: neliks pusiau įrašyto failo
+    def save(self) -> bool:
+        """Rašo atomiškai. Jei paleidžiant failas buvo užrakintas, jo turinys neprarandamas: į jį įrašomi tik šios
+        sesijos pakeitimai (kai buvo atsarginė kopija), arba nerašoma nieko (kai jos nebuvo) - tada False."""
+        data = self.data
+        if self.locked:
+            if self._base is None:
+                return False
+            if self._orig is None:
+                try:
+                    text = read_retry(self.path, ())  # OSError - vis dar užrakintas
+                except FileNotFoundError:
+                    self._orig = self._base
+                else:
+                    try:
+                        self._orig = _upgrade(text)
+                    except Exception:  # noqa: BLE001 - perskaitytas, bet sugadintas
+                        log_exc("config_parse", "settings file is damaged")
+                        set_aside(self.path)
+                        self._orig = self._base
+            data = _with_changes(self._base, self.data, self._orig)
+        write_atomic(self.path, json.dumps(data, ensure_ascii=False, indent=1))
+        return True
+
+    @staticmethod
+    def _parse(text: bytes, what: str) -> dict | None:
+        try:
+            data = _upgrade(text)
+            _register(data)
+            return data
+        except Exception:  # noqa: BLE001 - bet koks sugadintas turinys
+            log_exc("config_parse:" + what, what)
+            return None
+
+    def _write_backup(self, text: bytes):
+        """Paskutinė gera kopija: kartą per paleidimą, dar prieš atnaujinant failo versiją."""
+        if b'"profiles"' not in text:
+            return
+        try:
+            write_atomic(self.path + ".bak", text)
+        except OSError:
+            log_exc("config_backup", "settings backup not written")
 
     # ---- profiliai ----
     @property

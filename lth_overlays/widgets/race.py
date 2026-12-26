@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen
 
 from lth_timing.player import PIT_SV
 
-from .panel import PanelWidget, fmt_clock
+from .panel import PanelWidget, fmt_clock, fmt_time
 
 CAR_LEN_M = 4.8
 
@@ -46,6 +46,10 @@ class FlagsWidget(PanelWidget):
         if snap.session_state == STATE_PARADE and not any(k in active for k in ("one_to_green", "caution",
                                                                                  "caution_waving", "red")):
             active["formation"] = "FORMATION LAP"
+        me = next((r for r in snap.cars if r.is_me), None)
+        if (p is not None and (p.on_pit_road or p.in_stall)) or (me is not None and me.in_pit):
+            active.pop("blue", None)  # boksuose niekam netrukdau
+            self._seen.pop("blue", None)
         if not self.cfg.get("show_green"):  # žalia / „one to green“ / formuotė - tik įjungus
             for k in ("green", "one_to_green", "formation"):
                 active.pop(k, None)
@@ -744,7 +748,7 @@ class IncidentsWidget(PanelWidget):
         x0 = self.pad() * 1.4
         w = r.width() - 2 * x0
         lh = self.lh()
-        frac = mine / limit if limit else 0
+        frac = self.limit_used(mine, team, limit)
         col = self.pal.bad if limit and frac >= 0.8 else self.pal.yellow if limit and frac >= 0.5 else self.pal.text
         p.setPen(col)
         self.draw_text(p, QRectF(x0, y, w, lh * 1.5), f"{mine}x" + (f" / {limit}" if limit else ""), "mid")
@@ -756,6 +760,11 @@ class IncidentsWidget(PanelWidget):
             self.bar(p, QRectF(x0, y - lh * 0.15, w, 3), frac, col)
         if team is not None:
             self.kv(p, y, "Team", f"{team}x")
+
+    @staticmethod
+    def limit_used(mine, team, limit) -> float:
+        """Kokia limito dalis išnaudota. Komandinėse lenktynėse limitas galioja visos komandos skaičiui."""
+        return max(mine, team or 0) / limit if limit else 0.0
 
 
 # ---------------------------------------------------------------- Stint
@@ -770,8 +779,7 @@ class StintWidget(PanelWidget):
             return None
         lines = [("Time", fmt_clock(p.stint_time), "text"), ("Laps", str(p.stint_laps), "text")]
         if p.stint_avg:
-            m, s = divmod(p.stint_avg, 60)
-            lines.append(("Average lap", f"{int(m)}:{s:06.3f}" if m else f"{s:.3f}", "text"))
+            lines.append(("Average lap", fmt_time(p.stint_avg), "text"))
         if self.cfg.get("show_drivers", True) and p.drivers_so_far > 1:
             lines.append(("Drivers so far", str(p.drivers_so_far), "dim"))
         self._view = tuple(lines)
@@ -946,10 +954,14 @@ class PitCommandsWidget(PanelWidget):
 
     def __init__(self, ctx):
         self._hover = None
-        self._flash = None  # (mygtukas, laikas) - trumpas patvirtinimas paspaudus
+        self._flash = None  # mygtukas - trumpas patvirtinimas, kad komanda išsiųsta
+        self._note = ""  # kodėl neišsiųsta
         self._state = {}
         super().__init__(ctx)
         self.setMouseTracking(True)
+        self._flash_timer = QTimer(self)
+        self._flash_timer.setSingleShot(True)
+        self._flash_timer.timeout.connect(self._end_flash)
 
     def content_key(self, snap):
         p = snap.player
@@ -968,7 +980,7 @@ class PitCommandsWidget(PanelWidget):
         sub = f"Fuel +{self._state['fuel']:.1f} l" if flags & 0x10 else "No fuel"
         if need is not None:
             sub += f"   ·   to finish {need:.1f} l"
-        self._view = (tuple(sorted(active.items())), sub, self._hover, self._flash[0] if self._flash else None)
+        self._view = (tuple(sorted(active.items())), self._note or sub, self._hover, self._flash)
         return (self._view, self.width())
 
     def desired_height(self) -> int:
@@ -993,7 +1005,7 @@ class PitCommandsWidget(PanelWidget):
         active = dict(active)
         y = self.card(p, "PIT COMMANDS", "click to set")
         p.setPen(self.pal.dim)
-        self.text_line(p, y, sub, "dim", "small")
+        self.text_line(p, y, sub, "yellow" if self._note else "dim", "small")
         for key, rect in self._rects().items():
             label = dict(self.BUTTONS)[key]
             on = active.get(key)
@@ -1038,14 +1050,14 @@ class PitCommandsWidget(PanelWidget):
         key = self._hit(e.position())
         if key is None:
             return
-        self.send(key)
-        self._flash = (key, 0)
+        sent = bool(self.send(key))
+        self._flash = key if sent else None
+        self._note = "" if sent else "No fuel data yet" if key == "finish" else "Not sent"
         self._refresh()
-        from PySide6.QtCore import QTimer
-        QTimer.singleShot(350, self._end_flash)
+        self._flash_timer.start(350 if sent else 2000)
 
     def _end_flash(self):
-        self._flash = None
+        self._flash, self._note = None, ""
         self._refresh()
 
     def _refresh(self):
@@ -1056,7 +1068,7 @@ class PitCommandsWidget(PanelWidget):
             self.update()
 
     def send(self, key) -> list:
-        """Komandų seka iRacing'ui. Grąžina [(mode, value)] (testams)."""
+        """Komandų seka iRacing'ui. Grąžina išsiųstas [(mode, value)]; [] - nieko neišsiųsta."""
         from .. import win32 as w
         st = self._state
         flags = st.get("flags", 0)
@@ -1069,7 +1081,8 @@ class PitCommandsWidget(PanelWidget):
         elif key == "finish" and st.get("need") is not None:
             cmds = [(w.PIT_FUEL, int(math.ceil(st["need"])))] if st["need"] > 0 else [(w.PIT_CLEAR_FUEL, 0)]
         elif key == "full":
-            cmds = [(w.PIT_FUEL, int(math.ceil(st.get("max") or 999)))]
+            full = st.get("max") or 0.0
+            cmds = [(w.PIT_FUEL, int(math.ceil(full)) if math.isfinite(full) and full > 0 else 999)]
         elif key == "nofuel":
             cmds = [(w.PIT_CLEAR_FUEL, 0)]
         elif key == "fr":
@@ -1078,6 +1091,5 @@ class PitCommandsWidget(PanelWidget):
             cmds = [(w.PIT_CLEAR_WS, 0)] if flags & 0x20 else [(w.PIT_WS, 0)]
         elif key == "clear":
             cmds = [(w.PIT_CLEAR, 0)]
-        for mode, value in cmds:
-            w.pit_command(mode, value)
-        return cmds
+        ok = [w.pit_command(mode, value) is not False for mode, value in cmds]
+        return cmds if all(ok) else []

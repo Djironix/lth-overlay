@@ -24,6 +24,7 @@ from .config import app_dir
 
 CHECK_EVERY_S = 2 * 3600
 FIRST_CHECK_S = 25
+OFFLINE_TICKS = 5  # tiek sekundžių iš eilės be iRacing, kad atidėtas atnaujinimas būtų įdiegtas
 
 
 def parse_version(v: str) -> tuple:
@@ -140,6 +141,8 @@ class Updater:
         self.engine_progress = 0.0
         self.engine_error = ""
         self._eresult = None
+        self.waiting = False  # parsiųsta, bet vartotojas važiuoja - paleidžiama iš naujo vėliau
+        self._offline_n = 0
 
     # ---- ar galima ----
     def enabled(self) -> bool:
@@ -162,6 +165,11 @@ class Updater:
             kind, ok, data = self._result
             self._result = None
             self._finish(kind, ok, data)
+        if self.waiting:  # tarp sesijų nestabdom: dingtų stint, boksų ir tarpų istorija
+            self._offline_n = 0 if self.ctx.engine.latest.connected else self._offline_n + 1
+            if self._offline_n >= OFFLINE_TICKS:
+                self.restart()
+                return
         if self._thread is not None and self._thread.is_alive():
             return
         if not self.enabled() or self.state in ("downloading", "ready"):
@@ -252,8 +260,7 @@ class Updater:
         if kind == "engine":
             if ok:
                 self.engine_state = "ready"
-                self.ctx.notify("Studio engine downloaded - restarting")
-                self.restart()
+                self._restart_or_wait("Studio engine")
             else:
                 self.engine_state, self.engine_error = "error", data
                 self.ctx.notify(f"Studio engine: {data}")
@@ -288,14 +295,26 @@ class Updater:
         else:
             if ok:
                 self.state = "ready"
-                self.ctx.notify(f"Update {self.info['version']} downloaded - restarting")
-                self.restart()
+                self._restart_or_wait(f"Update {self.info['version']}")
             else:
                 self.state, self.error = "available", data
                 self.ctx.notify(f"Update failed: {data}")
 
+    def _restart_or_wait(self, what: str):
+        """Parsisiuntė. Važiuojant programa iš naujo nepaleidžiama - tik kai iRacing bus uždarytas."""
+        if self._driving():
+            self.waiting, self._offline_n = True, 0
+            self.ctx.notify(f"{what} is ready. It installs when you close iRacing.")
+        else:
+            self.ctx.notify(f"{what} downloaded - restarting")
+            self.restart()
+
+    def ready_text(self) -> str:
+        return "Ready. Installs when you close iRacing" if self.waiting else "Restarting…"
+
     def restart(self):
         """Paleidžia programą iš naujo (naujas procesas palaukia, kol šis užsidarys)."""
+        self.waiting = False
         exe = self.ctx._launcher_exe()
         if not exe:
             self.ctx.notify("Update ready, restart to install")

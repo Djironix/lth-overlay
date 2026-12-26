@@ -4,7 +4,7 @@
     session.json        - santrauka (trasa, mašina, vairuotojas, ratų laikai)
     lap_007.lthlap      - kiekvienas ratas (tas pats formatas kaip Export)
 
-Laikoma paskutinės KEEP sesijų (senesnės ištrinamos). Rašoma UI gijoje ~1 kartą per ratą.
+Laikoma paskutinės KEEP sesijų (senesnės ištrinamos). Rašoma foninėje gijoje ~1 kartą per ratą.
 """
 from __future__ import annotations
 
@@ -17,7 +17,11 @@ import time
 from lth_timing import telemetry as T
 from lth_timing.irsdk import repair
 
+from .files import read_retry, retry, write_atomic
+from .log import log_exc, notice
+
 KEEP = 50
+WAITS = (0.1, 0.4)  # rašoma foninėje gijoje, todėl galima palaukti, kol antivirusas atrakins failą
 
 
 def _safe(s: str) -> str:
@@ -72,8 +76,10 @@ class SessionStore:
             try:
                 os.makedirs(folder, exist_ok=True)
                 if want_file:
-                    T.save_lap(os.path.join(folder, f"lap_{lap.number:03d}.lthlap"), lap, track_map)
+                    path = os.path.join(folder, f"lap_{lap.number:03d}.lthlap")
+                    retry(lambda p=path, x=lap: T.save_lap(p, x, track_map), WAITS)
             except OSError:
+                self._failed("lap not saved")
                 continue
             if want_file or not lap.has_trace:  # ratas su telemetrija dar gali būti įrašytas, jei įjungs
                 lap.saved = True
@@ -91,10 +97,16 @@ class SessionStore:
         path = os.path.join(folder, "session.json")
         old = {}
         try:
-            with open(path, encoding="utf-8") as fh:
-                old = repair(json.load(fh))
-        except (OSError, ValueError):
+            old = repair(json.loads(read_retry(path, WAITS).decode("utf-8")))
+        except FileNotFoundError:
             pass
+        except OSError:  # užrakintas: neperrašom, šie ratai bus įrašyti su kitu ratu
+            log_exc("session_read", "session summary could not be read")
+            return
+        except ValueError:
+            log_exc("session_parse", "session summary is damaged")
+        if not isinstance(old, dict):
+            old = {}
         times = {str(x.number): [round(x.lap_time, 4), bool(x.valid), bool(x.pit)] for x in laps}
         times = dict(old.get("laps", {}), **times)
         valid = [v[0] for v in times.values() if v[1]]
@@ -113,12 +125,15 @@ class SessionStore:
         except OSError:
             data["traces"] = False
         try:
-            tmp = path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as fh:
-                json.dump(data, fh, ensure_ascii=False, indent=1)
-            os.replace(tmp, path)
+            text = json.dumps(data, ensure_ascii=False, indent=1)
+            retry(lambda: write_atomic(path, text, sync=False), WAITS)
         except OSError:
-            pass
+            self._failed("session summary not saved")
+
+    @staticmethod
+    def _failed(what: str):
+        log_exc("session:" + what, what)
+        notice("session_save", "Session laps could not be saved. Check disk space.")
 
     def _prune(self):
         try:

@@ -12,6 +12,7 @@ from PySide6.QtGui import QColor, QPainter, QPen, QStaticText
 from PySide6.QtWidgets import QWidget
 
 from . import win32
+from .log import log_exc
 from .theme import Fonts, Palette
 
 GRID = 8
@@ -418,7 +419,7 @@ class OverlayWidget(QWidget):
             if self.fast_tick(timing):
                 self.update()
         except Exception:  # noqa: BLE001 - laikmatis neturi nulaužti programos
-            pass
+            log_exc(f"fast:{self.NAME}", f"{self.NAME}: smooth update failed")
         self.cost_s += time.perf_counter() - t0
 
     IDLE_THROTTLE = True  # stovint (garaže, boksuose) sklandūs valdikliai sulėtinami iki IDLE_HZ

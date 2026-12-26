@@ -14,6 +14,8 @@ from PySide6.QtWidgets import QFileDialog, QGridLayout, QHBoxLayout, QMessageBox
 from lth_timing import telemetry as T
 
 from ..config import app_dir
+from ..files import retry
+from ..log import log_exc, notice
 from .components import Card, Combo, KpiTile, Segmented, SettingRow, Toggle, button, clear_layout, label
 from .pages import Page, open_folder
 from .style import qcolor, ui_font
@@ -747,6 +749,7 @@ class TelemetryPage(Page):
                 lap.meta["saved_best"] = True
                 return lap
             except (OSError, ValueError, KeyError):
+                log_exc("best_lap_read", f"saved best lap could not be read: {path}")
                 return None
         return None
 
@@ -933,7 +936,7 @@ class TelemetryPage(Page):
 
 
 def autosave_best(recorder, state: dict, track_map=None) -> str | None:
-    """Kviečiama UI gijoje ~1 Hz: išsaugo geriausią galiojantį ratą (jei geresnis nei diske)."""
+    """Kviečiama foninėje gijoje: išsaugo geriausią galiojantį ratą (jei geresnis nei diske)."""
     if recorder is None or recorder.version == state.get("ver"):
         return None
     state["ver"] = recorder.version
@@ -949,15 +952,20 @@ def autosave_best(recorder, state: dict, track_map=None) -> str | None:
     if old is None and os.path.isfile(path):
         try:
             old = T.load_lap(path).lap_time
-        except (OSError, ValueError, KeyError):
+        except OSError:  # užrakintas: gali būti greitesnis, neperrašom - bandysim kitą kartą
+            log_exc("best_lap_read", f"saved best lap could not be read: {path}")
+            return None
+        except (ValueError, KeyError):
             old = None
         state.setdefault("disk", {})[path] = old
     if old is not None and best.lap_time >= old - 1e-4:
         return None
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        T.save_lap(path, best, track_map)
+        retry(lambda: T.save_lap(path, best, track_map), (0.1, 0.4))
     except OSError:
+        log_exc("best_lap_save", f"best lap not saved: {path}")
+        notice("best_lap_save", "Best lap could not be saved. Check disk space.")
         return None
     state["saved"] = key
     state.setdefault("disk", {})[path] = best.lap_time

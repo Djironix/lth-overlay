@@ -17,6 +17,7 @@ import os
 import numpy as np
 
 BINS = 400
+on_error = None  # programa čia įdeda savo žurnalą: on_error(raktas, tekstas)
 REFINE_LAPS = 5  # tiek ratų mediana = galutinis žemėlapis (atlaiku net 2 blogiems ratams)
 
 
@@ -207,8 +208,9 @@ class TrackMap:
                 os.makedirs(os.path.dirname(p), exist_ok=True)
                 with open(p, "w", encoding="utf-8") as fh:
                     json.dump({"key": self.key, "bins": BINS, "laps": n, "pts": np.round(pts, 5).tolist()}, fh)
-            except OSError:
-                pass
+            except OSError as e:
+                if on_error is not None:
+                    on_error("trackmap_save", f"track map {self.key} not saved: {e}")
 
     def position(self, pct: float):
         """Taškas žemėlapyje pagal rato dalį (0..1)."""

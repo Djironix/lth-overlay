@@ -24,12 +24,13 @@ from PySide6.QtCore import QAbstractNativeEventFilter, QObject, QRect, Qt, QTime
 from PySide6.QtGui import QAction, QColor, QFont, QGuiApplication, QIcon, QImage, QLinearGradient, QPainter
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
-from lth_timing import VERSION
+from lth_timing import VERSION, trackmap
 from lth_timing.engine import Snapshot, TimingEngine
 from lth_timing.engineer import Engineer
 
 from . import win32
 from .config import Config, app_dir
+from .log import log_exc, log_once, notice, take_notices
 from .registry import BY_NAME, CATEGORIES, WIDGETS
 
 HOTKEY_EDIT = 0x4C54  # "LT"
@@ -154,11 +155,7 @@ class EngineThread(threading.Thread):
 
 def _ui_log(text: str):
     """Sąsajos klaidos -> %APPDATA%\\LTH Overlays\\ui.log (pythonw neturi konsolės)."""
-    try:
-        with open(os.path.join(app_dir(), "ui.log"), "a", encoding="utf-8") as fh:
-            fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
-    except OSError:
-        pass
+    log_once(text, text)
 
 
 def _install_excepthook():
@@ -254,6 +251,7 @@ class OverlayApp(QObject):
         for spec in WIDGETS:
             self.widgets[spec.name] = spec.load()(self)
         self.engine = EngineThread(make_source, config)
+        trackmap.on_error = log_once
         self._install_gc()
         from .chat import ChatHub
         from .obs import ObsServer
@@ -334,11 +332,21 @@ class OverlayApp(QObject):
             u = u.united(r)
         return u
 
-    def save_config(self):
+    _save_fails = 0
+
+    def save_config(self) -> bool:
         try:
             self.config.save()
-        except OSError:
-            pass
+        except Exception:  # noqa: BLE001
+            log_exc("save_config", "settings not saved")
+            self._save_fails += 1
+            if self._save_fails < 4:  # trumpas užraktas (antivirusas) praeina savaime
+                self.save_config_soon()
+            else:
+                notice("save_config", "Settings could not be saved. Check disk space.")
+            return False
+        self._save_fails = 0
+        return True
 
     def save_config_soon(self):
         """Daug pakeitimų iš eilės (slankiklis) - į diską rašom vieną kartą."""
@@ -440,8 +448,20 @@ class OverlayApp(QObject):
         self.widget_changed(name)
 
     def _update_inputs_flag(self):
+        in_obs = self._obs_names()
         self.engine.inputs_wanted = any(
-            spec.needs_inputs and self.config.widget(spec.name).get("visible") for spec in WIDGETS)
+            spec.needs_inputs and (spec.name in in_obs or self.config.widget(spec.name).get("visible"))
+            for spec in WIDGETS)
+
+    def _obs_names(self) -> set:
+        """Valdikliai, kurių vaizdo dabar prašo OBS ar stream scena (ekrane jie gali būti paslėpti)."""
+        names = getattr(self.obs, "active_names", None)
+        if names is not None:
+            return names()
+        from .obs import IDLE_S
+        now = time.monotonic()
+        with self.obs._lock:
+            return {k[0] for k, t in self.obs._wanted.items() if now - t < IDLE_S}
 
     def _watch_screen(self, screen):
         """Pakeista to paties monitoriaus rezoliucija - screenAdded / Removed tada neateina."""
@@ -538,6 +558,18 @@ class OverlayApp(QObject):
         if self.control is not None and self.control.isVisible():
             self.control.toast(text)
 
+    def _show_notices(self):
+        """Pranešimai apie neišsaugotus / atkurtus duomenis (log.notice iš bet kurios gijos). Kai Control Center
+        uždarytas - per tray, bet ne važiuojant ir ne pačioje pradžioje, kol langas dar atsidaro."""
+        shown = self.control is not None and self.control.isVisible()
+        if not shown and (self._tick < 20 or self.updater._driving()):
+            return
+        for text in take_notices():
+            self.notify(text)
+            tray = getattr(self, "tray", None)
+            if not shown and tray is not None:
+                tray.showMessage("LTH Overlays", text, QSystemTrayIcon.MessageIcon.Warning, 8000)
+
     def next_profile(self):
         keys = list(self.config.data.get("profiles") or {})
         if len(keys) < 2:
@@ -567,14 +599,19 @@ class OverlayApp(QObject):
                 try:
                     w.release()
                 except Exception:  # noqa: BLE001
-                    pass
+                    log_exc("webview_release", "web view not released")
         self.engine.stop_flag.set()
         self.obs.stop()
         self.stream.stop()
         self.chat.stop()
         for hid in getattr(self, "_hk_ids", ()):
             win32.unregister_hotkey(hid)
-        self.save_config()
+        if self.pbs.dirty:
+            self.pbs.save()
+        for _ in range(5):  # paskutinė proga: failas gali būti trumpam užrakintas
+            if self.save_config():
+                break
+            time.sleep(0.1)
 
     def _keep_on_top(self):
         for w in self.widgets.values():
@@ -589,6 +626,9 @@ class OverlayApp(QObject):
         snap = self.engine.latest
         if self._tick % 10 == 3:
             self.updater.tick()
+        if self._tick % 10 == 7:
+            self._show_notices()
+            self._update_inputs_flag()  # OBS šaltinis gali atsirasti ar dingti bet kada
         if self._tick % 10 == 0:
             cpu, ram = self._proc.sample()
             self.perf.update(cpu=cpu, ram=ram, engine_us=self.engine.update_us, fps=self.engine.fps)

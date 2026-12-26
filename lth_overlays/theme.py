@@ -448,11 +448,17 @@ class Fonts:
 
 
 # ---------------- formatavimas ----------------
+def split_time(s: float, digits: int) -> tuple:
+    """(minutės, sekundės), suapvalinta iki rodomų skaitmenų prieš dalinant: kitaip 119.9996 būtų „1:60.000"."""
+    m, sec = divmod(round(s, digits), 60.0)
+    return int(m), sec
+
+
 def fmt_lap(s: float) -> str:
     if not s or s <= 0 or not math.isfinite(s):
         return "–"
-    m, sec = divmod(s, 60.0)
-    return f"{int(m)}:{sec:06.3f}"
+    m, sec = split_time(s, 3)
+    return f"{m}:{sec:06.3f}"
 
 
 def fmt_gap(s, laps: int = 0, approx: bool = False) -> str:
@@ -461,9 +467,9 @@ def fmt_gap(s, laps: int = 0, approx: bool = False) -> str:
     if s is None or not math.isfinite(s):
         return ""
     pre = "~" if approx else ""
-    if abs(s) >= 60:
-        m, sec = divmod(abs(s), 60)
-        return f"{pre}{'+' if s >= 0 else '-'}{int(m)}:{sec:04.1f}"
+    m, sec = split_time(abs(s), 1)
+    if m:
+        return f"{pre}{'+' if s >= 0 else '-'}{m}:{sec:04.1f}"
     return f"{pre}{s:+.1f}"
 
 

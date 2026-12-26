@@ -1194,8 +1194,6 @@ class HotkeysPage(Page):
         if seq == hk.get(key):
             return
         hk[key] = seq
-        if key == "edit":
-            self.ctx.config.data["hotkey"] = seq
         self.ctx.save_config()
         res = self.ctx.register_hotkeys() if hasattr(self.ctx, "_filter") else {}
         self._states(res)
@@ -1283,7 +1281,7 @@ class GeneralPage(Page):
         from .. import win32
         self.b_update.setVisible(False)
         self.b_page.setVisible(bool(u.info))
-        self.b_check.setEnabled(bool(u.repo) and u.state not in ("checking", "downloading"))
+        self.b_check.setEnabled(bool(u.repo) and u.state not in ("checking", "downloading", "ready"))
         if win32.is_packaged():
             self.up_state.setText("Microsoft Store version")
         elif not u.repo:
@@ -1293,7 +1291,9 @@ class GeneralPage(Page):
         elif u.state == "downloading":
             self.up_state.setText(f"Downloading {u.info['version']}…  {u.progress * 100:.0f}%")
         elif u.state == "ready":
-            self.up_state.setText("Restarting…")
+            self.up_state.setText(u.ready_text())
+            self.b_update.setText("Restart now" if u.waiting else "Update & restart")
+            self.b_update.setVisible(u.waiting and not u._driving())
         elif u.newer():
             if u.needs_full():
                 self.up_state.setText(f"Version {u.info['version']} available. Full download required")
@@ -1308,7 +1308,10 @@ class GeneralPage(Page):
     def _do_update(self):
         if self.ctx.editing:
             self.ctx.toggle_edit()
-        self.ctx.updater.download()
+        if self.ctx.updater.waiting:
+            self.ctx.updater.restart()
+        else:
+            self.ctx.updater.download()
         self._up_refresh()
 
     def _set(self, k, v):
