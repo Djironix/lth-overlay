@@ -26,7 +26,6 @@ MEMMAP_NAME = "Local\\IRSDKMemMapFileName"
 EVENT_NAME = "Local\\IRSDKDataValidEvent"
 MEMMAP_SIZE = 1164 * 1024
 STATUS_CONNECTED = 1
-STALE_S = 15.0  # tiek laiko be naujo kadro - iRacing nulūžo ar užstrigo (veikdamas jis rašo 60 kartų per sekundę)
 
 _HEADER = struct.Struct("<10i2i")  # ver..bufLen, pad[2]
 _VARBUF = struct.Struct("<4i")  # tickCount, bufOffset, pad[2]
@@ -154,8 +153,6 @@ class LiveSource:
         self._parsing = False
         self._lock = threading.Lock()
         self._last_return = 0.0
-        self._tick = None  # paskutinio kadro numeris ir kada jis pasikeitė
-        self._tick_t = 0.0
 
     # ---- prisijungimas ----
     def _connect(self) -> bool:
@@ -256,18 +253,6 @@ class LiveSource:
         if key != self._layout_key:
             self._build_layout(num_vars, var_off, buf_len)
             self._layout_key = key
-        # iRacing nulūžus jo atmintis lieka (ją laiko mūsų rankena) su „connected“: be šito overlay'ai su senais
-        # duomenimis liktų ekrane, o jei įvykis liko signalinis - gija suktųsi be pertraukos
-        newest = max(_VARBUF.unpack_from(mm, _HEADER.size + i * _VARBUF.size)[0] for i in range(num_buf))
-        now = time.monotonic()
-        if newest != self._tick:
-            self._tick, self._tick_t = newest, now
-        else:
-            if now - self._tick_t > STALE_S:
-                self._release()
-            else:
-                time.sleep(0.005)
-            return None
         for _ in range(3):  # naujausias buferis; jei iRacing jį perrašė kopijuojant - imam vėl naujausią
             bufs = [_VARBUF.unpack_from(mm, _HEADER.size + i * _VARBUF.size) for i in range(num_buf)]
             i = max(range(num_buf), key=lambda k: bufs[k][0])

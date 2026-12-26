@@ -637,6 +637,10 @@ class Guard:
         """Po app.exec(): viskas išsaugota ir sustabdyta. Windows'e procesas baigiamas iškart - nei gija, nei Qt ar
         tvarkyklės pabaigos kodas jo nebeužlaikys."""
         self._stop.set()
+        bg = getattr(self.ctx, "_bg", None)
+        end = time.monotonic() + 2.0
+        while bg is not None and bg._pending and time.monotonic() < end:  # ką tik baigtas ratas dar rašomas
+            time.sleep(0.02)
         self.marker.end()
         self.log(f"closed normally; peak {({k: round(v) for k, v in self.peak.items()})}")
         tray = getattr(self.ctx, "tray", None)

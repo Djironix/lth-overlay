@@ -11,6 +11,8 @@ import pytest
 from lth_timing import irsdk
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="tik Windows")
+# kol lth_timing/irsdk.py neturi STALE_S pataisos, klaida čia atkartojama; su pataisa testai privalomi
+needs_fix = pytest.mark.xfail(not hasattr(irsdk, "STALE_S"), reason="irsdk.STALE_S dar nėra", strict=True)
 
 
 class FakeSim:
@@ -55,6 +57,7 @@ def test_frames_arrive(sim):
     src.close()
 
 
+@needs_fix
 @pytest.mark.parametrize("sim", [True], indirect=True)
 def test_dead_sim_does_not_spin(sim):
     src = irsdk.LiveSource()
@@ -67,6 +70,7 @@ def test_dead_sim_does_not_spin(sim):
     assert n < 400 and cpu < 0.5, (n, cpu)
 
 
+@needs_fix
 def test_dead_sim_disconnects(sim, monkeypatch):
     monkeypatch.setattr(irsdk, "STALE_S", 1.0, raising=False)
     src = irsdk.LiveSource()

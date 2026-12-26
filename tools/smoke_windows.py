@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,7 @@ import threading
 import time
 import urllib.request
 import zipfile
+import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -134,14 +136,51 @@ class Smoke:
                 "gdi": win32._ux.GetGuiResources(h, 0), "user": win32._ux.GetGuiResources(h, 1),
                 "cpu_s": round((t[2].value + t[3].value) / 1e7, 2)}
 
-    def screenshot(self, name):
-        path = os.path.join(self.out, name + ".png")
-        ps = ("Add-Type -AssemblyName System.Windows.Forms,System.Drawing;"
-              "$b=[System.Windows.Forms.SystemInformation]::VirtualScreen;"
-              "$i=New-Object System.Drawing.Bitmap $b.Width,$b.Height;"
-              "$g=[System.Drawing.Graphics]::FromImage($i);$g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size);"
-              f"$i.Save('{path}')")
-        subprocess.run(["powershell", "-NoProfile", "-Command", ps], timeout=60, capture_output=True)
+    def windows(self, pid) -> list:
+        """Matomi proceso langai: [(plotis, aukštis, išplėstinis stilius)]."""
+        u32, out = ctypes.WinDLL("user32"), []
+        kind = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+
+        def one(h, _):
+            owner, r = ctypes.c_ulong(0), (ctypes.c_long * 4)()
+            u32.GetWindowThreadProcessId(ctypes.c_void_p(h), ctypes.byref(owner))
+            if owner.value == pid and u32.IsWindowVisible(ctypes.c_void_p(h)):
+                u32.GetWindowRect(ctypes.c_void_p(h), r)
+                out.append((r[2] - r[0], r[3] - r[1], win32._GetLong(h, win32.GWL_EXSTYLE)))
+            return 1
+        u32.EnumWindows(kind(one), None)
+        return out
+
+    def screenshot(self, name) -> bytes:
+        """Ekranas kartu su permatomais langais (CAPTUREBLT) -> <name>.png ir BGRX baitai."""
+        u32, gdi = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
+        P = ctypes.c_void_p
+        for f in (u32.GetDC, gdi.CreateCompatibleDC, gdi.CreateCompatibleBitmap, gdi.SelectObject):
+            f.restype = P
+        w, h = u32.GetSystemMetrics(0), u32.GetSystemMetrics(1)
+        scr = u32.GetDC(None)
+        mem = gdi.CreateCompatibleDC(P(scr))
+        bmp = gdi.CreateCompatibleBitmap(P(scr), w, h)
+        old = gdi.SelectObject(P(mem), P(bmp))
+        gdi.BitBlt(P(mem), 0, 0, w, h, P(scr), 0, 0, 0x00CC0020 | 0x40000000)  # SRCCOPY | CAPTUREBLT
+        gdi.SelectObject(P(mem), P(old))
+        head = struct.pack("<IiiHHIIiiII", 40, w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
+        info, buf = ctypes.create_string_buffer(head + b"\0" * 16), ctypes.create_string_buffer(w * h * 4)
+        gdi.GetDIBits(P(scr), P(bmp), 0, h, buf, info, 0)
+        gdi.DeleteObject(P(bmp))
+        gdi.DeleteDC(P(mem))
+        u32.ReleaseDC(None, P(scr))
+        raw = buf.raw
+        rgb = bytearray(w * h * 3)
+        rgb[0::3], rgb[1::3], rgb[2::3] = raw[2::4], raw[1::4], raw[0::4]
+
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        rows = b"".join(b"\0" + rgb[y * w * 3:(y + 1) * w * 3] for y in range(h))
+        with open(os.path.join(self.out, name + ".png"), "wb") as fh:
+            fh.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+        return raw
 
     # ---- bandymai ----
     def write_config(self):
@@ -174,25 +213,8 @@ class Smoke:
         for n in self.widgets:
             threading.Thread(target=one, args=(n,), daemon=True).start()
 
-    def screen_changed(self) -> float:
-        """Kokia ekrano dalis pasikeitė nuo „before“ nuotraukos, % (overlay'ai tikrai nupiešti ekrane)."""
-        code = ("import sys, numpy as np; from PySide6.QtGui import QImage\n"
-                "def px(p):\n"
-                "    i = QImage(p).convertToFormat(QImage.Format.Format_RGB32)\n"
-                "    return np.frombuffer(i.constBits(), np.uint8).reshape(i.height(), i.bytesPerLine())\n"
-                "a, b = px(sys.argv[1]), px(sys.argv[2])\n"
-                "print((np.abs(a.astype(int) - b) > 24).reshape(a.shape[0], -1, 4).any(axis=2).mean() * 100)")
-        r = subprocess.run([self.py, "-E", "-s", "-c", code, *[os.path.join(self.out, n + ".png")
-                                                             for n in ("before", "overlays")]],
-                           capture_output=True, text=True)
-        try:
-            return float(r.stdout)
-        except ValueError:
-            print(r.stderr[-800:])
-            return -1.0
-
     def run_normal(self):
-        self.screenshot("before")
+        before = self.screenshot("before")
         t0 = time.monotonic()
         pid = self.launch("--demo", "--autostart")  # be Control Center: ekrane tik overlay'ai
         if not self.check("starts from a path with spaces and non-ASCII letters", pid, pid):
@@ -207,7 +229,16 @@ class Smoke:
                 break
             rows.append(self.usage(h))
             if i == 6:
-                self.screenshot("overlays")
+                now = self.screenshot("overlays")
+                part = sum(abs(a - b) > 24 for a, b in zip(before[1::16], now[1::16])) / len(now[1::16]) * 100
+                self.check("overlays are drawn on the screen", part > 5, f"{part:.0f}% of the screen changed")
+                wins = [w for w in self.windows(pid) if w[0] > 20 and w[1] > 10]
+                need = win32.WS_EX_TOPMOST | win32.WS_EX_LAYERED | win32.WS_EX_NOACTIVATE
+                blocking = [w for w in wins if not w[2] & win32.WS_EX_TRANSPARENT]
+                self.check("overlay windows are shown on top", len(wins) > 10 and all(w[2] & need == need
+                                                                                     for w in wins), len(wins))
+                # tik vaizdas: pelė eina kiaurai (išskyrus valdiklius su mygtukais - INTERACTIVE)
+                self.check("the mouse goes through the overlays", len(blocking) <= 2, blocking)
         stop.set()
         win32._kx.CloseHandle(h)
         self.report["samples"] = rows
@@ -227,8 +258,6 @@ class Smoke:
         t = self.quit(pid)
         self.check("closes on request", t is not None and t < 8, t)
         self.check("the run is marked as closed", self.json("run.json").get("state") == "ended", self.json("run.json"))
-        part = self.screen_changed()
-        self.check("overlays are drawn on the screen", part > 5, f"{part:.0f}% of the screen changed")
         self.check("no errors in ui.log", not self.text("ui.log"), self.text("ui.log")[-1500:])
         self.check("engine works", "ERROR" not in self.text("engine.log"), self.text("engine.log")[-800:])
 

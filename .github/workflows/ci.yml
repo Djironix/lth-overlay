@@ -59,7 +59,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: windows  # tikri langai, ne „offscreen“
           PYTHONUTF8: "1"  # kaip programos paleidiklis (-X utf8)
-        run: python -m pytest -v --durations=10 -p no:cacheprovider
+        run: python -m pytest -v -rx --durations=10 -p no:cacheprovider
 
   package:
     runs-on: ubuntu-latest
