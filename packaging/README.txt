@@ -10,6 +10,11 @@ Weather, Rain Master, Garage cover, Stream chat, Connection and Performance.
 
 New in 0.9.3
 ------------
+Easier to read
+- Darker backgrounds, so text stays readable over sky, kerbs and bright tracks. If yours was more see-through
+  before, it's now solid once. Change it in Widgets > Look > Background opacity.
+- See-through themes (Glass, Minimal) get an outline around the text. License and iRating badges are sharper.
+
 Racing
 - Relative: time spent in the pits or stopped no longer counts as gap. A car right behind you after a
   pit stop shows its real distance, and a crashed car ahead no longer shows +48 s.
@@ -38,6 +43,7 @@ Stream
 - Streamlabs links are hidden and are no longer sent to the stream pages.
 - Studio Undo and Stream Control no longer overwrite each other's changes.
 - Inputs works in OBS even when it's hidden on your screen.
+- OBS and Studio pages no longer stop loading after a long stream.
 
 New in 0.9.2
 ------------
