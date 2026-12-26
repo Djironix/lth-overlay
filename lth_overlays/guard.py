@@ -64,9 +64,8 @@ RUN_FILE, TRIAL_FILE = "run.json", os.path.join("updates", "trial.json")
 
 # ---------------------------------------------------------------- žurnalai su riba
 class _Log:
-    """Visi žurnalai: failas iki LOG_MAX (+ vienas .old), ta pati klaida iš eilės - ne daugiau kaip kartą per
-    REPEAT_S, iš viso ne daugiau kaip PER_MIN įrašų per minutę. Klaida piešiant 60 kartų per sekundę anksčiau
-    būtų rašiusi kelis GB per parą."""
+    """guard.log: failas iki LOG_MAX (+ vienas .old), ta pati eilutė iš eilės - ne daugiau kaip kartą per REPEAT_S,
+    iš viso ne daugiau kaip PER_MIN įrašų per minutę. (ui.log tą patį daro pats - log.py.)"""
 
     PER_MIN, REPEAT_S = 30, 60.0
 

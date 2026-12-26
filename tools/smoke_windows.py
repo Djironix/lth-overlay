@@ -174,9 +174,27 @@ class Smoke:
         for n in self.widgets:
             threading.Thread(target=one, args=(n,), daemon=True).start()
 
+    def screen_changed(self) -> float:
+        """Kokia ekrano dalis pasikeitė nuo „before“ nuotraukos, % (overlay'ai tikrai nupiešti ekrane)."""
+        code = ("import sys, numpy as np; from PySide6.QtGui import QImage\n"
+                "def px(p):\n"
+                "    i = QImage(p).convertToFormat(QImage.Format.Format_RGB32)\n"
+                "    return np.frombuffer(i.constBits(), np.uint8).reshape(i.height(), i.bytesPerLine())\n"
+                "a, b = px(sys.argv[1]), px(sys.argv[2])\n"
+                "print((np.abs(a.astype(int) - b) > 24).reshape(a.shape[0], -1, 4).any(axis=2).mean() * 100)")
+        r = subprocess.run([self.py, "-E", "-s", "-c", code, *[os.path.join(self.out, n + ".png")
+                                                             for n in ("before", "overlays")]],
+                           capture_output=True, text=True)
+        try:
+            return float(r.stdout)
+        except ValueError:
+            print(r.stderr[-800:])
+            return -1.0
+
     def run_normal(self):
+        self.screenshot("before")
         t0 = time.monotonic()
-        pid = self.launch("--demo")
+        pid = self.launch("--demo", "--autostart")  # be Control Center: ekrane tik overlay'ai
         if not self.check("starts from a path with spaces and non-ASCII letters", pid, pid):
             return
         self.check("OBS server answers", self.wait(self.server, 40), f"{time.monotonic() - t0:.1f} s after start")
@@ -209,6 +227,8 @@ class Smoke:
         t = self.quit(pid)
         self.check("closes on request", t is not None and t < 8, t)
         self.check("the run is marked as closed", self.json("run.json").get("state") == "ended", self.json("run.json"))
+        part = self.screen_changed()
+        self.check("overlays are drawn on the screen", part > 5, f"{part:.0f}% of the screen changed")
         self.check("no errors in ui.log", not self.text("ui.log"), self.text("ui.log")[-1500:])
         self.check("engine works", "ERROR" not in self.text("engine.log"), self.text("engine.log")[-800:])
 
@@ -217,6 +237,10 @@ class Smoke:
         r = subprocess.run(["powershell", "-NoProfile", "-Command", q], capture_output=True, text=True, timeout=60)
         rows = [ln for ln in r.stdout.splitlines() if ln.strip()]
         return [int(ln.split()[0]) for ln in rows if not renderer or "--type=renderer" in ln]
+
+    def crash_renderers(self):
+        for pid in self.web_pids(True):  # taskkill /F baigia kodu 1 - kaip lūžis (kodas 0 būtų tvarkinga pabaiga)
+            subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
 
     def run_studio(self):
         drv = os.path.join(self.out, "driver.py")
@@ -232,13 +256,11 @@ class Smoke:
                         [win32._kx.OpenProcess(0x1000, False, x) for x in self.web_pids()] if h)
             self.report["studio_processes_mb"] = round(total)
             self.check("Studio processes use a normal amount of memory", 20 < total < 1500, f"{total:.0f} MB")
-            for pid in self.web_pids(True):
-                win32.end_process(pid)
+            self.crash_renderers()
             again = self.wait(lambda: self.web_pids(True), 25, 2)
             self.check("Studio page comes back once after a crash", again and p.poll() is None, again)
             time.sleep(3)
-            for pid in self.web_pids(True):
-                win32.end_process(pid)
+            self.crash_renderers()
             time.sleep(8)
             self.check("after the second crash Studio stays closed, the app runs",
                        not self.web_pids(True) and p.poll() is None, self.web_pids(True))
@@ -335,6 +357,7 @@ class Smoke:
                         ignore=shutil.ignore_patterns("*.zip"))
         with open(os.path.join(self.out, "report.json"), "w", encoding="utf-8") as fh:
             json.dump(self.report, fh, indent=1, ensure_ascii=False)
+        print("== guard.log\n" + self.text("guard.log") + "== crash.log\n" + self.text("crash.log")[-3000:])
         print("peak:", self.report.get("peak"), "| studio MB:", self.report.get("studio_processes_mb"))
         print("FAILED: " + ", ".join(self.failed) if self.failed else "all good")
         return 1 if self.failed else 0

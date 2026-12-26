@@ -153,8 +153,12 @@ class EngineThread(threading.Thread):
 
 
 def _ui_log(text: str):
-    """Sąsajos klaidos -> %APPDATA%\\LTH Overlays\\ui.log (pythonw neturi konsolės; dydis ribotas)."""
-    guard.LOG.write(os.path.join(app_dir(), "ui.log"), text)
+    """Sąsajos klaidos -> %APPDATA%\\LTH Overlays\\ui.log (pythonw neturi konsolės)."""
+    try:
+        with open(os.path.join(app_dir(), "ui.log"), "a", encoding="utf-8") as fh:
+            fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
+    except OSError:
+        pass
 
 
 def _install_excepthook():
