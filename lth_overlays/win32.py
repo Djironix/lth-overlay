@@ -39,6 +39,56 @@ if IS_WIN:
     _SetLong.argtypes = (wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t)
     _u32.SetWindowPos.argtypes = (wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
                                   ctypes.c_int, ctypes.c_uint)
+    # Savos kopijos su pilnais tipais: ctypes.windll funkcijų objektai bendri visai programai (jų argtypes keičia
+    # ir kiti moduliai), o 64 bitų rankenos be argtypes nukerpamos iki 32 bitų.
+    _kx = ctypes.WinDLL("kernel32", use_last_error=True)
+    _ux = ctypes.WinDLL("user32", use_last_error=True)
+    _H, _DW, _BOOL = wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL
+    for _f, _res, _args in (
+            (_kx.GetCurrentProcess, _H, ()),
+            (_kx.GetCurrentThread, _H, ()),
+            (_kx.CloseHandle, _BOOL, (_H,)),
+            (_kx.CreateMutexW, _H, (ctypes.c_void_p, _BOOL, wintypes.LPCWSTR)),
+            (_kx.OpenProcess, _H, (_DW, _BOOL, _DW)),
+            (_kx.TerminateProcess, _BOOL, (_H, wintypes.UINT)),
+            (_kx.GetProcessHandleCount, _BOOL, (_H, ctypes.POINTER(_DW))),
+            (_kx.K32GetProcessMemoryInfo, _BOOL, (_H, ctypes.c_void_p, _DW)),
+            (_kx.SetPriorityClass, _BOOL, (_H, _DW)),
+            (_kx.GetPriorityClass, _DW, (_H,)),
+            (_kx.SetThreadPriority, _BOOL, (_H, ctypes.c_int)),
+            (_kx.GetThreadPriority, ctypes.c_int, (_H,)),
+            (_kx.CreateToolhelp32Snapshot, _H, (_DW, _DW)),
+            (_kx.Process32FirstW, _BOOL, (_H, ctypes.c_void_p)),
+            (_kx.Process32NextW, _BOOL, (_H, ctypes.c_void_p)),
+            (_kx.CreateJobObjectW, _H, (ctypes.c_void_p, wintypes.LPCWSTR)),
+            (_kx.SetInformationJobObject, _BOOL, (_H, ctypes.c_int, ctypes.c_void_p, _DW)),
+            (_kx.AssignProcessToJobObject, _BOOL, (_H, _H)),
+            (_kx.GetTickCount64, ctypes.c_ulonglong, ()),
+            (_ux.GetGuiResources, _DW, (_H, _DW))):
+        _f.restype, _f.argtypes = _res, _args
+
+    class _PMC(ctypes.Structure):  # PROCESS_MEMORY_COUNTERS_EX
+        _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                    ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                    ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                    ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t),
+                    ("PrivateUsage", ctypes.c_size_t)]
+
+    class _PE32(ctypes.Structure):  # PROCESSENTRY32W
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("pid", wintypes.DWORD),
+                    ("heap", ctypes.c_size_t), ("module", wintypes.DWORD), ("threads", wintypes.DWORD),
+                    ("parent", wintypes.DWORD), ("prio", ctypes.c_long), ("flags", wintypes.DWORD),
+                    ("exe", ctypes.c_wchar * 260)]
+
+    class _JobLimits(ctypes.Structure):  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_longlong), ("PerJobUserTimeLimit", ctypes.c_longlong),
+                    ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                    ("SchedulingClass", wintypes.DWORD), ("IoInfo", ctypes.c_ulonglong * 6),
+                    ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                    ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
 
 
 def _hwnd(widget) -> int:
@@ -235,11 +285,10 @@ def single_instance(name: str):
     """Grąžina rankenėlę, jei tai vienintelė programa; None - jei jau veikia."""
     if not IS_WIN:
         return object()
-    _k32.CreateMutexW.restype = wintypes.HANDLE
-    h = _k32.CreateMutexW(None, False, name)
-    if _k32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+    h = _kx.CreateMutexW(None, False, name)
+    if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS (windll.GetLastError() gali būti jau perrašytas)
         if h:
-            _k32.CloseHandle(h)  # kitaip mūsų rankenėlė laikytų mutex'ą gyvą ir po kito proceso išėjimo
+            _kx.CloseHandle(h)  # kitaip mūsų rankenėlė laikytų mutex'ą gyvą ir po kito proceso išėjimo
         return None
     return h
 
@@ -373,19 +422,7 @@ class ProcStats:
     @staticmethod
     def _rss_mb():
         if IS_WIN:
-            class PMC(ctypes.Structure):
-                _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
-                            ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
-                            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
-                            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
-                            ("QuotaNonPagedPoolUsage", ctypes.c_size_t), ("PagefileUsage", ctypes.c_size_t),
-                            ("PeakPagefileUsage", ctypes.c_size_t), ("PrivateUsage", ctypes.c_size_t)]
-            pmc = PMC()
-            pmc.cb = ctypes.sizeof(PMC)
-            psapi = ctypes.windll.psapi
-            if psapi.GetProcessMemoryInfo(_k32.GetCurrentProcess(), ctypes.byref(pmc), pmc.cb):
-                return pmc.PrivateUsage / 1048576
-            return 0.0
+            return _private_mb(_kx.GetCurrentProcess())
         try:
             with open("/proc/self/statm") as f:
                 import os
@@ -544,7 +581,7 @@ def raise_reader_thread() -> bool:
     if not IS_WIN:
         return False
     try:
-        return bool(_k32.SetThreadPriority(ctypes.c_void_p(-2), 2))  # GetCurrentThread(), THREAD_PRIORITY_HIGHEST
+        return bool(_kx.SetThreadPriority(_kx.GetCurrentThread(), 2))  # THREAD_PRIORITY_HIGHEST
     except OSError:
         return False
 
@@ -556,6 +593,132 @@ def set_low_priority(on: bool) -> bool:
         return False
     BELOW_NORMAL, NORMAL = 0x00004000, 0x00000020
     try:
-        return bool(_k32.SetPriorityClass(_k32.GetCurrentProcess(), BELOW_NORMAL if on else NORMAL))
+        return bool(_kx.SetPriorityClass(_kx.GetCurrentProcess(), BELOW_NORMAL if on else NORMAL))
     except OSError:
         return False
+
+
+# ---- apsauga (guard.py): kiek resursų naudojam, atminties riba, tikras išėjimas ----
+def _private_mb(handle) -> float:
+    pmc = _PMC()
+    pmc.cb = ctypes.sizeof(_PMC)
+    return pmc.PrivateUsage / 1048576 if _kx.K32GetProcessMemoryInfo(handle, ctypes.byref(pmc), pmc.cb) else 0.0
+
+
+def resources() -> dict:
+    """Šio proceso resursai: mem_mb, gdi, user, handles. Ko nepavyko sužinoti - 0 (riba tada nesuveikia)."""
+    out = {"mem_mb": 0.0, "gdi": 0, "user": 0, "handles": 0}
+    try:
+        if not IS_WIN:
+            out["mem_mb"] = ProcStats._rss_mb()
+            return out
+        me = _kx.GetCurrentProcess()
+        out["mem_mb"] = _private_mb(me)
+        out["gdi"], out["user"] = int(_ux.GetGuiResources(me, 0)), int(_ux.GetGuiResources(me, 1))
+        n = wintypes.DWORD(0)
+        if _kx.GetProcessHandleCount(me, ctypes.byref(n)):
+            out["handles"] = int(n.value)
+    except (AttributeError, OSError, ValueError):
+        pass
+    return out
+
+
+def children_mb(exe: str) -> float:
+    """Mūsų paleistų exe procesų (ir jų vaikų) atmintis, MB. WebEngine pagalbininkai - atskiri procesai."""
+    if not IS_WIN:
+        return 0.0
+    snap = None
+    try:
+        snap = _kx.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+        if not snap or snap == wintypes.HANDLE(-1).value:
+            snap = None
+            return 0.0
+        procs, e = {}, _PE32()
+        e.dwSize = ctypes.sizeof(_PE32)
+        ok = _kx.Process32FirstW(snap, ctypes.byref(e))
+        while ok:
+            procs[int(e.pid)] = (int(e.parent), e.exe.lower())
+            ok = _kx.Process32NextW(snap, ctypes.byref(e))
+        total, me = 0.0, os.getpid()
+        for pid, (parent, name) in procs.items():
+            if name != exe.lower() or not (parent == me or procs.get(parent, (0, ""))[0] == me):
+                continue
+            h = _kx.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if h:
+                total += _private_mb(h)
+                _kx.CloseHandle(h)
+        return total
+    except (AttributeError, OSError, ValueError):
+        return 0.0
+    finally:
+        if snap:
+            _kx.CloseHandle(snap)
+
+
+def commit_free_mb() -> float | None:
+    """Kiek atminties (RAM + puslapiavimo failas) Windows dar gali duoti visoms programoms. None - nežinoma."""
+    if not IS_WIN:
+        return None
+
+    class MS(ctypes.Structure):
+        _fields_ = [("dwLength", wintypes.DWORD), ("dwMemoryLoad", wintypes.DWORD)] + [
+            (n, ctypes.c_ulonglong) for n in ("TotalPhys", "AvailPhys", "TotalPageFile", "AvailPageFile",
+                                              "TotalVirtual", "AvailVirtual", "AvailExtendedVirtual")]
+    try:
+        ms = MS()
+        ms.dwLength = ctypes.sizeof(MS)
+        return ms.AvailPageFile / 1048576 if _kx.GlobalMemoryStatusEx(ctypes.byref(ms)) else None
+    except (AttributeError, OSError):
+        return None
+
+
+_job = None  # rankena laikoma iki proceso pabaigos
+
+
+def limit_own_memory(mb: int) -> bool:
+    """Atsarginė riba: Windows neduos šiam procesui daugiau nei mb atminties (nepavyks malloc mums, ne žaidimui).
+    Vaikai (OBS, atnaujinta programa, WebEngine) į ribą nepatenka - SILENT_BREAKAWAY_OK. Veikia ir jei procesas jau
+    yra kitame job'e (Windows 8+). Nepavyko - tiesiog lieka be ribos."""
+    global _job
+    if not IS_WIN or _job is not None:
+        return _job is not None
+    PROCESS_MEMORY, SILENT_BREAKAWAY_OK, EXTENDED_LIMIT = 0x100, 0x1000, 9
+    job = None
+    try:
+        job = _kx.CreateJobObjectW(None, None)
+        if not job:
+            return False
+        lim = _JobLimits()
+        lim.LimitFlags = PROCESS_MEMORY | SILENT_BREAKAWAY_OK
+        lim.ProcessMemoryLimit = int(mb) * 1048576
+        if (_kx.SetInformationJobObject(job, EXTENDED_LIMIT, ctypes.byref(lim), ctypes.sizeof(lim))
+                and _kx.AssignProcessToJobObject(job, _kx.GetCurrentProcess())):
+            _job = job
+            return True
+    except (AttributeError, OSError, ValueError):
+        pass
+    if job:
+        _kx.CloseHandle(job)
+    return False
+
+
+def boot_id() -> int:
+    """Kada įsijungė kompiuteris (Unix laikas, s). Skirtinga reikšmė (> 60 s) - nuo tada buvo perkrautas."""
+    import time
+    try:
+        if IS_WIN:
+            return int(time.time() - _kx.GetTickCount64() / 1000)
+        with open("/proc/uptime") as fh:
+            return int(time.time() - float(fh.read().split()[0]))
+    except (AttributeError, OSError, ValueError, IndexError):
+        return 0
+
+
+def kill_self(code: int = 0):
+    """Procesas baigiasi čia pat: be Python / Qt / DLL pabaigos kodo, kuris galėtų užstrigti."""
+    if IS_WIN:
+        try:
+            _kx.TerminateProcess(_kx.GetCurrentProcess(), code & 0xFFFFFFFF)
+        except (AttributeError, OSError):
+            pass
+    os._exit(code)

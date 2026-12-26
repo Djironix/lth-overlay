@@ -1847,7 +1847,9 @@ def test_stream_tab_is_top_level(oapp, qapp):
     cc.resize(cc.minimumWidth(), 760)
     qapp.processEvents()
     cc._fit_topnav()
-    assert cc._compact <= 2 and cc._topbar_w.layout().sizeHint().width() <= cc.width() - 44
+    # Windows neleidžia lango, platesnio už ekraną (CI ekranas 1024 px) - tada leidžiamas ir siauriausias lygis
+    tight = 2 if cc.width() >= cc.minimumWidth() else 3
+    assert cc._compact <= tight and cc._topbar_w.layout().sizeHint().width() <= cc.width() - 44, cc.width()
     cc.go("stream")
     assert cc._nav["stream"].isChecked()
 

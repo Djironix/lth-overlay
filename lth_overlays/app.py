@@ -28,7 +28,7 @@ from lth_timing import VERSION
 from lth_timing.engine import Snapshot, TimingEngine
 from lth_timing.engineer import Engineer
 
-from . import win32
+from . import guard, win32
 from .config import Config, app_dir
 from .registry import BY_NAME, CATEGORIES, WIDGETS
 
@@ -153,12 +153,8 @@ class EngineThread(threading.Thread):
 
 
 def _ui_log(text: str):
-    """Sąsajos klaidos -> %APPDATA%\\LTH Overlays\\ui.log (pythonw neturi konsolės)."""
-    try:
-        with open(os.path.join(app_dir(), "ui.log"), "a", encoding="utf-8") as fh:
-            fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
-    except OSError:
-        pass
+    """Sąsajos klaidos -> %APPDATA%\\LTH Overlays\\ui.log (pythonw neturi konsolės; dydis ribotas)."""
+    guard.LOG.write(os.path.join(app_dir(), "ui.log"), text)
 
 
 def _install_excepthook():
@@ -233,6 +229,9 @@ class HotkeyFilter(QAbstractNativeEventFilter):
 
 # ----------------------------------------------------------------------
 class OverlayApp(QObject):
+    safe_mode = False  # guard.py: po kelių lūžių iš eilės - be overlay'ų, OBS serverio ir Studio
+    disk_low = False  # guard.py: diskas beveik pilnas - ratai nerašomi
+
     def __init__(self, app: QApplication, make_source, config: Config, virtual_screen: QRect | None = None):
         super().__init__()
         self.app = app
@@ -445,7 +444,17 @@ class OverlayApp(QObject):
 
     def _watch_screen(self, screen):
         """Pakeista to paties monitoriaus rezoliucija - screenAdded / Removed tada neateina."""
-        screen.geometryChanged.connect(lambda *_: QTimer.singleShot(800, self._screens_changed))
+        screen.geometryChanged.connect(self._screens_soon)
+
+    def _screens_soon(self, *_):
+        """Keičiant ekrano režimą ateina keliolika įvykių iš eilės - perstatom vieną kartą, kai jie nurimsta."""
+        t = getattr(self, "_screens_timer", None)
+        if t is None:
+            t = self._screens_timer = QTimer(self)
+            t.setSingleShot(True)
+            t.setInterval(800)
+            t.timeout.connect(self._screens_changed)
+        t.start()
 
     # ---- paleidimas ----
     def start(self, tray=True):
@@ -465,8 +474,8 @@ class OverlayApp(QObject):
         self._update_inputs_flag()
         # monitorius prijungtas / atjungtas / pakeista rezoliucija - perstatom valdiklius
         gapp = QGuiApplication.instance()
-        gapp.screenAdded.connect(lambda *_: QTimer.singleShot(800, self._screens_changed))
-        gapp.screenRemoved.connect(lambda *_: QTimer.singleShot(800, self._screens_changed))
+        gapp.screenAdded.connect(self._screens_soon)
+        gapp.screenRemoved.connect(self._screens_soon)
         gapp.screenAdded.connect(self._watch_screen)
         for s in gapp.screens():
             self._watch_screen(s)
@@ -477,8 +486,9 @@ class OverlayApp(QObject):
         self.app.installNativeEventFilter(self._filter)
         self.register_hotkeys()
         self.app.aboutToQuit.connect(self._shutdown)
-        self.obs.apply()
-        self.stream.start()
+        if not self.safe_mode:
+            self.obs.apply()
+            self.stream.start()
 
     def next_rain_tip(self):
         w = self.widgets.get("rain_master")
@@ -619,7 +629,7 @@ class OverlayApp(QObject):
                 rec = getattr(self.engine.timing, "recorder", None)
                 tm = getattr(self.engine.timing, "trackmap", None)
                 pts = tm.points if tm is not None else None
-                if rec is not None and rec.version != getattr(self, "_bg_rec_ver", None):
+                if rec is not None and not self.disk_low and rec.version != getattr(self, "_bg_rec_ver", None):
                     self._bg_rec_ver = rec.version
                     state = self.__dict__.setdefault("_tel_state", {})
 
@@ -1198,6 +1208,9 @@ def main(argv=None):
         write_instance()  # iškart: kita kopija, paleista kol ši kraunasi, žinos versiją ir jos neuždarys
 
     _install_excepthook()
+    protect = guard.Guard(app_dir())
+    if not args.screenshot and not protect.begin(VERSION, args.autostart):
+        return 0
     config = Config(args.config)
     webview.set_gpu((config.data.get("stream_ui") or {}).get("gpu") is not False)
     if args.demo:
@@ -1219,6 +1232,7 @@ def main(argv=None):
 
     oapp = OverlayApp(app, make_source, config)
     oapp.live = not (args.demo or args.replay)
+    protect.attach(oapp)
     oapp.start()
     write_instance()
     if closed:
@@ -1227,7 +1241,7 @@ def main(argv=None):
         QTimer.singleShot(300, oapp.toggle_edit)
     if args.control or (not args.autostart and config.data.get("open_control_center", True)):
         QTimer.singleShot(200, oapp.open_control_center)
-    return app.exec()
+    return protect.finish(app.exec())
 
 
 if __name__ == "__main__":
