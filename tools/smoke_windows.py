@@ -255,10 +255,14 @@ class Smoke:
             rows.append(self.usage(h))
             if i >= 4 and not shot and (i > 25 or len(self.windows(pid)) > 10):
                 shot = True
-                time.sleep(3)  # langai jau rodomi - spėja nusipiešti
-                now = self.screenshot("overlays")
-                part = sum(abs(a - b) > 24 for a, b in zip(before[1::16], now[1::16])) / len(now[1::16]) * 100
-                self.check("overlays are drawn on the screen", part > 5, f"{part:.0f}% of the screen changed")
+                # langai jau yra, bet lėtame CI kompiuteryje 36 valdikliai + 36 OBS srautai pirmą kartą piešiasi ilgiau
+                shown, part = time.monotonic(), 0.0
+                while part <= 5 and time.monotonic() - shown < 20:
+                    time.sleep(1)
+                    now = self.screenshot("overlays")
+                    part = sum(abs(a - b) > 24 for a, b in zip(before[1::16], now[1::16])) / len(now[1::16]) * 100
+                self.check("overlays are drawn on the screen", part > 5,
+                           f"{part:.0f}% of the screen changed, {time.monotonic() - shown:.0f} s after the windows opened")
                 wins = [w for w in self.windows(pid) if w[0] > 20 and w[1] > 10]
                 need = win32.WS_EX_TOPMOST | win32.WS_EX_LAYERED | win32.WS_EX_NOACTIVATE
                 blocking = [w for w in wins if not w[2] & win32.WS_EX_TRANSPARENT]
