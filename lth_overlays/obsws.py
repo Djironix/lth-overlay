@@ -325,7 +325,7 @@ class ObsConnection:
                     raise ObsError("OBS wants a password")
                 ident["authentication"] = auth_string(password, auth.get("salt", ""), auth.get("challenge", ""))
             self.ws.send_text(json.dumps({"op": 1, "d": ident}))
-            self.identified = self._recv_op(2)
+            self._recv_op(2)
         except wsclient.WsClosed as e:
             self.ws.close()
             if e.code == 4009:
