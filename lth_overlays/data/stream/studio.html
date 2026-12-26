@@ -244,8 +244,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
 <script>
 {
   const $ = (i) => document.getElementById(i);
-  const LOGIC = window.LTH_LOGIC, {esc, clone} = LOGIC;
-  const SCENES = [["intro", "Intro"], ["starting", "Not in game"], ["live", "Live"], ["brb", "BRB"], ["outro", "Outro"]];
+  const LOGIC = window.LTH_LOGIC, {esc, clone, SCENES, SCENE_TITLES} = LOGIC;
   const HDR = {"X-LTH-Studio": new URLSearchParams(location.search).get("k") || ""};  // the app takes changes only with this key
   const fr = $("sc"), screen = $("screen");
   let api = null, sync = null, S = null, editing = true, sel = null, pane = "el", cat = "All", view = "starting", mode = "live";
@@ -362,7 +361,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     if (!themes().some((t) => t.id === S.theme)) S.theme = (themes()[0] || {}).id;
     status("Saved");
     follow();
-    view = ["intro", "starting", "live", "brb", "outro"].includes(S.scene) ? S.scene : "starting";
+    view = SCENES.includes(S.scene) ? S.scene : "starting";
     api.hook = onScene;
     api.setScene(view, false);
     api.replace(S);
@@ -390,7 +389,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
   function sceneTabs() {
     $("gf").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === ((S && S.game_frame) || "ui")));
     const cur = mode === "live" ? (S && S.scene) : scene();
-    $("scenes").innerHTML = SCENES.map(([k, t]) => `<button data-k="${k}" class="${k === cur ? "on" : ""}">${t}</button>`).join("");
+    $("scenes").innerHTML = SCENES.map((k) => `<button data-k="${k}" class="${k === cur ? "on" : ""}">${SCENE_TITLES[k]}</button>`).join("");
   }
   $("scenes").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b || !api) return;
@@ -419,7 +418,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     } else {
       pv.removeAttribute("src"); pv.src = "about:blank"; pv.removeAttribute("src");
       clearTimeout(feedTimer);
-      if (S) { view = S.scene && SCENES.some(([k]) => k === S.scene) ? S.scene : view; if (api) api.setScene(view, false); }
+      if (S) { if (SCENES.includes(S.scene)) view = S.scene; if (api) api.setScene(view, false); }
       setEditing(true);
     }
     if (api) api.pause(mode === "live");  // the hidden editor doesn't draw
@@ -924,12 +923,11 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
   }
 
   // ---------------------------------------------------------------- media pane: own intro / outro image or video
-  const SC_NAME = Object.fromEntries(SCENES);
   function paneMe() {
     const list = [...new Set([view, "intro", "outro", ...Object.keys(S.media || {})])];
     $("p-me").innerHTML = "<h3>Your own image or video</h3>" + list.map((sc) => {
       const m = (S.media || {})[sc];
-      let h = `<div class="mrow"><h4>${SC_NAME[sc] || sc}${sc === view ? '<span class="tag">On screen</span>' : ""}</h4>`;
+      let h = `<div class="mrow"><h4>${SCENE_TITLES[sc] || sc}${sc === view ? '<span class="tag">On screen</span>' : ""}</h4>`;
       h += `<div class="row"><button class="x" data-up="${sc}">${m ? "Replace…" : "Upload…"}</button>` + (m ? `<button class="x red" data-clr="${sc}">Remove</button><span class="note">${esc(String(m.file).split("?")[0])}</span>` : "") + "</div>";
       if (m) {
         h += `<div class="row"><label>Fit</label><div class="f"><div class="seg" data-fit="${sc}"><button data-v="cover" class="${m.fit !== "contain" ? "on" : ""}">Fill</button><button data-v="contain" class="${m.fit === "contain" ? "on" : ""}">Whole picture</button></div></div></div>` +

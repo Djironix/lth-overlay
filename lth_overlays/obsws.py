@@ -38,9 +38,9 @@ from concurrent.futures import Future
 from PySide6.QtCore import QObject, Signal
 
 from . import wsclient
+from .obs import STREAM_SCENES as SCENES
 
 DEFAULT_PORT = 4455
-SCENES = ("intro", "starting", "live", "brb", "outro")
 STREAM_SCENE = "LTH Stream"
 SCREEN = "LTH Screen"  # visas monitorius: Not in game / BRB, jei pasirinkta; seniau (iki 2026-12) - viskam
 UI = "LTH iRacing UI"  # iRacing UI programos langas: Starting soon / BRB

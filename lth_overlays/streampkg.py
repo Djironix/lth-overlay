@@ -26,6 +26,7 @@ from PySide6.QtCore import QObject, Qt, Signal
 from lth_timing import VERSION
 
 from . import wsclient
+from .obs import STREAM_SCENES as SCENES
 from .obsws import ObsWs
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "stream")
@@ -33,7 +34,6 @@ FONTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "fo
 DEFAULT_LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "brand", "lth-logo.png")
 PLACEHOLDER_LOGO = os.path.join(DATA_DIR, "placeholder-logo.png")
 
-SCENES = ("intro", "starting", "live", "brb", "outro")
 OBS_KEYS = ("scene", "camera", "layout", "streamlabs", "game_frame")  # būsenos laukai, keičiantys OBS šaltinius
 GAME_FRAMES = ("ui", "screen")
 QUALITIES = ("full", "light", "still")  # stream puslapio fonas: 30 k/s, 15 k/s, nejudantis
@@ -53,7 +53,7 @@ MEDIA_DEFAULTS = {"fit": "cover", "loop": True, "sound": True, "volume": 1.0, "g
 MEDIA_TYPES = {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif", "webp": "image/webp",
                "mp4": "video/mp4", "mov": "video/quicktime", "webm": "video/webm", "mkv": "video/webm"}
 _LOGO_RE = re.compile(r"stream_logo(?:-\d+)?\.(?:png|jpg|gif|webp)")
-_MEDIA_RE = re.compile(r"stream_media_(intro|starting|live|brb|outro)(?:-\d+)?\.(png|jpg|gif|webp|mp4|mov|webm|mkv)")
+_MEDIA_RE = re.compile(rf"stream_media_({'|'.join(SCENES)})(?:-\d+)?\.({'|'.join(MEDIA_TYPES)})")
 
 DEFAULT_LAYOUT = {
     "canvas": [1920, 1080],
