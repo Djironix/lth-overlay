@@ -4,6 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
 
+from ..log import log_exc
 from ..registry import BY_NAME, fields_for
 from .components import (Card, ColumnList, Combo, NumberField, Segmented, SettingRow, SliderField, Toggle, button,
                          hbox, label)
@@ -188,7 +189,7 @@ class WidgetForm(QWidget):
         """Paveikslėlis (pvz. savo vairo PNG): nukopijuojamas į programos aplanką, kad neprapultų."""
         import os
         import shutil
-        from PySide6.QtWidgets import QFileDialog
+        from PySide6.QtWidgets import QFileDialog, QMessageBox
         from ..config import app_dir
         name = label(os.path.basename(val) if val else "Built-in", "muted")
         pick = button("Choose image…", "ghost", "image")
@@ -200,11 +201,14 @@ class WidgetForm(QWidget):
             if not path:
                 return
             folder = os.path.join(app_dir(), "images")
-            os.makedirs(folder, exist_ok=True)
             dst = os.path.join(folder, f"{self.name}_{f.key}{os.path.splitext(path)[1].lower()}")
             try:
-                shutil.copyfile(path, dst)
+                os.makedirs(folder, exist_ok=True)
+                if os.path.realpath(path) != os.path.realpath(dst):  # tas pats jau nukopijuotas failas
+                    shutil.copyfile(path, dst)
             except OSError:
+                log_exc("image_copy", "image not copied")
+                QMessageBox.warning(self, f.label, "Could not copy the image.")
                 return
             name.setText(os.path.basename(path))
             self._set(f.key, dst)

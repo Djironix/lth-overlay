@@ -305,3 +305,61 @@ def test_units_in_general_change_every_widget(oapp, qapp):
     from lth_overlays.share import import_layout
     key = import_layout(oapp, {"lth_layout": 1, "widgets": {"dash": {"visible": True}}})
     assert oapp.config.data["profiles"][key]["widgets"]["dash"]["unit"] == "mph"  # svetimas išdėstymas - mano vienetai
+
+
+# ====================================================================== neišsaugoti duomenys: žurnalas ir pranešimas
+def test_track_map_that_cannot_be_saved_is_reported(cfg_dir, monkeypatch):
+    from lth_overlays import app as A, log
+    from lth_timing import trackmap as M
+    monkeypatch.setattr(M, "on_error", A._map_error)
+    monkeypatch.setattr(log, "_told", set())
+    monkeypatch.setattr(log, "_seen", {})
+    monkeypatch.setattr(log, "_notices", [])
+    th = np.linspace(0, 2 * np.pi, M.BINS, endpoint=False)
+    lap = np.column_stack([np.cos(th), np.sin(th)]) * 500
+
+    def record(folder):
+        tm = M.TrackMap(str(folder))
+        tm.set_track("77")
+        tm._laps = [lap]
+        tm._rebuild()
+        return tm
+    ok = cfg_dir / "maps"
+    record(ok)
+    assert [p.name for p in ok.iterdir()] == ["77.json"] and log.take_notices() == []
+    again = M.TrackMap(str(ok))
+    again.set_track("77")
+    assert again.points is not None
+
+    (cfg_dir / "file").write_text("x")
+    assert record(cfg_dir / "file").points is not None  # aplanko sukurti negalima - žemėlapis vis tiek rodomas
+    assert log.take_notices() == ["Track map could not be saved. Check disk space."]
+    assert "track map 77 not saved" in (cfg_dir / "LTH Overlays" / "ui.log").read_text(encoding="utf-8")
+
+    for bad in ("{", "[1, 2]", '{"pts": 5}', '{"pts": null}'):  # sugadintas žemėlapis - įrašomas iš naujo
+        (ok / "77.json").write_text(bad)
+        tm = M.TrackMap(str(ok))
+        tm.set_track("77")
+        assert tm.points is None
+    assert "track map 77 could not be read" in (cfg_dir / "LTH Overlays" / "ui.log").read_text(encoding="utf-8")
+
+
+def test_own_image_that_cannot_be_copied_is_reported(oapp, monkeypatch, cfg_dir):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox, QPushButton
+    from lth_overlays.control.forms import WidgetForm
+    from lth_overlays.registry import BY_NAME
+    told = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a: told.append(a[2]))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(cfg_dir / "gone.png"), ""))
+    form = WidgetForm(oapp, "inputs")
+    f = next(f for f in BY_NAME["inputs"].fields if f.kind == "image")
+    row = form._image_control(f, "")
+    next(b for b in row.findChildren(QPushButton) if b.text()).click()
+    assert told == ["Could not copy the image."] and not oapp.config.widget("inputs")["wheel_image"]
+    (cfg_dir / "gone.png").write_bytes(b"png")
+    next(b for b in row.findChildren(QPushButton) if b.text()).click()
+    dst = oapp.config.widget("inputs")["wheel_image"]
+    assert len(told) == 1 and open(dst, "rb").read() == b"png"
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (dst, ""))
+    next(b for b in row.findChildren(QPushButton) if b.text()).click()  # tas pats, jau nukopijuotas failas
+    assert len(told) == 1 and open(dst, "rb").read() == b"png"
