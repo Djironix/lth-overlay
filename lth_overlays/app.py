@@ -264,6 +264,8 @@ class OverlayApp(QObject):
         self.pbs = PersonalBests(os.path.join(os.path.dirname(config.path), "pb.json")
                                  if getattr(config, "path", None) else None)
         self.obs = ObsServer(self)
+        from .phone import PhoneServer
+        self.phone = PhoneServer(self)
         from .streampkg import StreamPackage
         self.stream = StreamPackage(self)
         from .updater import Updater
@@ -361,6 +363,7 @@ class OverlayApp(QObject):
     def widget_changed(self, name):
         self.widgets[name].apply_settings()
         self.obs.widget_changed(name)
+        self.phone.widget_changed(name)
         self.save_config_soon()
         self._update_inputs_flag()
         self._refresh_visibility(force=True)
@@ -372,6 +375,7 @@ class OverlayApp(QObject):
         for w in self.widgets.values():
             w.apply_settings()
         self.obs.all_widgets_changed()
+        self.phone.all_widgets_changed()
         self.save_config_soon()
         self._update_inputs_flag()
         self._refresh_visibility(force=True)
@@ -413,6 +417,7 @@ class OverlayApp(QObject):
             w.hide()
             w.deleteLater()
         self.obs.drop(name)
+        self.phone.drop(name)
         act = getattr(self, "_widget_actions", {}).pop(name, None)  # tray meniu eilutė
         if act is not None:
             act.deleteLater()
@@ -448,7 +453,7 @@ class OverlayApp(QObject):
         self.widget_changed(name)
 
     def _update_inputs_flag(self):
-        in_obs = self._obs_names()
+        in_obs = self._obs_names() | self.phone.active_names()
         self.engine.inputs_wanted = any(
             spec.needs_inputs and (spec.name in in_obs or self.config.widget(spec.name).get("visible"))
             for spec in WIDGETS)
@@ -498,6 +503,7 @@ class OverlayApp(QObject):
         self.register_hotkeys()
         self.app.aboutToQuit.connect(self._shutdown)
         self.obs.apply()
+        self.phone.apply()
         self.stream.start()
 
     def next_rain_tip(self):
@@ -602,6 +608,7 @@ class OverlayApp(QObject):
                     log_exc("webview_release", "web view not released")
         self.engine.stop_flag.set()
         self.obs.stop()
+        self.phone.stop(wait_s=1.0)
         self.stream.stop()
         self.chat.stop()
         for hid in getattr(self, "_hk_ids", ()):
@@ -752,6 +759,7 @@ class OverlayApp(QObject):
             for w in self.widgets.values():
                 w.apply_settings()
             self.obs.all_widgets_changed()
+            self.phone.all_widgets_changed()
             self._update_inputs_flag()
             self._sync_tray()
             if self.control is not None:  # atidaryta forma rodytų (ir išsaugotų) senojo profilio reikšmes
