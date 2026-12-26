@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><head><meta charset="utf-8">
 <title>LTH Stream studio</title>
 <style>
 :root{color-scheme:dark;--bg:#0b0c0f;--p:#14161b;--p2:#1b1e24;--line:#262a32;--ink:#eef0f3;--dim:#8b909b;--gold:#f2b632;--blue:#4da3ff}
@@ -163,7 +163,6 @@ h3.ttl{font-size:15px;color:var(--ink);letter-spacing:0;text-transform:none;marg
 .row>label{width:92px;color:var(--dim);font-size:13px;line-height:1.25;flex:none}
 .row>label.sw{width:auto;color:var(--ink);font-size:14px;white-space:normal}
 .row>.f{flex:1;display:flex;gap:6px;align-items:center}
-.row.wrap{flex-wrap:wrap}
 input[type=text],input[type=password],input[type=number],select{background:#0f1115;border:1px solid var(--line);border-radius:7px;padding:5px 9px;font-size:14px;width:100%;min-height:34px}
 input[type=text]:focus,input[type=password]:focus,input[type=number]:focus,select:focus{border-color:#3d6fa6}
 input::placeholder{color:#5d626c}
@@ -245,9 +244,9 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
 {
   const $ = (i) => document.getElementById(i);
   const LOGIC = window.LTH_LOGIC, {esc, clone, SCENES, SCENE_TITLES} = LOGIC;
-  const HDR = {"X-LTH-Studio": new URLSearchParams(location.search).get("k") || ""};  // the app takes changes only with this key
+  const HDR = {"X-LTH-Studio": new URLSearchParams(location.search).get("k")};  // the app takes changes only with this key
   const fr = $("sc"), screen = $("screen");
-  let api = null, sync = null, S = null, editing = true, sel = null, pane = "el", cat = "All", view = "starting", mode = "live";
+  let api = null, sync = null, S = null, sel = null, pane = "el", cat = "All", view = "starting", mode = "live";
   const pv = $("pv");
   fr.src = "starting?demo=1";
 
@@ -367,7 +366,6 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     api.hook = onScene;
     api.setScene(view, false);
     api.replace(S);
-    api.setEdit(editing);
     renderAll(); buttons();
     setMode(mode);
   });
@@ -397,34 +395,31 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     const b = e.target.closest("button"); if (!b || !api) return;
     if (mode === "live") { if (S.scene !== b.dataset.k) liveSet((s) => { s.scene = b.dataset.k; }); sceneTabs(); ovbar(); return; }  // on air now
     view = b.dataset.k; sel = null;
-    api.setScene(view, !editing); sceneTabs(); layers(); paneEl(); if (pane === "me") paneMe();
+    api.setScene(view, false); sceneTabs(); layers(); paneEl(); if (pane === "me") paneMe();
   });
-  function setEditing(on) {
-    editing = on; $("mode").querySelectorAll("button").forEach((b) => b.classList.toggle("on", (b.dataset.m === "edit") === on));
-    if (api) api.setEdit(on);
-    if (!on) sel = null;
-    layers(); paneEl();
-  }
   $("mode").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setMode(b.dataset.m); });
 
   // ---------------------------------------------------------------- Live: on air, chat, events, numbers
   let feedTimer = 0, lastChat = "", lastEv = "";
   function setMode(m) {
-    mode = m === "live" ? "live" : "edit";
+    mode = m;
     document.body.classList.toggle("live", mode === "live");
     $("mode").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.m === mode));
     try { fr.contentWindow.LTH_NO_CAM = mode === "live"; } catch (e) { /* not loaded yet */ }
     if (mode === "live") {
       if (!pv.getAttribute("src")) pv.src = "program?preview=1";
-      setEditing(false); fit(); feed();
+      sel = null; fit(); feed();
     } else {
-      pv.removeAttribute("src"); pv.src = "about:blank"; pv.removeAttribute("src");
+      pv.src = "about:blank"; pv.removeAttribute("src");
       clearTimeout(feedTimer);
-      if (S) { if (SCENES.includes(S.scene)) view = S.scene; if (api) api.setScene(view, false); }
-      setEditing(true);
+      if (S) { if (SCENES.includes(S.scene)) view = S.scene; api.setScene(view, false); }
     }
-    if (api) api.pause(mode === "live");  // the hidden editor doesn't draw
-    if (api && S) api.replace(S);  // the editor drops / takes the camera
+    if (api) {
+      api.setEdit(mode === "edit");
+      api.pause(mode === "live");  // the hidden editor doesn't draw
+      if (S) api.replace(S);  // the editor drops / takes the camera
+    }
+    layers(); paneEl();
     sceneTabs(); tickCd(); ovbar();
   }
   const ago = (t) => { const s = Math.max(0, Date.now() / 1000 - t); return s < 60 ? "now" : s < 3600 ? Math.floor(s / 60) + "m" : Math.floor(s / 3600) + "h"; };
@@ -491,7 +486,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
   document.addEventListener("keydown", (e) => {
     if (e.target.matches("input,select,textarea")) return;
     if (mode === "live") return;
-    if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)) { e.preventDefault(); (e.key.toLowerCase() === "y" || e.shiftKey ? doRedo : doUndo)(); }
+    if (e.ctrlKey && /^[zy]$/i.test(e.key)) { e.preventDefault(); (e.key.toLowerCase() === "y" || e.shiftKey ? doRedo : doUndo)(); }
   });
   function layers() {
     if (!api) return;
@@ -502,7 +497,6 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     const b = e.target.closest("button"); if (!b || !api) return;
     if (b.id === "addText") { addText(); return; }
     if (b.id === "addOv") { overlayMenu(b, scene()); return; }
-    if (!editing) setEditing(true);
     api.select(b.dataset.id);
   });
   function addText() {
@@ -511,7 +505,6 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
       extras(s, scene()).push({id, text: "Your text"});
       boxes(s, scene())[id] = {x: 960, y: 540};
     });
-    if (!editing) setEditing(true);
     api.select(id);
     const t = $("f-text"); if (t) { t.focus(); t.select(); }
   }
@@ -576,7 +569,6 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     };
     if (mode === "live") { liveSet(add); ovbar(); return; }  // on air right now
     change(add);
-    if (!editing) setEditing(true);
     api.select(id);
   }
   // make an overlay bigger / smaller around its centre (100% = the size the app draws it)
@@ -585,7 +577,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
     const r = (((s.layout || {})[sc] || {})[id] || {}).rect;
     return r ? r.slice(0, 4).map(Number) : [1400, 140, 480, 300];
   }
-  function ovInfo(id) { return (api && api.overlayInfo && api.overlayInfo(id)) || {}; }
+  function ovInfo(id) { return api.overlayInfo(id) || {}; }
   function ovWidth(s, sc, id) { const it = ovItem(s, sc, id) || {}; return it.lw ? Math.max(it.lw, ovInfo(id).um || 0) : it.nw || ovRect(s, sc, id)[2]; }  // 100 %
   function ovResize(s, sc, id, f, pct) {
     const r = ovRect(s, sc, id);
